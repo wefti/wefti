@@ -2,7 +2,7 @@
 
 # Shell completions for wefti
 
-These completion scripts cover `wefti` configure options, `--build`, `--install`, `--workflow`, and `-E` subcommands. They also cover the native `wefti` subcommands `explain`, `diff-config`, `unused`, `graph`, `fmt`, `lint`, `verify`, `doctor`, `cache`, `preset`, `lsp`, `watch`, `shim`, and `self-update` (with `explain --why-rebuilt`), and native options such as `--diagnostics`, `--profile`, `--hermetic`, `--fetch-lock`, and `--no-probe-cache`.
+These completion scripts cover the native `wefti` subcommands `add`, `audit`, `build`, `cache`, `ccmake`, `cpack`, `ctest`, `diff-config`, `doctor`, `env`, `explain`, `fmt`, `graph`, `init`, `lint`, `lsp`, `modernize`, `new`, `preset`, `remove`, `sbom`, `self-update`, `shim`, `test`, `unused`, `verify`, and `watch`. The scripts also cover configure options, `--build`, `--install`, `--workflow`, and `-E` subcommands.
 
 ## Bash
 

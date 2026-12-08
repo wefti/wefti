@@ -75,6 +75,78 @@ _wefti_completions() {
     local preset_kinds="configure build test package workflow"
     local cpack_gens="TGZ TXZ TZST TBZ2 TZ TAR STGZ ZIP ZIP_DEFLATE ZIP_STORE ZIP_BZ2 ZIP_LZMA ZIP_LZMA2 ZIP_ZSTD 7Z 7Z_STORE 7Z_DEFLATE 7Z_BZ2 7Z_LZMA 7Z_LZMA2 7Z_ZSTD 7Z_PPMD DEB RPM External Bundle DragNDrop productbuild NSIS NSIS64 WIX IFW"
 
+    # Native workflow subcommands.
+    if [[ $COMP_CWORD -ge 2 ]]; then
+        local workflow_opts=""
+        case "$first" in
+            build) workflow_opts="-j -k -n -v --verbose --config --profile -t --" ;;
+            test) workflow_opts="-j --parallel -C --config --failed --watch --repeat-until-fail -R -E -L -LE --slow --output-on-failure -V --verbose --stop-on-failure --timeout" ;;
+            new) workflow_opts="--exe --lib --lang --std --test --preset --no-preset" ;;
+            init) workflow_opts="--name --exe --lib --lang --std --test --preset --no-preset" ;;
+            env) workflow_opts="--arch --vs --json --shell --" ;;
+            add) workflow_opts="--find --components --name --target --link --private --public --interface --tag --commit --sha256 --no-lock --dry-run" ;;
+            remove) workflow_opts="--target --no-lock --dry-run" ;;
+            modernize) workflow_opts="--diff --apply --allow-behavior-change --rule --no-verify -G -B --json --" ;;
+            sbom) workflow_opts="--format --output --source" ;;
+            audit) workflow_opts="--source --json --osv" ;;
+        esac
+        if [[ -n "$workflow_opts" ]]; then
+            local i values=""
+            for (( i=2; i < COMP_CWORD; i++ )); do
+                case "$first:${COMP_WORDS[i]}" in
+                    build:--|build:-t) return 0 ;;
+                    env:--)
+                        if [[ $COMP_CWORD -eq $(( i + 1 )) ]]; then
+                            COMPREPLY=( $(compgen -c -- "$cur") )
+                        fi
+                        return 0
+                        ;;
+                    modernize:--)
+                        _wefti_compgen_files "$cur"
+                        return 0
+                        ;;
+                esac
+            done
+            case "$first:$cur" in
+                build:--profile=*)
+                    _wefti_compgen_eq_dirs "--profile=" "${cur#--profile=}"
+                    return 0
+                    ;;
+                test:--config=*|test:-C=*)
+                    COMPREPLY=( $(compgen -W "$configs" -P "${cur%%=*}=" -- "${cur#*=}") )
+                    return 0
+                    ;;
+            esac
+            case "$first:$prev:$pprev" in
+                build:=:--profile|sbom:--source:*|audit:--source:*|modernize:-B:*)
+                    _wefti_compgen_dirs "$cur"
+                    return 0
+                    ;;
+                sbom:--output:*)
+                    _wefti_compgen_files "$cur"
+                    return 0
+                    ;;
+                test:=:--config|test:=:-C|build:--config:*|test:--config:*|test:-C:*) values="$configs" ;;
+                new:--lang:*|init:--lang:*) values="c cxx" ;;
+                new:--std:*|init:--std:*) values="11 14 17 20 23" ;;
+                env:--arch:*) values="x64 arm64 x86" ;;
+                env:--shell:*) values="pwsh cmd bash zsh sh" ;;
+                sbom:--format:*) values="spdx cyclonedx" ;;
+            esac
+            if [[ -n "$values" ]]; then
+                COMPREPLY=( $(compgen -W "$values" -- "$cur") )
+            elif [[ "$cur" == -* ]]; then
+                COMPREPLY=( $(compgen -W "$workflow_opts -h --help" -- "$cur") )
+            else
+                case "$first" in
+                    build|test|sbom|audit) _wefti_compgen_dirs "$cur" ;;
+                    modernize) _wefti_compgen_files "$cur" ;;
+                esac
+            fi
+            return 0
+        fi
+    fi
+
     # Handle default Bash COMP_WORDBREAKS splitting of "--flag=value" into "--flag", "=", "value".
     if [[ "$prev" == "=" && -n "$pprev" ]]; then
         case "$pprev" in
@@ -496,7 +568,7 @@ _wefti_completions() {
             if [[ "$cur" == -* ]]; then
                 COMPREPLY=( $(compgen -W "-h --help" -- "$cur") )
             else
-                COMPREPLY=( $(compgen -W "status dir clear export import" -- "$cur") )
+                COMPREPLY=( $(compgen -W "status dir clear remote pull push export import" -- "$cur") )
             fi
             return 0
         fi
@@ -913,7 +985,7 @@ _wefti_completions() {
         if [[ "$cur" == -* ]]; then
             COMPREPLY=( $(compgen -W "$native_opts $cmake_opts" -- "$cur") )
         else
-            COMPREPLY=( $(compgen -W "explain preset diff-config fmt lint unused graph verify doctor cache ccmake ctest cpack lsp watch shim self-update" -- "$cur") )
+            COMPREPLY=( $(compgen -W "build test new init env add remove modernize sbom audit explain preset diff-config fmt lint unused graph verify doctor cache ccmake ctest cpack lsp watch shim self-update" -- "$cur") )
             local d
             while IFS= read -r d; do
                 COMPREPLY+=( "$d" )

@@ -22,7 +22,7 @@ end
 
 function __wefti_is_configure
     set -l mode (__wefti_first_arg)
-    not contains -- "$mode" explain preset diff-config fmt lint unused graph verify doctor cache ccmake ctest cpack lsp watch shim self-update --build --install --open --workflow -E
+    not contains -- "$mode" build test new init env add remove modernize sbom audit explain preset diff-config fmt lint unused graph verify doctor cache ccmake ctest cpack lsp watch shim self-update --build --install --open --workflow -E
 end
 
 function __wefti_needs_subcommand
@@ -39,6 +39,111 @@ function __wefti_verify_before_sep
     set -l tokens (commandline -opc)
     test (count $tokens) -ge 2; and test "$tokens[2]" = "verify"; and not contains -- "--" $tokens
 end
+
+# Subcommand: build
+complete -c wefti -n __wefti_needs_subcommand -f -a build -d "Build with the built-in Ninja executor"
+complete -c wefti -n '__wefti_in_mode build' -s j -x -d "Limit the number of parallel jobs"
+complete -c wefti -n '__wefti_in_mode build' -s k -x -d "Stop after this many failures"
+complete -c wefti -n '__wefti_in_mode build' -s n -d "Print commands without running them"
+complete -c wefti -n '__wefti_in_mode build' -s v -l verbose -d "Print full command lines"
+complete -c wefti -n '__wefti_in_mode build' -l config -x -a "Debug Release RelWithDebInfo MinSizeRel" -d "Select a build configuration"
+complete -c wefti -n '__wefti_in_mode build' -l profile -d "Write a build trace and summary"
+complete -c wefti -n '__wefti_in_mode build' -s t -x -d "Run a Ninja tool"
+complete -c wefti -n '__wefti_in_mode build' -f -a "'--'" -d "End option parsing"
+complete -c wefti -n '__wefti_in_mode build' -f -a '(__fish_complete_directories)'
+complete -c wefti -n '__wefti_in_mode build' -s h -l help -d "Show help"
+
+# Subcommand: test
+complete -c wefti -n __wefti_needs_subcommand -f -a test -d "Run tests from a configured build"
+complete -c wefti -n '__wefti_in_mode test' -s j -l parallel -x -d "Limit the number of parallel jobs"
+complete -c wefti -n '__wefti_in_mode test' -s C -l config -x -a "Debug Release RelWithDebInfo MinSizeRel" -d "Select a build configuration"
+complete -c wefti -n '__wefti_in_mode test' -l failed -d "Run tests from the previous failure log"
+complete -c wefti -n '__wefti_in_mode test' -l watch -d "Rebuild and test when source files change"
+complete -c wefti -n '__wefti_in_mode test' -l repeat-until-fail -x -d "Run each test up to this many times or until it fails"
+complete -c wefti -n '__wefti_in_mode test' -s R -x -d "Include tests by name"
+complete -c wefti -n '__wefti_in_mode test' -s E -x -d "Exclude tests by name"
+complete -c wefti -n '__wefti_in_mode test' -s L -x -d "Include tests by label"
+complete -c wefti -n '__wefti_in_mode test' -o LE -x -d "Exclude tests by label"
+complete -c wefti -n '__wefti_in_mode test' -l slow -d "Show the slowest tests and a duration histogram"
+complete -c wefti -n '__wefti_in_mode test' -l output-on-failure -d "Show output from failed tests"
+complete -c wefti -n '__wefti_in_mode test' -s V -l verbose -d "Show output from all tests"
+complete -c wefti -n '__wefti_in_mode test' -l stop-on-failure -d "Stop starting tests after a failure"
+complete -c wefti -n '__wefti_in_mode test' -l timeout -x -d "Set the default time limit for a test"
+complete -c wefti -n '__wefti_in_mode test' -f -a '(__fish_complete_directories)'
+complete -c wefti -n '__wefti_in_mode test' -s h -l help -d "Show help"
+
+# Subcommand: new
+complete -c wefti -n __wefti_needs_subcommand -f -a new -d "Create a project in a new or empty directory"
+complete -c wefti -n '__wefti_in_mode new; or __wefti_in_mode init' -l exe -d "Create an executable"
+complete -c wefti -n '__wefti_in_mode new; or __wefti_in_mode init' -l lib -d "Create a static library"
+complete -c wefti -n '__wefti_in_mode new; or __wefti_in_mode init' -l lang -x -a "c cxx" -d "Select C or C++"
+complete -c wefti -n '__wefti_in_mode new; or __wefti_in_mode init' -l std -x -a "11 14 17 20 23" -d "Set the language standard"
+complete -c wefti -n '__wefti_in_mode new; or __wefti_in_mode init' -l test -d "Add a sample test and enable CTest"
+complete -c wefti -n '__wefti_in_mode new; or __wefti_in_mode init' -l preset -d "Include Ninja presets"
+complete -c wefti -n '__wefti_in_mode new; or __wefti_in_mode init' -l no-preset -d "Omit Ninja presets"
+complete -c wefti -n '__wefti_in_mode new; or __wefti_in_mode init' -s h -l help -d "Show help"
+
+# Subcommand: init
+complete -c wefti -n __wefti_needs_subcommand -f -a init -d "Create a project in the current directory"
+complete -c wefti -n '__wefti_in_mode init' -l name -x -d "Set the project name"
+
+# Subcommand: env
+complete -c wefti -n __wefti_needs_subcommand -f -a env -d "Show or apply the toolchain environment"
+complete -c wefti -n '__wefti_in_mode env' -l arch -x -a "x64 arm64 x86" -d "Select the target architecture on Windows"
+complete -c wefti -n '__wefti_in_mode env' -l vs -x -d "Select the Visual Studio version"
+complete -c wefti -n '__wefti_in_mode env' -l json -d "Print the environment as JSON"
+complete -c wefti -n '__wefti_in_mode env' -l shell -x -a "pwsh cmd bash zsh sh" -d "Print commands for this shell"
+complete -c wefti -n '__wefti_in_mode env' -f -a "'--'" -d "Run a command with the toolchain environment"
+complete -c wefti -n '__wefti_in_mode env' -s h -l help -d "Show help"
+
+# Subcommand: add
+complete -c wefti -n __wefti_needs_subcommand -f -a add -d "Add a project dependency"
+complete -c wefti -n '__wefti_in_mode add' -l find -x -d "Add a find_package call"
+complete -c wefti -n '__wefti_in_mode add' -l components -x -d "Request comma-separated package components"
+complete -c wefti -n '__wefti_in_mode add' -l name -x -d "Set the dependency name"
+complete -c wefti -n '__wefti_in_mode add' -l link -x -d "Set the library name to link"
+complete -c wefti -n '__wefti_in_mode add' -l private -d "Use private link visibility"
+complete -c wefti -n '__wefti_in_mode add' -l public -d "Use public link visibility"
+complete -c wefti -n '__wefti_in_mode add' -l interface -d "Use interface link visibility"
+complete -c wefti -n '__wefti_in_mode add' -l tag -x -d "Set the Git reference"
+complete -c wefti -n '__wefti_in_mode add' -l commit -x -d "Set the Git commit"
+complete -c wefti -n '__wefti_in_mode add' -l sha256 -x -d "Set the archive SHA-256 digest"
+
+# Subcommand: remove
+complete -c wefti -n __wefti_needs_subcommand -f -a remove -d "Remove a project dependency"
+complete -c wefti -n '__wefti_in_mode add; or __wefti_in_mode remove' -l target -x -d "Select the project target"
+complete -c wefti -n '__wefti_in_mode add; or __wefti_in_mode remove' -l no-lock -d "Skip the lockfile update"
+complete -c wefti -n '__wefti_in_mode add; or __wefti_in_mode remove' -l dry-run -d "Print the proposed CMakeLists.txt"
+complete -c wefti -n '__wefti_in_mode add; or __wefti_in_mode remove' -s h -l help -d "Show help"
+
+# Subcommand: modernize
+complete -c wefti -n __wefti_needs_subcommand -f -a modernize -d "Report or apply CMake file rewrites"
+complete -c wefti -n '__wefti_in_mode modernize' -l diff -d "Print the proposed patch"
+complete -c wefti -n '__wefti_in_mode modernize' -l apply -d "Write the edits"
+complete -c wefti -n '__wefti_in_mode modernize' -l allow-behavior-change -d "Include rules that can change the configuration"
+complete -c wefti -n '__wefti_in_mode modernize' -l rule -x -d "Select a rewrite rule"
+complete -c wefti -n '__wefti_in_mode modernize' -l no-verify -d "Skip the configure comparison"
+complete -c wefti -n '__wefti_in_mode modernize' -s G -x -a "'Ninja' 'Ninja Multi-Config' 'Unix Makefiles' 'Xcode' 'Visual Studio 17 2022' 'Visual Studio 18 2026'" -d "Select the generator"
+complete -c wefti -n '__wefti_in_mode modernize' -s B -r -a '(__fish_complete_directories)' -d "Select the parent directory for temporary builds"
+complete -c wefti -n '__wefti_in_mode modernize' -l json -d "Print the report as JSON"
+complete -c wefti -n '__wefti_in_mode modernize' -F -a "'--'" -d "End option parsing"
+complete -c wefti -n '__wefti_in_mode modernize' -s h -l help -d "Show help"
+
+# Subcommand: sbom
+complete -c wefti -n __wefti_needs_subcommand -f -a sbom -d "Write a software bill of materials"
+complete -c wefti -n '__wefti_in_mode sbom' -l format -x -a "spdx cyclonedx" -d "Select the output format"
+complete -c wefti -n '__wefti_in_mode sbom' -l output -r -F -d "Write the output to a file"
+complete -c wefti -n '__wefti_in_mode sbom' -l source -r -a '(__fish_complete_directories)' -d "Set the source directory"
+complete -c wefti -n '__wefti_in_mode sbom' -f -a '(__fish_complete_directories)'
+complete -c wefti -n '__wefti_in_mode sbom' -s h -l help -d "Show help"
+
+# Subcommand: audit
+complete -c wefti -n __wefti_needs_subcommand -f -a audit -d "Check project dependencies"
+complete -c wefti -n '__wefti_in_mode audit' -l source -r -a '(__fish_complete_directories)' -d "Set the source directory"
+complete -c wefti -n '__wefti_in_mode audit' -l json -d "Print the findings as JSON"
+complete -c wefti -n '__wefti_in_mode audit' -l osv -d "Check for known vulnerabilities with the OSV service"
+complete -c wefti -n '__wefti_in_mode audit' -f -a '(__fish_complete_directories)'
+complete -c wefti -n '__wefti_in_mode audit' -s h -l help -d "Show help"
 
 # Subcommand: explain
 complete -c wefti -n __wefti_needs_subcommand -f -a explain -d "Explain targets, variables, find_package, or genex"
@@ -163,6 +268,9 @@ complete -c wefti -n '__wefti_in_mode doctor' -s h -l help -d "Show doctor help"
 # Subcommand: cache
 complete -c wefti -n __wefti_needs_subcommand -f -a cache -d "Manage the compiler probe cache"
 complete -c wefti -n '__wefti_needs_second_token cache' -f -a "status\t'Show cache size and entry counts' dir\t'Print probe cache directory' clear\t'Remove cache entries and blobs' export\t'Write probe entries to a portable archive' import\t'Read probe entries from a portable archive'"
+complete -c wefti -n '__wefti_needs_second_token cache' -f -a remote -d "Show remote settings and test the connection"
+complete -c wefti -n '__wefti_needs_second_token cache' -f -a pull -d "Restore a pack and verify its entries"
+complete -c wefti -n '__wefti_needs_second_token cache' -f -a push -d "Save verified entries to a remote pack"
 complete -c wefti -n '__wefti_in_mode cache; and test (__wefti_second_arg) = "import"' -l sha256 -x -d "Expected 64-hex-digit SHA-256 digest for trusted import"
 complete -c wefti -n '__wefti_in_mode cache' -s h -l help -d "Show cache help"
 

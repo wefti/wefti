@@ -93,6 +93,195 @@ Register-ArgumentCompleter -Native -CommandName wefti -ScriptBlock {
 
     $inSubcommand = ($elements.Count -gt 2 -or [string]::IsNullOrEmpty($wordToComplete))
 
+    $priorArgs = @()
+    $priorCount = $elements.Count - [int](-not [string]::IsNullOrEmpty($wordToComplete))
+    if ($priorCount -gt 2) {
+        $priorArgs = $elements[2..($priorCount - 1)]
+    }
+
+    # Subcommand: wefti build
+    if ($first -eq 'build' -and $inSubcommand) {
+        if ($priorArgs -contains '--' -or $priorArgs -contains '-t') {
+            return
+        }
+        if ($prev -eq '--config') {
+            return & $matchValues $configs '' $wordToComplete
+        }
+        $options = @(
+            @{ Name = '-j'; Tip = 'Limit the number of parallel jobs' }
+            @{ Name = '-k'; Tip = 'Stop after this many failures' }
+            @{ Name = '-n'; Tip = 'Print commands without running them' }
+            @{ Name = '-v'; Tip = 'Print full command lines' }
+            @{ Name = '--verbose'; Tip = 'Print full command lines' }
+            @{ Name = '--config'; Tip = 'Select a build configuration' }
+            @{ Name = '--profile'; Tip = 'Write a build trace and summary' }
+            @{ Name = '-t'; Tip = 'Run a Ninja tool' }
+            @{ Name = '--'; Tip = 'End option parsing' }
+            @{ Name = '-h'; Tip = 'Show help' }
+            @{ Name = '--help'; Tip = 'Show help' }
+        )
+        return & $matchOptions $options $wordToComplete
+    }
+
+    # Subcommand: wefti test
+    if ($first -eq 'test' -and $inSubcommand) {
+        if ($wordToComplete -match '^(-C|--config)=(.*)$') {
+            return & $matchValues $configs ($Matches[1] + '=') $Matches[2]
+        }
+        if ($prev -in @('-C', '--config')) {
+            return & $matchValues $configs '' $wordToComplete
+        }
+        $options = @(
+            @{ Name = '-j'; Tip = 'Limit the number of parallel jobs' }
+            @{ Name = '--parallel'; Tip = 'Limit the number of parallel jobs' }
+            @{ Name = '-C'; Tip = 'Select a build configuration' }
+            @{ Name = '--config'; Tip = 'Select a build configuration' }
+            @{ Name = '--failed'; Tip = 'Run tests from the previous failure log' }
+            @{ Name = '--watch'; Tip = 'Rebuild and test when source files change' }
+            @{ Name = '--repeat-until-fail'; Tip = 'Run each test up to this many times or until it fails' }
+            @{ Name = '-R'; Tip = 'Include tests by name' }
+            @{ Name = '-E'; Tip = 'Exclude tests by name' }
+            @{ Name = '-L'; Tip = 'Include tests by label' }
+            @{ Name = '-LE'; Tip = 'Exclude tests by label' }
+            @{ Name = '--slow'; Tip = 'Show the slowest tests and a duration histogram' }
+            @{ Name = '--output-on-failure'; Tip = 'Show output from failed tests' }
+            @{ Name = '-V'; Tip = 'Show output from all tests' }
+            @{ Name = '--verbose'; Tip = 'Show output from all tests' }
+            @{ Name = '--stop-on-failure'; Tip = 'Stop starting tests after a failure' }
+            @{ Name = '--timeout'; Tip = 'Set the default time limit for a test' }
+            @{ Name = '-h'; Tip = 'Show help' }
+            @{ Name = '--help'; Tip = 'Show help' }
+        )
+        return & $matchOptions $options $wordToComplete
+    }
+
+    # Subcommand: wefti new or wefti init
+    if (($first -eq 'new' -or $first -eq 'init') -and $inSubcommand) {
+        if ($prev -eq '--lang') {
+            return & $matchValues @('c', 'cxx') '' $wordToComplete
+        }
+        if ($prev -eq '--std') {
+            return & $matchValues @('11', '14', '17', '20', '23') '' $wordToComplete
+        }
+        $options = @(
+            @{ Name = '--exe'; Tip = 'Create an executable' }
+            @{ Name = '--lib'; Tip = 'Create a static library' }
+            @{ Name = '--lang'; Tip = 'Select C or C++' }
+            @{ Name = '--std'; Tip = 'Set the language standard' }
+            @{ Name = '--test'; Tip = 'Add a sample test and enable CTest' }
+            @{ Name = '--preset'; Tip = 'Include Ninja presets' }
+            @{ Name = '--no-preset'; Tip = 'Omit Ninja presets' }
+            @{ Name = '-h'; Tip = 'Show help' }
+            @{ Name = '--help'; Tip = 'Show help' }
+        )
+        if ($first -eq 'init') {
+            $options += @(
+                @{ Name = '--name'; Tip = 'Set the project name' }
+            )
+        }
+        return & $matchOptions $options $wordToComplete
+    }
+
+    # Subcommand: wefti env
+    if ($first -eq 'env' -and $inSubcommand) {
+        if ($priorArgs -contains '--') {
+            return
+        }
+        if ($prev -eq '--arch') {
+            return & $matchValues @('x64', 'arm64', 'x86') '' $wordToComplete
+        }
+        if ($prev -eq '--shell') {
+            return & $matchValues @('pwsh', 'cmd', 'bash', 'zsh', 'sh') '' $wordToComplete
+        }
+        $options = @(
+            @{ Name = '--arch'; Tip = 'Select the target architecture on Windows' }
+            @{ Name = '--vs'; Tip = 'Select the Visual Studio version' }
+            @{ Name = '--json'; Tip = 'Print the environment as JSON' }
+            @{ Name = '--shell'; Tip = 'Print commands for this shell' }
+            @{ Name = '--'; Tip = 'Run a command with the toolchain environment' }
+            @{ Name = '-h'; Tip = 'Show help' }
+            @{ Name = '--help'; Tip = 'Show help' }
+        )
+        return & $matchOptions $options $wordToComplete
+    }
+
+    # Subcommand: wefti add or wefti remove
+    if (($first -eq 'add' -or $first -eq 'remove') -and $inSubcommand) {
+        $options = @(
+            @{ Name = '--target'; Tip = 'Select the project target' }
+            @{ Name = '--no-lock'; Tip = 'Skip the lockfile update' }
+            @{ Name = '--dry-run'; Tip = 'Print the proposed CMakeLists.txt' }
+            @{ Name = '-h'; Tip = 'Show help' }
+            @{ Name = '--help'; Tip = 'Show help' }
+        )
+        if ($first -eq 'add') {
+            $options += @(
+                @{ Name = '--find'; Tip = 'Add a find_package call' }
+                @{ Name = '--components'; Tip = 'Request comma-separated package components' }
+                @{ Name = '--name'; Tip = 'Set the dependency name' }
+                @{ Name = '--link'; Tip = 'Set the library name to link' }
+                @{ Name = '--private'; Tip = 'Use private link visibility' }
+                @{ Name = '--public'; Tip = 'Use public link visibility' }
+                @{ Name = '--interface'; Tip = 'Use interface link visibility' }
+                @{ Name = '--tag'; Tip = 'Set the Git reference' }
+                @{ Name = '--commit'; Tip = 'Set the Git commit' }
+                @{ Name = '--sha256'; Tip = 'Set the archive SHA-256 digest' }
+            )
+        }
+        return & $matchOptions $options $wordToComplete
+    }
+
+    # Subcommand: wefti modernize
+    if ($first -eq 'modernize' -and $inSubcommand) {
+        if ($priorArgs -contains '--') {
+            return
+        }
+        if ($prev -eq '-G') {
+            return & $matchValues $generators '' $wordToComplete
+        }
+        $options = @(
+            @{ Name = '--diff'; Tip = 'Print the proposed patch' }
+            @{ Name = '--apply'; Tip = 'Write the edits' }
+            @{ Name = '--allow-behavior-change'; Tip = 'Include rules that can change the configuration' }
+            @{ Name = '--rule'; Tip = 'Select a rewrite rule' }
+            @{ Name = '--no-verify'; Tip = 'Skip the configure comparison' }
+            @{ Name = '-G'; Tip = 'Select the generator' }
+            @{ Name = '-B'; Tip = 'Select the parent directory for temporary builds' }
+            @{ Name = '--json'; Tip = 'Print the report as JSON' }
+            @{ Name = '--'; Tip = 'End option parsing' }
+            @{ Name = '-h'; Tip = 'Show help' }
+            @{ Name = '--help'; Tip = 'Show help' }
+        )
+        return & $matchOptions $options $wordToComplete
+    }
+
+    # Subcommand: wefti sbom
+    if ($first -eq 'sbom' -and $inSubcommand) {
+        if ($prev -eq '--format') {
+            return & $matchValues @('spdx', 'cyclonedx') '' $wordToComplete
+        }
+        $options = @(
+            @{ Name = '--format'; Tip = 'Select the output format' }
+            @{ Name = '--output'; Tip = 'Write the output to a file' }
+            @{ Name = '--source'; Tip = 'Set the source directory' }
+            @{ Name = '-h'; Tip = 'Show help' }
+            @{ Name = '--help'; Tip = 'Show help' }
+        )
+        return & $matchOptions $options $wordToComplete
+    }
+
+    # Subcommand: wefti audit
+    if ($first -eq 'audit' -and $inSubcommand) {
+        $options = @(
+            @{ Name = '--source'; Tip = 'Set the source directory' }
+            @{ Name = '--json'; Tip = 'Print the findings as JSON' }
+            @{ Name = '--osv'; Tip = 'Check for known vulnerabilities with the OSV service' }
+            @{ Name = '-h'; Tip = 'Show help' }
+            @{ Name = '--help'; Tip = 'Show help' }
+        )
+        return & $matchOptions $options $wordToComplete
+    }
+
     # Subcommand: wefti explain
     if ($first -eq 'explain' -and $inSubcommand) {
         if ($wordToComplete -like '--color=*') {
@@ -372,6 +561,9 @@ Register-ArgumentCompleter -Native -CommandName wefti -ScriptBlock {
                 @{ Name = 'status'; Tip = 'Show cache size and entry counts (default)' }
                 @{ Name = 'dir'; Tip = 'Print the probe cache directory' }
                 @{ Name = 'clear'; Tip = 'Remove cache entries, blobs, and staged candidates' }
+                @{ Name = 'remote'; Tip = 'Show remote settings and test the connection' }
+                @{ Name = 'pull'; Tip = 'Restore a pack and verify its entries' }
+                @{ Name = 'push'; Tip = 'Save verified entries to a remote pack' }
                 @{ Name = 'export'; Tip = 'Write valid probe entries to a portable archive' }
                 @{ Name = 'import'; Tip = 'Read probe entries from a portable archive' }
                 @{ Name = '-h'; Tip = 'Show cache help' }
@@ -678,6 +870,16 @@ Register-ArgumentCompleter -Native -CommandName wefti -ScriptBlock {
     }
 
     $configureOpts = @(
+        @{ Name = 'build'; Tip = 'Build with the built-in Ninja executor' }
+        @{ Name = 'test'; Tip = 'Run tests from a configured build' }
+        @{ Name = 'new'; Tip = 'Create a project in a new or empty directory' }
+        @{ Name = 'init'; Tip = 'Create a project in the current directory' }
+        @{ Name = 'env'; Tip = 'Show or apply the toolchain environment' }
+        @{ Name = 'add'; Tip = 'Add a project dependency' }
+        @{ Name = 'remove'; Tip = 'Remove a project dependency' }
+        @{ Name = 'modernize'; Tip = 'Report or apply CMake file rewrites' }
+        @{ Name = 'sbom'; Tip = 'Write a software bill of materials' }
+        @{ Name = 'audit'; Tip = 'Check project dependencies' }
         @{ Name = 'explain'; Tip = 'Explain targets, variables, find_package, or genex' }
         @{ Name = 'preset'; Tip = 'Show a resolved preset' }
         @{ Name = 'diff-config'; Tip = 'Compare two configured build directories' }

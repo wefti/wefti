@@ -66,6 +66,126 @@ _wefti_langs() {
   _describe -t langs 'language' langs
 }
 
+_wefti_native_build() {
+  _arguments -S \
+    '-j+[Limit the number of parallel jobs]:jobs:' \
+    '-k+[Stop after this many failures]:failures:' \
+    '-n[Print commands without running them]' \
+    '(-v --verbose)'{-v,--verbose}'[Print full command lines]' \
+    '--config[Select a build configuration]:configuration:_wefti_configs' \
+    '--profile=-[Write a build trace and summary]::directory:_directories' \
+    '-t[Run a Ninja tool]:tool:' \
+    '--[End option parsing]' \
+    '(-h --help)'{-h,--help}'[Show help]' \
+    '1:build directory:_directories'
+}
+
+_wefti_native_test() {
+  _arguments -S \
+    '(-j --parallel)'{-j+,--parallel=}'[Limit the number of parallel jobs]:jobs:' \
+    '(-C --config)'{-C,--config=}'[Select a build configuration]:configuration:_wefti_configs' \
+    '--failed[Run tests from the previous failure log]' \
+    '--watch[Rebuild and test when source files change]' \
+    '--repeat-until-fail=[Run each test up to this many times or until it fails]:count:' \
+    '-R[Include tests by name]:regular expression:' \
+    '-E[Exclude tests by name]:regular expression:' \
+    '-L[Include tests by label]:label:' \
+    '-LE[Exclude tests by label]:label:' \
+    '--slow[Show the slowest tests and a duration histogram]' \
+    '--output-on-failure[Show output from failed tests]' \
+    '(-V --verbose)'{-V,--verbose}'[Show output from all tests]' \
+    '--stop-on-failure[Stop starting tests after a failure]' \
+    '--timeout=[Set the default time limit for a test]:seconds:' \
+    '(-h --help)'{-h,--help}'[Show help]' \
+    '1:build directory:_directories'
+}
+
+_wefti_new() {
+  local -a options
+  if [[ "$first" == init ]]; then
+    options=(
+      '--name[Set the project name]:name:'
+    )
+  fi
+  _arguments -S \
+    "${options[@]}" \
+    '--exe[Create an executable]' \
+    '--lib[Create a static library]' \
+    '--lang[Select C or C++]:language:(c cxx)' \
+    '--std[Set the language standard]:standard:(11 14 17 20 23)' \
+    '--test[Add a sample test and enable CTest]' \
+    '--preset[Include Ninja presets]' \
+    '--no-preset[Omit Ninja presets]' \
+    '(-h --help)'{-h,--help}'[Show help]'
+}
+
+_wefti_env() {
+  _arguments -S \
+    '--arch[Select the target architecture on Windows]:architecture:(x64 arm64 x86)' \
+    '--vs[Select the Visual Studio version]:version:' \
+    '--json[Print the environment as JSON]' \
+    '--shell[Print commands for this shell]:shell:(pwsh cmd bash zsh sh)' \
+    '--[Run a command with the toolchain environment]' \
+    '(-h --help)'{-h,--help}'[Show help]'
+}
+
+_wefti_add() {
+  local -a options
+  if [[ "$first" == add ]]; then
+    options=(
+      '--find[Add a find_package call]:package:'
+      '--components[Request comma-separated package components]:components:'
+      '--name[Set the dependency name]:name:'
+      '--link[Set the library name to link]:library:'
+      '--private[Use private link visibility]'
+      '--public[Use public link visibility]'
+      '--interface[Use interface link visibility]'
+      '--tag[Set the Git reference]:reference:'
+      '--commit[Set the Git commit]:commit:'
+      '--sha256[Set the archive SHA-256 digest]:digest:'
+    )
+  fi
+  _arguments -S \
+    "${options[@]}" \
+    '--target[Select the project target]:target:' \
+    '--no-lock[Skip the lockfile update]' \
+    '--dry-run[Print the proposed CMakeLists.txt]' \
+    '(-h --help)'{-h,--help}'[Show help]'
+}
+
+_wefti_modernize() {
+  _arguments -S \
+    '--diff[Print the proposed patch]' \
+    '--apply[Write the edits]' \
+    '--allow-behavior-change[Include rules that can change the configuration]' \
+    '--rule[Select a rewrite rule]:rule ID:' \
+    '--no-verify[Skip the configure comparison]' \
+    '-G[Select the generator]:generator:_wefti_generators' \
+    '-B[Select the parent directory for temporary builds]:directory:_directories' \
+    '--json[Print the report as JSON]' \
+    '--[End option parsing]' \
+    '(-h --help)'{-h,--help}'[Show help]' \
+    '*:path:_files'
+}
+
+_wefti_sbom() {
+  _arguments -S \
+    '--format[Select the output format]:format:(spdx cyclonedx)' \
+    '--output[Write the output to a file]:file:_files' \
+    '--source[Set the source directory]:directory:_directories' \
+    '(-h --help)'{-h,--help}'[Show help]' \
+    '1:build directory:_directories'
+}
+
+_wefti_audit() {
+  _arguments -S \
+    '--source[Set the source directory]:directory:_directories' \
+    '--json[Print the findings as JSON]' \
+    '--osv[Check for known vulnerabilities with the OSV service]' \
+    '(-h --help)'{-h,--help}'[Show help]' \
+    '1:build directory:_directories'
+}
+
 _wefti_explain() {
   _arguments -s -S \
     '-B+[Read CMakeCache.txt from this build directory]:build directory:_directories' \
@@ -208,6 +328,9 @@ _wefti_cache() {
       'status:Show cache size and entry counts (default)'
       'dir:Print the probe cache directory'
       'clear:Remove cache entries, blobs, and staged candidates'
+      'remote:Show remote settings and test the connection'
+      'pull:Restore a pack and verify its entries'
+      'push:Save verified entries to a remote pack'
       'export:Write valid probe entries to a portable archive'
       'import:Read probe entries from a portable archive'
     )
@@ -449,6 +572,54 @@ _wefti() {
   local first="${words[2]}"
   if (( CURRENT >= 3 )); then
     case "$first" in
+      build)
+        shift words
+        (( CURRENT-- ))
+        _wefti_native_build
+        return
+        ;;
+      test)
+        shift words
+        (( CURRENT-- ))
+        _wefti_native_test
+        return
+        ;;
+      new|init)
+        shift words
+        (( CURRENT-- ))
+        _wefti_new
+        return
+        ;;
+      env)
+        shift words
+        (( CURRENT-- ))
+        _wefti_env
+        return
+        ;;
+      add|remove)
+        shift words
+        (( CURRENT-- ))
+        _wefti_add
+        return
+        ;;
+      modernize)
+        shift words
+        (( CURRENT-- ))
+        _wefti_modernize
+        return
+        ;;
+      sbom)
+        shift words
+        (( CURRENT-- ))
+        _wefti_sbom
+        return
+        ;;
+      audit)
+        shift words
+        (( CURRENT-- ))
+        _wefti_audit
+        return
+        ;;
       explain)
         shift words
         (( CURRENT-- ))
@@ -679,7 +850,7 @@ _wefti() {
     '--help-variable[Print help for one variable]:variable:' \
     '--help-variable-list[List variables with help available]::file:_files' \
     '--help-variables[Print cmake-variables manual]::file:_files' \
-    '1:subcommand or path:((explain\:"Explain targets, variables, find_package, or genex" preset\:"Show a resolved preset" diff-config\:"Compare two configured build directories" fmt\:"Losslessly format CMake listfiles" lint\:"Run static lint rules on CMake listfiles" unused\:"Find unused packages, links, and variables" graph\:"Show the target dependency graph" verify\:"Verify configure parity against CMake 4.5.1" doctor\:"Inspect tools, probe cache, and build drift" cache\:"Manage the compiler probe cache" ccmake\:"Start the interactive cache editor TUI" ctest\:"Run the bundled CTest driver" cpack\:"Run the bundled CPack driver" lsp\:"Start the CMake language server over stdio" watch\:"Configure again when a listfile changes" shim\:"Make cmake, ctest, cpack, and ccmake run Wefti" self-update\:"Install the latest Wefti release"))' \
+    '1:subcommand or path:((build\:"Build with the built-in Ninja executor" test\:"Run tests from a configured build" new\:"Create a project in a new or empty directory" init\:"Create a project in the current directory" env\:"Show or apply the toolchain environment" add\:"Add a project dependency" remove\:"Remove a project dependency" modernize\:"Report or apply CMake file rewrites" sbom\:"Write a software bill of materials" audit\:"Check project dependencies" explain\:"Explain targets, variables, find_package, or genex" preset\:"Show a resolved preset" diff-config\:"Compare two configured build directories" fmt\:"Losslessly format CMake listfiles" lint\:"Run static lint rules on CMake listfiles" unused\:"Find unused packages, links, and variables" graph\:"Show the target dependency graph" verify\:"Verify configure parity against CMake 4.5.1" doctor\:"Inspect tools, probe cache, and build drift" cache\:"Manage the compiler probe cache" ccmake\:"Start the interactive cache editor TUI" ctest\:"Run the bundled CTest driver" cpack\:"Run the bundled CPack driver" lsp\:"Start the CMake language server over stdio" watch\:"Configure again when a listfile changes" shim\:"Make cmake, ctest, cpack, and ccmake run Wefti" self-update\:"Install the latest Wefti release"))' \
     '*:path:_directories'
 }
 
