@@ -22,3 +22,6 @@ __pycache__/
 # Local-only blog draft & assets (kept locally, not tracked in repo)
 /docs/REFLECTIONS.md
 /assets/reflections/
+
+# Local-only agent rules for one workstation (see AGENTS.md)
+/AGENTS.local.md
