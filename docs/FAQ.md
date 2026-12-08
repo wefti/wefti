@@ -123,11 +123,11 @@ When nothing changed at all, the no-op configure skips the evaluation of every l
 | `wefti lint` | Checks CMake files with 12 rules and can fix many findings |
 | `wefti verify` | Compares Wefti with your own CMake 4.5.1 on copies of your project |
 | `wefti doctor` | Finds a stale `CMakeCache.txt` |
-| `wefti cache` | Inspects, clears, exports, and imports the probe cache |
+| `wefti cache` | Inspects, clears, exports, and imports the probe cache, and pulls from and pushes to a remote cache |
 | `wefti self-update` | Updates an install from the script or an archive to the newest release, after it checks the SHA-256 digest |
 | `wefti shim` | Makes `cmake`, `ctest`, `cpack`, and `ccmake` run Wefti through links in one directory that you put on `PATH` |
 
-Native mode also adds `--profile` flame graphs, `--hermetic` input checks, `--fetch-lock` lockfiles, rich errors that point at the source line, and a `compile_commands.json` for each configuration. [Tooling](TOOLING.md) has examples and every flag.
+Native mode also adds `--profile` flame graphs, `--hermetic` input checks, `--fetch-lock` lockfiles, rich errors that point at the source line, and a `compile_commands.json` for each configuration. [Tooling](TOOLING.md) has examples, every flag, and the project commands that this table does not list: `build`, `test`, `new`, `init`, `env`, `add`, `remove`, `modernize`, `sbom`, and `audit`.
 
 ## How do I see why a configure ran, or configure again on every save?
 
@@ -227,7 +227,8 @@ Version 0.3.0 renamed the project from `rcmake` to `wefti`, and the old names no
 1. Uninstall 0.2.x, or install the new version into a new prefix.
 2. Rename `.rcmake.toml` to `.wefti.toml`.
 3. Rename each `RCMAKE_*` environment variable to `WEFTI_*`, for example `WEFTI_PROBE_CACHE`.
-4. Install the `wefti` editor extensions. The package names are `wefti` (Homebrew, Scoop, and Nix) and `Wefti.Wefti` (WinGet).
+4. Install the `wefti` package in place of the old package. The package names are `wefti` (Homebrew, Scoop, and Nix) and `Wefti.Wefti` (WinGet).
+5. Install the `wefti` editor extensions in place of the old extensions.
 
 Build tree data now lives in `CMakeFiles/wefti/` and the shared cache in a `wefti` directory. As a result, your first configure after the upgrade takes as long as a cold one. You can delete the old cache directory.
 
@@ -239,7 +240,7 @@ Build tree data now lives in `CMakeFiles/wefti/` and the shared cache in a `weft
 - **GPU and Swift testing.** Wefti generates CUDA, HIP, and Swift builds, but standard CI runners have no GPU and no full Swift or HIP toolchain.
 - **Reproducible archives.** `cmake -E tar` and CPack record user and group 0, so the output is the same every time.
 - **`try_compile`.** Wefti builds probes itself instead of calling Ninja, Make, MSBuild, or xcodebuild. Settings that only those IDE tools read (`CMAKE_GENERATOR_TOOLSET`, `CMAKE_XCODE_ATTRIBUTE_*`) do not affect probes.
-- **`--version`.** Line 1 reads `<tool> version 4.5.1` and line 2 names the Wefti version, such as `wefti 0.3.0`.
+- **`--version`.** Line 1 reads `<tool> version 4.5.1` and line 2 names the Wefti version, such as `wefti 0.4.0`.
 - **`cmake --install --strip`.** The strip step appears only when `CMAKE_STRIP` is not a false value.
 
 ## How do I check parity on my project or report a bug?

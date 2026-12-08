@@ -33,6 +33,7 @@ body:
         - Linux x86_64
         - Linux aarch64
         - Windows x86_64
+        - Windows aarch64
         - Other
     validations:
       required: true

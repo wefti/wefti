@@ -136,6 +136,8 @@ The release workflow builds the Intel macOS archive on an Apple Silicon runner. 
 
 Do not edit these files by hand. After a release has its `SHA256SUMS.txt`, run the script.
 
+The script does not write `aur/PKGBUILD` and `nixpkgs/package.nix`. Update the version and the hashes in these two files by hand for each release.
+
 ```sh
 python3 scripts/generate-manifests.py \
   --version <version> \

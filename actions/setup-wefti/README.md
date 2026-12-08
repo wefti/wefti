@@ -3,10 +3,10 @@
 This action installs Wefti on Linux, macOS, and Windows. It verifies the release archive against a SHA-256 checksum.
 
 ```yaml
-- uses: wefti/setup-wefti@v1
+- uses: wefti/wefti/actions/setup-wefti@v0.4.0
 ```
 
-The same action is available at `wefti/wefti/actions/setup-wefti` in the Wefti repository. Run `wefti -S . -B build` after setup. Your workflow supplies the compiler and build tool.
+Run `wefti -S . -B build` after setup. Your workflow supplies the compiler and build tool.
 
 | Input | Default | Effect |
 | --- | --- | --- |

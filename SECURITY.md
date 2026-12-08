@@ -16,7 +16,7 @@ Include these details.
 
 ## Protections
 
-- 40 of the 41 workspace crates use `#![forbid(unsafe_code)]`. The one exception, `wefti-winproc`, allows `unsafe` only in the audited file `crates/wefti-winproc/src/ffi.rs` (ADR-056).
+- 42 of the 43 workspace crates use `#![forbid(unsafe_code)]`. The one exception, `wefti-winproc`, allows `unsafe` only in the audited file `crates/wefti-winproc/src/ffi.rs` (ADR-056).
 - Input that reaches Wefti produces an error instead of a crash. `wefti_base::Limits` caps recursion depth, variable expansion, loop counts, and file sizes.
 - Archive extraction checks every member path and rejects directory traversal and symlink escapes.
 - `scripts/install.sh` and `scripts/install.ps1` check the SHA-256 digest of each release archive before they install it.

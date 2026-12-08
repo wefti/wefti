@@ -32,7 +32,7 @@ When you call `wefti`, repeated configures get faster and stale build trees get 
 On GitHub Actions, use the setup action to install Wefti and enable GitHub Actions Cache v2 for later steps. [Setup Wefti](../actions/setup-wefti/README.md)
 
 ```yaml
-- uses: wefti/setup-wefti@v1
+- uses: wefti/wefti/actions/setup-wefti@v0.4.0
 - run: wefti -S . -B build
 ```
 
@@ -223,7 +223,7 @@ Any of these prevents the skip for one configure. They are `--fresh`, `--graphvi
 
 When the generation skip does not apply, Wefti can still reuse the `build.ninja` text of each target that did not change. The file `CMakeFiles/wefti/target-cache.v1.bin` holds the rendered text of each target with a key. A configure renders only the targets whose key changed. A missing or damaged cache file only means a full render.
 
-The cache is off by default. Set `WEFTI_INCREMENTAL_NINJA=1` to enable it for a native configure of a single-configuration `Ninja` build. The cache works with the generation skip. Set `WEFTI_VERIFY_INCREMENTAL_GEN=1` to enable the cache and compare its output with a full render. Generation fails if the outputs differ. `WEFTI_INCREMENTAL_NINJA=0` overrides verification. `WEFTI_MEASURE_REPLAY=1` writes the number of reused and rebuilt targets to `CMakeFiles/wefti/f3-result.v1.json`. Compatibility mode, `WEFTI_ORACLE_MODE=1`, `WEFTI_NO_INCREMENTAL=1`, and `Ninja Multi-Config` disable the cache.
+The cache is on by default for a native configure of a single-configuration `Ninja` build. Set `WEFTI_INCREMENTAL_NINJA=0` to turn it off. The cache works with the generation skip. Set `WEFTI_VERIFY_INCREMENTAL_GEN=1` to compare the cache output with a full render. Generation fails if the outputs differ. `WEFTI_INCREMENTAL_NINJA=0` overrides verification. `WEFTI_MEASURE_REPLAY=1` writes the number of reused and rebuilt targets to `CMakeFiles/wefti/f3-result.v1.json`. Compatibility mode, `WEFTI_ORACLE_MODE=1`, `WEFTI_NO_INCREMENTAL=1`, and `Ninja Multi-Config` disable the cache.
 
 ## Why a configure ran
 

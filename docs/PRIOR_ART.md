@@ -1,6 +1,6 @@
 # Prior art and dependency licence log
 
-The crate versions and licence expressions below come from the locked Cargo graph for `wefti` 0.3.0.
+The crate versions and licence expressions below come from the locked Cargo graph for `wefti` 0.4.0.
 
 ## Contents
 
@@ -82,29 +82,34 @@ All 43 workspace crates use `MIT OR Apache-2.0`. All crates except `wefti-winpro
 | `wefti-build` | In-process build-graph execution for probes and build fallback |
 | `wefti-buildinfo` | Bounded File API, cache, compile-database, and find-trace readers and comparator |
 | `wefti-ccmake` | Clean-room terminal cache editor (`ccmake`) for Unix and Windows |
+| `wefti-cli` | Multi-call `wefti` binary for `cmake`, `ctest`, `cpack`, `ccmake`, and the native subcommands |
 | `wefti-commands` | Built-in CMake commands, `project()`, `try_compile()`, probe cache, and replay |
 | `wefti-cpack` | Archives, Linux `DEB`, `RPM`, and `AppImage`, macOS `Bundle`, `DragNDrop`, and `productbuild`, plus `WIX`, `NSIS`, `NSIS64`, `IFW`, and `NuGet` |
 | `wefti-cps` | Common Package Specification 0.15.0 reader, validator, and writer |
 | `wefti-ctest` | Test discovery, parallel scheduling, jobserver access, and reporting |
 | `wefti-cxxmodules` | C++20 named module dependency scanning, `dyndep`, and module maps |
 | `wefti-dap` | CMake 4.5.1 `--debugger` Debug Adapter Protocol server on Unix sockets and Windows named pipes |
+| `wefti-data` | Embedded CMake 4.5.1 `Modules`, `Templates`, and `Help` archive |
 | `wefti-diag` | Diagnostics, backtraces, SARIF 2.1.0, and policy registry |
 | `wefti-eval` | Script interpreter, scopes, control flow, replay checkpoints, and debug hooks |
 | `wefti-expr` | Variable expansion, escape decoding, and `if()` condition evaluation |
 | `wefti-fetch` | FetchContent archive cache, Git mirrors, and lockfiles |
 | `wefti-fortran` | Pure-Rust Fortran source scanning and `.mod` dependency collation with no disk access |
+| `wefti-fuzz` | Seeded generative fuzzer for the parsers, not linked into `wefti` |
 | `wefti-gen-common` | Shared File API, multi-config `compile_commands.json`, install, CTest, and export outputs |
 | `wefti-gen-make` | `Unix Makefiles` and `NMake Makefiles` generators |
 | `wefti-gen-ninja` | `Ninja` and `Ninja Multi-Config` generators |
 | `wefti-gen-vs` | `Visual Studio 17 2022` and `18 2026` generators |
 | `wefti-gen-xcode` | `Xcode` project and scheme generator |
 | `wefti-genex` | Generator expression parser and evaluator |
+| `wefti-harness` | Differential test runner and the `wefti-verify` binary |
 | `wefti-host` | `Host` trait with `NativeHost` and `PureHost` backends |
 | `wefti-instrument` | Instrumentation API v1 queries, snippets, hooks, and traces |
 | `wefti-json` | JsonCpp-compatible JSON parser and writers |
 | `wefti-language-tools` | `.wefti.toml` loader, lossless formatter (`fmt`), and 12-rule static linter with autofix (`lint`) |
 | `wefti-lsp` | Language Server Protocol server for CMake listfiles |
 | `wefti-model` | Arena-based project state, targets, properties, and cache |
+| `wefti-ninja` | Ninja-compatible manifest parser, scheduler, and build executor |
 | `wefti-presets` | CMake Presets schema v13 loader and resolver |
 | `wefti-regex` | KWSys regular expression engine and glob converter |
 | `wefti-resolve` | Target resolution, transitive usage graphs, CUDA, HIP, Swift, RPATH, and `BuildGraph` lowering |
@@ -112,6 +117,7 @@ All 43 workspace crates use `MIT OR Apache-2.0`. All crates except `wefti-winpro
 | `wefti-store` | Content-addressed probe store, input stamps, GC, and portable exchange |
 | `wefti-syntax` | Raw-byte listfile parser and lossless concrete token stream |
 | `wefti-tool-e` | Built-in `cmake -E` utilities and Fortran and Qt tool drivers |
+| `wefti-wasm` | Browser playground runtime, built into `site/wasm/` |
 | `wefti-winproc` | Audited Windows process FFI for direct-build instrumentation (ADR-056) |
 
 ## Windows host and 7-Zip support

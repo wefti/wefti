@@ -11,7 +11,7 @@ Wefti must behave like CMake 4.5.1. We test it against the official CMake 4.5.1 
 ## Set up
 
 1. Use the Rust toolchain in `rust-toolchain.toml`, which is Rust 1.99.1 with `rustfmt` and `clippy`. `rustup` installs it when you first run a Cargo command in the repository.
-2. Install Python 3.11 or later for the scripts in `tools/`.
+2. Install Python 3.12 or later for the scripts in `tools/`.
 3. Install Ninja to run the generator and corpus tests.
 4. Load the environment in each new shell.
 
@@ -115,7 +115,7 @@ The evaluator, expression engines, presets loader, and generators must not call 
 | Processes | `run`, `run_bounded` |
 | Time | `now`, `monotonic` |
 
-`NativeHost` talks to the real operating system, while `PureHost` provides an in-memory host for fast, deterministic tests. `clippy.toml` bans the direct `std` calls everywhere except `wefti-host`, the `wefti-cli` entry point, and `wefti-harness`.
+`NativeHost` talks to the real operating system, while `PureHost` provides an in-memory host for fast, deterministic tests. `clippy.toml` bans the direct `std` calls in all crates. The exceptions are `wefti-host`, the `wefti-cli` entry point, `wefti-harness`, build scripts, and a small number of files that carry an explicit `#[allow(clippy::disallowed_methods)]`.
 
 Every path passed to `Host` must be absolute. Do not rely on or change the process working directory.
 
@@ -140,7 +140,7 @@ cargo test --workspace
 python3 tools/measure/licence_scan.py --check-hygiene
 ```
 
-`scripts/gate.sh` runs all of these checks along with the recorded CLI and script cases.
+`scripts/gate.sh` runs all of these checks. It then stages the build and runs the recorded CLI and script cases, so it needs the oracle.
 
 If you touch `wefti-gen-xcode` or `wefti-gen-vs`, run Clippy with the cross-platform generator features enabled as well.
 
@@ -176,6 +176,16 @@ cargo run --bin wefti-harness -- --suite <name> --record
 ```
 
 If you do not have the oracle, pass `--offline` to compare with the recorded baselines.
+
+Some differential tools do not run in CI. Run the tool that fits your change. Each one compares the staged `wefti` with the oracle and prints its options with `--help`.
+
+| Change | Tool |
+| --- | --- |
+| `--debugger` command-line behavior | `conformance/cases/cli-ux/debugger_cli.py` |
+| Debug Adapter Protocol transcripts | `tools/dap/dap_diff.py` |
+| `ccmake` terminal behavior | `tools/ccmake/pty_diff.py` |
+| Language activation fixtures | `conformance/cases/languages/verify.py` |
+| Archive and compression codecs | `tools/measure/codec_fuzz.py` |
 
 ## Add a dependency
 

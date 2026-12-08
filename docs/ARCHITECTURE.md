@@ -52,7 +52,7 @@ Some generator expressions, such as `$<TARGET_PROPERTY:...>`, need facts that on
 
 ## Workspace crate map
 
-The "Depends on" column lists workspace crates only. See [ADR-001 through ADR-067](ADR.md) for the design decisions.
+The "Depends on" column lists workspace crates only. See [ADR-001 through ADR-071](ADR.md) for the design decisions.
 
 ### Foundation and language
 
@@ -61,7 +61,7 @@ The "Depends on" column lists workspace crates only. See [ADR-001 through ADR-06
 | `wefti-base` | Byte strings, CMake lists, truthiness (`is_on`, `is_off`), versions, lexical paths, hashes, and resource limits | none |
 | `wefti-json` | JsonCpp-compatible JSON parser and writers for `string(JSON)`, presets, File API, and SARIF | `base` |
 | `wefti-diag` | Source spans, backtraces, CMake 4.5.1 diagnostic text, policy registry `CMP0000` to `CMP0226`, and SARIF 2.1.0 | `base`, `json` |
-| `wefti-host` | `Host` trait for filesystem, environment, process, and clock access, plus `NativeHost`, `PureHost`, and conformance suite | `base` |
+| `wefti-host` | `Host` trait for filesystem, environment, process, and clock access, plus `NativeHost`, `PureHost`, and conformance suite | `base`, `winproc` (Windows) |
 | `wefti-winproc` | Audited Windows system calls for parent build tool lookup, process identity, and a detached launch that inherits only listed handles (ADR-056). Only `src/ffi.rs` contains `unsafe` code | `base` |
 | `wefti-syntax` | Raw-byte lexer, strict `ListFile` parser, and lossless concrete token stream (`0..src.len()`) for `fmt`, `lint`, and `lsp` | `base`, `diag` |
 | `wefti-regex` | Independent CMake (KWSys) byte regex engine with `CMAKE_MATCH_<n>` and glob conversion | `base` |
@@ -86,10 +86,10 @@ The "Depends on" column lists workspace crates only. See [ADR-001 through ADR-06
 | Crate | Responsibility | Depends on |
 | --- | --- | --- |
 | `wefti-gen-common` | Shared generator outputs including File API, `compile_commands.json` (plus native multi-config databases), `cmake_install.cmake`, `CTestTestfile.cmake`, exports, CPS, and SBOM | `base`, `cps`, `diag`, `genex`, `host`, `json`, `model`, `regex`, `resolve` |
-| `wefti-gen-ninja` | `Ninja` and `Ninja Multi-Config` generators with response files, depfiles, Swift multi-edge rules, and C++20 `dyndep` | `base`, `cxxmodules`, `diag`, `gen-common`, `genex`, `host`, `model`, `resolve` |
+| `wefti-gen-ninja` | `Ninja` and `Ninja Multi-Config` generators with response files, depfiles, Swift multi-edge rules, and C++20 `dyndep` | `base`, `cxxmodules`, `diag`, `gen-common`, `genex`, `host`, `model`, `ninja`, `resolve` |
 | `wefti-gen-make` | `Unix Makefiles` and Windows `NMake Makefiles` generators (ADR-053) | `base`, `diag`, `gen-common`, `genex`, `host`, `model`, `resolve` |
-| `wefti-gen-xcode` | `Xcode` generator for `project.pbxproj`, schemes, workspace settings, Swift settings, and `xcodebuild` plans (ADR-014) | `base`, `diag`, `gen-common`, `host`, `model`, `resolve` |
-| `wefti-gen-vs` | `Visual Studio 17 2022` (`.sln`) and `18 2026` (`.slnx`) generators for `.vcxproj`, filters, stable GUIDs, and MSBuild plans (ADR-015) | `base`, `diag`, `gen-common`, `genex`, `host`, `model`, `resolve` |
+| `wefti-gen-xcode` | `Xcode` generator for `project.pbxproj`, schemes, workspace settings, Swift settings, and `xcodebuild` plans (ADR-014) | `base`, `diag`, `gen-common`, `genex`, `host`, `model`, `resolve` |
+| `wefti-gen-vs` | `Visual Studio 17 2022` (`.sln`) and `18 2026` (`.slnx`) generators for `.vcxproj`, filters, stable GUIDs, and MSBuild plans (ADR-015) | `base`, `diag`, `gen-common`, `genex`, `host`, `model`, `regex`, `resolve` |
 | `wefti-ctest` | `ctest` driver for `CTestTestfile.cmake`, parallel scheduling, GNU make jobserver, fixtures, resources, JUnit and dashboard XML, and `-S` scripts | `base`, `commands`, `diag`, `eval`, `expr`, `host`, `instrument`, `json`, `model`, `presets`, `regex` |
 | `wefti-cpack` | `cpack` driver for archives (`TGZ`, `TXZ`, `TZST`, `TBZ2`, `TZ`, `TAR`, `STGZ`, `ZIP`, `7Z`), Linux `DEB` and `RPM`, `External`, macOS `Bundle`, `DragNDrop`, `productbuild`, Windows `WIX` (v3 and v4), and cross-platform `NSIS`, `NSIS64`, and `IFW` (ADR-010, ADR-042) | `archive`, `base`, `commands`, `diag`, `eval`, `host`, `json`, `presets` |
 | `wefti-cps` | Common Package Specification 0.15.0 data model, writer, and validating reader (ADR-013) | `base`, `diag`, `json` |
@@ -98,6 +98,8 @@ The "Depends on" column lists workspace crates only. See [ADR-001 through ADR-06
 | `wefti-archive` | `tar`, gzip, xz, zstd, bzip2, zip, and 7-Zip codecs, path checks, and deterministic portable cache archives | `base`, `host` |
 | `wefti-store` | Content-addressed probe blob store, input stamps, garbage collection, portable import and export, and remote cache recovery | `base`, `host`, `json` |
 | `wefti-fetch` | FetchContent archive cache, Git mirrors, and project lockfiles (ADR-021) | `base`, `host`, `json` (opt), `store` (opt) |
+| `wefti-ninja` | Built-in Ninja-compatible manifest parser, scheduler, and build executor (ADR-068) | `base`, `diag`, `host`, `json` |
+| `wefti-data` | Embedded, zstd-compressed CMake 4.5.1 `Modules`, `Templates`, and `Help` archive for the single binary (ADR-063) | `base`, `host`, `store` |
 
 ### Developer tools, front ends, and verification
 
@@ -107,7 +109,7 @@ The "Depends on" column lists workspace crates only. See [ADR-001 through ADR-06
 | `wefti-language-tools` | `.wefti.toml` configuration loader, bounded file discovery, lossless formatter (`wefti fmt`), and 12-rule static linter with autofix (`wefti lint --fix`) (ADR-044 and ADR-060) | `base`, `diag`, `expr`, `host`, `json`, `syntax` |
 | `wefti-ccmake` | Terminal cache editor (`ccmake`) for macOS, Linux, and Windows (ADR-040 and ADR-049) | `base`, `model` |
 | `wefti-dap` | CMake 4.5.1 `--debugger` Debug Adapter Protocol server over Unix domain sockets and Windows named pipes with bounded frames (ADR-041 and ADR-050) | `base`, `diag`, `eval`, `host`, `json`, `model` |
-| `wefti-cli` | Multi-call `wefti` binary dispatching `cmake`, `ccmake`, `ctest`, `cpack`, `wefti-lsp`, and native subcommands (`explain`, `diff-config`, `fmt`, `lint`, `unused`, `graph`, `verify`, `doctor`, `cache`, `preset`) | `api`, `archive`, `base`, `buildinfo`, `ccmake`, `commands`, `cpack`, `ctest`, `dap`, `diag`, `eval`, `gen-common`, `gen-make`, `gen-ninja`, `gen-vs` (Windows or `vs-cross`), `gen-xcode` (macOS or `xcode-cross`), `genex`, `host`, `instrument`, `json`, `language-tools`, `lsp`, `model`, `presets`, `resolve`, `store`, `syntax`, `tool-e` |
+| `wefti-cli` | Multi-call `wefti` binary dispatching `cmake`, `ccmake`, `ctest`, `cpack`, `wefti-lsp`, and the native subcommands that [Tooling](TOOLING.md) describes | `api`, `archive`, `base`, `buildinfo`, `ccmake`, `commands`, `cpack`, `ctest`, `dap`, `data`, `diag`, `eval`, `fetch`, `gen-common`, `gen-make`, `gen-ninja`, `gen-vs` (Windows or `vs-cross`), `gen-xcode` (macOS or `xcode-cross`), `genex`, `host`, `instrument`, `json`, `language-tools`, `lsp`, `model`, `ninja`, `presets`, `resolve`, `store`, `syntax`, `tool-e` |
 | `wefti-shim` | Tiny dependency-free safe-Rust Windows launcher shim forwarding `cmake.exe`, `ctest.exe`, `cpack.exe`, `ccmake.exe`, and `wefti-lsp.exe` to sibling `wefti.exe` (ADR-048) | none |
 | `wefti-api` | In-process `run_configure`, workspace index, provenance, `explain` queries, and `unused` and `graph` analysis, compiling to WebAssembly with `--no-default-features` (ADR-023, ADR-024, and ADR-061) | `base`, `commands`, `diag`, `eval`, `genex`, `host`, `json`, `model`, `resolve`, `syntax` |
 | `wefti-lsp` | CMake LSP server sharing `wefti-language-tools` formatting, 12 lint rules, and autofix quick fixes, with workspace references and rename, an optional `eval` snapshot for hover provenance, inactive branch dimming, and `compile_commands.json` sync on save, and a `stdio` binary (ADR-060) | `api` (opt), `base`, `diag`, `gen-common` (opt), `genex` (opt), `host`, `json`, `language-tools`, `model` (opt), `presets` (opt), `resolve` (opt), `syntax` |
@@ -117,7 +119,7 @@ The "Depends on" column lists workspace crates only. See [ADR-001 through ADR-06
 
 ## The `Host` abstraction
 
-The engine reaches files, environment variables, processes, and the clock only through the `Host` trait. Tests can then swap in a fake computer. `clippy.toml` bans direct calls to `std::fs`, `std::env`, `std::process`, and the system clock everywhere except `wefti-host`, the `wefti-cli` entry point, and `wefti-harness`.
+The engine reaches files, environment variables, processes, and the clock only through the `Host` trait. Tests can then swap in a fake computer. `clippy.toml` bans direct calls to `std::fs`, `std::env`, `std::process`, and the system clock in all crates. The exceptions are `wefti-host`, the `wefti-cli` entry point, `wefti-harness`, build scripts, and a small number of files that carry an explicit `#[allow(clippy::disallowed_methods)]`.
 
 - **`NativeHost`.** The real operating system. It uses `rustix` on Unix and job objects on Windows to group processes and stop them on timeout. It reads the environment once and gives child processes their changes, so the engine never calls `std::env::set_var`.
 - **`PureHost`.** A computer in memory, with files, symbolic links, fake timestamps, scripted child processes, and ordered output. Unit tests and WebAssembly builds use it.

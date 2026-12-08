@@ -11,7 +11,7 @@ if [[ -f "$ROOT/env/env.sh" ]]; then
 fi
 
 echo "==> [1/6] Licence & clean-room hygiene scan"
-python3 tools/measure/licence_scan.py
+python3 tools/measure/licence_scan.py --check-hygiene
 
 echo "==> [2/6] Rust formatting check"
 cargo fmt --all -- --check
