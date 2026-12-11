@@ -1117,4 +1117,74 @@ mod walk_tests {
         assert_eq!(links, [root.join("link-missing"), root.join("b/link-dir")]);
         Ok(())
     }
+
+    /// Make links that path resolution treats in each special way.
+    fn link_fixture(host: &PureHost, root: &Path) -> HostResult<()> {
+        let outside = root
+            .parent()
+            .map_or_else(|| root.join("out"), |p| p.join("outside"));
+        for dir in ["sub/deeper", "other"] {
+            host.create_dir_all(&root.join(dir))?;
+        }
+        host.create_dir_all(&outside.join("dir"))?;
+        for file in ["a.h", "sub/b.h", "sub/deeper/c.h", "other/d.h"] {
+            host.seed_file(&root.join(file), b"")?;
+        }
+        host.seed_file(&outside.join("x.h"), b"")?;
+        for (link, target) in [
+            ("one", "a.h"),
+            ("multi", "sub/deeper/c.h"),
+            ("updir", "../outside/x.h"),
+            ("sub/back", "../a.h"),
+            ("chain1", "chain2"),
+            ("chain2", "sub"),
+            ("viadir", "chain2/deeper"),
+            ("after-link", "chain2/../other/d.h"),
+            ("dangling-last", "sub/nothing.h"),
+            ("dangling-mid", "nothing/x.h"),
+            ("trailing", "sub/"),
+            ("dot", "./a.h"),
+            ("inner-dot", "sub/./b.h"),
+            ("double", "sub//b.h"),
+            ("dir-out", "../outside/dir"),
+            ("up-in", "../golden-links/other"),
+            ("self", "."),
+            ("parent", ".."),
+        ] {
+            host.symlink(Path::new(target), &root.join(link))?;
+        }
+        host.symlink(&root.join("a.h"), &root.join("absolute"))?;
+        Ok(())
+    }
+
+    /// Path resolution through listings must give the digest of a resolution
+    /// through the host for every special link.
+    #[test]
+    fn link_resolution_keeps_the_recorded_digests() -> TestResult {
+        let host = PureHost::default();
+        let root = Path::new("/golden-links");
+        link_fixture(&host, root)?;
+        let mut observed = Vec::new();
+        let digest = sdk_graph(&host, root, None, FOREGROUND_WORKERS, None, |link, _| {
+            observed.push(link);
+        })?;
+        assert_eq!(
+            digest.to_hex(),
+            "094736408d07098afa45681f35da84432eee26e11025b53ccd80dafcc867604c"
+        );
+
+        // A link loop and a file used as a directory fail the listing.
+        let broken: [&[(&str, &str)]; 2] =
+            [&[("loop1", "loop2"), ("loop2", "loop1")], &[("x", "a.h/x")]];
+        for (index, links) in broken.into_iter().enumerate() {
+            let dir = Path::new("/broken").join(index.to_string());
+            host.create_dir_all(&dir)?;
+            host.seed_file(&dir.join("a.h"), b"")?;
+            for (link, target) in links {
+                host.symlink(Path::new(target), &dir.join(link))?;
+            }
+            assert!(sdk_graph_digest(&host, &dir).is_err(), "{links:?}");
+        }
+        Ok(())
+    }
 }
