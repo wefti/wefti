@@ -2482,7 +2482,9 @@ fn link_fragments_escape_dollar_as_each_generator_writes_the_build_file() -> Tes
         let reply = build.join(API_DIR).join("reply");
         let (mut model, mut result) = fixture(source, build)?;
         model.generator = Some(generator);
+        // The expected fragments use POSIX shell quoting, so the host is not Windows.
         for (name, value) in [
+            ("CMAKE_HOST_SYSTEM_NAME", b"Linux".as_slice()),
             ("CMAKE_C_FLAGS", language),
             ("CMAKE_EXE_LINKER_FLAGS", b"-Wl,-el$e".as_slice()),
         ] {

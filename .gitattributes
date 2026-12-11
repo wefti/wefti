@@ -1,2 +1,4 @@
 crates/wefti-cli/help/* text eol=lf
 modules/cmake-4.5/** -text
+# Exact-byte CMake 4.5.1 export files that tests compare with include_str!.
+crates/wefti-gen-common/src/export/oracle/** -text

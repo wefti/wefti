@@ -873,13 +873,13 @@ fn render_property(out: &mut BString, key: &[u8], value: &[u8], install: bool) {
 }
 
 fn is_absolute(plan: &ExportPlan, path: &[u8]) -> bool {
-    match plan.windows_paths {
-        Some(true) => {
-            path.len() >= 2
-                && (path.get(1) == Some(&b':') || matches!(path.first(), Some(b'\\' | b'/')))
-        }
-        Some(false) => matches!(path.first(), Some(b'/' | b'~')),
-        None => to_native(path).is_absolute(),
+    // An unknown target platform uses the CMake rule of the host. On Windows, that
+    // rule also accepts a leading `/` or `\`, which `Path::is_absolute` rejects.
+    if plan.windows_paths.unwrap_or(cfg!(windows)) {
+        path.len() >= 2
+            && (path.get(1) == Some(&b':') || matches!(path.first(), Some(b'\\' | b'/')))
+    } else {
+        matches!(path.first(), Some(b'/' | b'~'))
     }
 }
 
