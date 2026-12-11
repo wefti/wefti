@@ -5,7 +5,6 @@ use std::fmt::Write as _;
 use std::path::{Component, Path, PathBuf};
 
 use wefti_host::{Host, Stream};
-use wefti_json::{Value, write_compact};
 
 use crate::build_log::BuildLog;
 use crate::dirty::{self, Logs};
@@ -40,15 +39,12 @@ pub fn run_tool(
         load_clean_dyndeps(host, &mut graph)?;
     }
     let mut text = String::new();
+    let mut status = 0;
     match tool {
-        "clean" => clean(host, &graph, args, &mut text)?,
+        "clean" => status = clean(host, &graph, args)?,
         "targets" => targets(&graph, args, &mut text)?,
         "commands" => commands(&graph, args, &mut text)?,
-        "compdb" => {
-            let database = compdb(&graph, args)?;
-            host.write_out(Stream::Stdout, &write_compact(&database));
-            host.write_out(Stream::Stdout, b"\n");
-        }
+        "compdb" => compdb(host, &graph, args, &mut text)?,
         "restat" => {
             let paths = args.iter().map(PathBuf::from).collect::<Vec<_>>();
             restat(host, &graph.dir, &graph.builddir, &paths, graph.windows)?;
@@ -105,7 +101,7 @@ pub fn run_tool(
     if !text.is_empty() {
         host.write_out(Stream::Stdout, text.as_bytes());
     }
-    Ok(0)
+    Ok(status)
 }
 
 /// Update Ninja build-log timestamps to match the specified outputs.
@@ -203,14 +199,7 @@ fn target_nodes(graph: &Manifest, names: &[String]) -> Result<Vec<NodeId>, Ninja
     if names.is_empty() {
         return Ok(graph.roots());
     }
-    names
-        .iter()
-        .map(|name| {
-            graph
-                .lookup(name)
-                .ok_or_else(|| invalid(format!("Unknown target '{name}'")))
-        })
-        .collect()
+    names.iter().map(|name| graph.target(name)).collect()
 }
 
 fn walk(graph: &Manifest, nodes: &[NodeId]) -> Result<Vec<EdgeId>, NinjaError> {
@@ -261,12 +250,7 @@ fn load_clean_dyndeps(host: &dyn Host, graph: &mut Manifest) -> Result<(), Ninja
     Ok(())
 }
 
-fn clean(
-    host: &dyn Host,
-    graph: &Manifest,
-    args: &[String],
-    text: &mut String,
-) -> Result<(), NinjaError> {
+fn clean(host: &dyn Host, graph: &Manifest, args: &[String]) -> Result<i32, NinjaError> {
     let mut generators = false;
     let mut rules = false;
     let mut names = Vec::new();
@@ -277,21 +261,56 @@ fn clean(
             flag if flag.starts_with('-') => {
                 return Err(invalid(format!("Unknown clean option '{flag}'")));
             }
-            _ => names.push(arg.clone()),
+            _ => names.push(arg.as_str()),
+        }
+    }
+    if rules && names.is_empty() {
+        return Err(invalid("expected a rule to clean"));
+    }
+    host.write_out(Stream::Stdout, b"Cleaning... ");
+    let mut status = 0;
+    let mut fail = |message: &str| {
+        host.write_out(
+            Stream::Stderr,
+            format!("ninja: error: {message}\n").as_bytes(),
+        );
+        status = 1;
+    };
+    let mut selected = HashSet::new();
+    let mut nodes = Vec::new();
+    for &name in &names {
+        if rules {
+            let rule = graph.scopes.first().and_then(|scope| scope.rules.get(name));
+            match rule {
+                Some(&id) => {
+                    selected.insert(id);
+                }
+                None if name == "phony" => {}
+                None => fail(&format!("unknown rule '{name}'")),
+            }
+        } else if name.is_empty() {
+            fail("failed to canonicalize '': empty path");
+        } else {
+            match graph.exact_target(name) {
+                Ok(node) => nodes.push(node),
+                Err(error) => fail(&error.to_string()),
+            }
         }
     }
     let edges = if names.is_empty() || rules {
         (0..graph.edges.len()).collect()
     } else {
-        walk(graph, &target_nodes(graph, &names)?)?
+        walk(graph, &nodes)?
     };
     let mut count = 0;
     for id in edges {
         let Some(edge) = graph.edges.get(id) else {
             continue;
         };
-        if edge.rule.is_none() || (rules && !names.iter().any(|name| name == graph.rule_name(edge)))
-        {
+        let Some(rule) = edge.rule else {
+            continue;
+        };
+        if rules && !selected.contains(&rule) {
             continue;
         }
         if !generators && names.is_empty() && !graph.binding(edge, "generator", false)?.is_empty() {
@@ -307,8 +326,8 @@ fn clean(
             }
         }
     }
-    let _ = writeln!(text, "Cleaning... {count} files.");
-    Ok(())
+    host.write_out(Stream::Stdout, format!("{count} files.\n").as_bytes());
+    Ok(status)
 }
 
 fn targets(graph: &Manifest, args: &[String], text: &mut String) -> Result<(), NinjaError> {
@@ -395,24 +414,33 @@ fn commands(graph: &Manifest, args: &[String], text: &mut String) -> Result<(), 
     Ok(())
 }
 
-fn compdb(graph: &Manifest, args: &[String]) -> Result<Value, NinjaError> {
+fn compdb(
+    host: &dyn Host,
+    graph: &Manifest,
+    args: &[String],
+    text: &mut String,
+) -> Result<(), NinjaError> {
+    let directory = host.canonicalize(&graph.dir)?;
+    let directory = directory.to_string_lossy();
     let expand = args.iter().any(|arg| arg == "-x");
     let rules = args
         .iter()
         .filter(|arg| arg.as_str() != "-x")
         .collect::<HashSet<_>>();
-    let mut result = Vec::new();
+    text.push('[');
+    let mut separator = "\n";
     for edge in &graph.edges {
-        if edge.rule.is_none()
-            || (!rules.is_empty()
-                && !rules
-                    .iter()
-                    .any(|rule| rule.as_str() == graph.rule_name(edge)))
+        if !rules.is_empty()
+            && !rules
+                .iter()
+                .any(|rule| rule.as_str() == graph.rule_name(edge))
         {
             continue;
         }
-        let (Some(&input), Some(&output)) = (edge.explicit_in.first(), edge.explicit_out.first())
-        else {
+        let (Some(input), Some(output)) = (
+            edge.inputs().chain(edge.order_only.iter().copied()).next(),
+            edge.outputs().next(),
+        ) else {
             continue;
         };
         let mut command = graph.binding(edge, "command", true)?;
@@ -425,17 +453,39 @@ fn compdb(graph: &Manifest, args: &[String]) -> Result<Value, NinjaError> {
                 command = command.replace(&format!("@{path}"), &content);
             }
         }
-        result.push(Value::object_from([
-            (
-                "directory",
-                Value::string(graph.dir.to_string_lossy().as_ref()),
-            ),
-            ("command", Value::string(command)),
-            ("file", Value::string(graph.path(input))),
-            ("output", Value::string(graph.path(output))),
-        ]));
+        text.push_str(separator);
+        separator = ",\n";
+        for (key, value) in [
+            ("  {\n    \"directory\": \"", directory.as_ref()),
+            ("\",\n    \"command\": \"", &command),
+            ("\",\n    \"file\": \"", graph.path(input)),
+            ("\",\n    \"output\": \"", graph.path(output)),
+        ] {
+            text.push_str(key);
+            json_string(text, value);
+        }
+        text.push_str("\"\n  }");
     }
-    Ok(Value::Array(result))
+    text.push_str("\n]\n");
+    Ok(())
+}
+
+fn json_string(text: &mut String, value: &str) {
+    for character in value.chars() {
+        match character {
+            '"' => text.push_str("\\\""),
+            '\\' => text.push_str("\\\\"),
+            '\u{8}' => text.push_str("\\b"),
+            '\u{c}' => text.push_str("\\f"),
+            '\n' => text.push_str("\\n"),
+            '\r' => text.push_str("\\r"),
+            '\t' => text.push_str("\\t"),
+            '\0'..='\u{1f}' => {
+                let _ = write!(text, "\\u{:04x}", u32::from(character));
+            }
+            _ => text.push(character),
+        }
+    }
 }
 
 fn deps(
@@ -451,8 +501,9 @@ fn deps(
             .map(ToOwned::to_owned)
             .collect::<Vec<_>>()
     } else {
-        args.iter()
-            .map(|path| normalize(path, graph.windows))
+        target_nodes(graph, args)?
+            .into_iter()
+            .map(|node| graph.path(node).to_owned())
             .collect()
     };
     for target in targets {
@@ -563,7 +614,7 @@ fn inputs(graph: &Manifest, args: &[String], text: &mut String) -> Result<(), Ni
             if seen.insert(node) {
                 let path = graph.path(node);
                 paths.push(if escape {
-                    shell_quote(path, graph.windows)
+                    shell_quote(path, graph.windows).into_owned()
                 } else {
                     path.into()
                 });
@@ -640,6 +691,156 @@ mod tests {
             host.metadata(&dir.join("dead.o"), wefti_host::Follow::No)
                 .is_err()
         );
+        Ok(())
+    }
+
+    #[test]
+    fn caret_targets_resolve_in_target_tools_but_not_clean() -> Result<(), NinjaError> {
+        let host = PureHost::new("/b".into(), "/wefti".into());
+        let dir = Path::new("/b");
+        host.seed_file(
+            &dir.join("build.ninja"),
+            b"rule cc\n  command = cc -c $in -o $out\nrule link\n  command = ld $in -o $out\nbuild foo.o foo2.o: cc foo.c\nbuild bar.o: cc bar.c\nbuild app: link foo.o bar.o\nbuild lib: link foo.c\nbuild alias: phony foo.o\n",
+        )?;
+        let caret = ["foo.c^".to_owned()];
+        for tool in ["query", "commands", "inputs", "deps"] {
+            assert_eq!(run_tool(dir, None, tool, &caret, &host)?, 0, "{tool}");
+        }
+        let stream = host.stream_bytes(Stream::Stdout);
+        assert_eq!(
+            String::from_utf8_lossy(stream.as_slice()),
+            "foo.o:\n  input: cc\n    foo.c\n  outputs:\n    app\n    alias\ncc -c foo.c -o foo.o foo2.o\nfoo.c\nfoo.o: deps not found\n"
+        );
+        for (tool, target, message) in [
+            ("query", "app^", "'app' has no out edge"),
+            ("commands", "nothing^", "unknown target 'nothing'"),
+            ("inputs", "alias^", "'alias' has no out edge"),
+            ("deps", "./nothing", "unknown target 'nothing'"),
+        ] {
+            let error = run_tool(dir, None, tool, &[target.to_owned()], &host).unwrap_err();
+            assert_eq!(error.to_string(), message, "{tool} {target}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn clean_reports_unknown_targets_and_rules_and_keeps_going() -> Result<(), NinjaError> {
+        let host = PureHost::new("/b".into(), "/wefti".into());
+        let dir = Path::new("/b");
+        host.seed_file(
+            &dir.join("build.ninja"),
+            b"rule cc\n  command = cc $in -o $out\nbuild a.o: cc a.c\nbuild b.o: cc b.c\nsubninja sub.ninja\n",
+        )?;
+        host.seed_file(
+            &dir.join("sub.ninja"),
+            b"rule subr\n  command = cc $in -o $out\nbuild u.o: subr u.c\n",
+        )?;
+        let cases: [(&[&str], &str, &str); 5] = [
+            (&["nosuch", "a.o"], "1 files.", "unknown target 'nosuch'"),
+            (&["a.c^"], "0 files.", "unknown target 'a.c^'"),
+            (&[""], "0 files.", "failed to canonicalize '': empty path"),
+            (&["-r", "subr", "cc"], "2 files.", "unknown rule 'subr'"),
+            (&["-r", "phony"], "0 files.", ""),
+        ];
+        for (args, count, error) in cases {
+            for path in ["a.o", "b.o", "u.o"] {
+                host.seed_file(&dir.join(path), b"object")?;
+            }
+            let out = host.stream_bytes(Stream::Stdout).len();
+            let err = host.stream_bytes(Stream::Stderr).len();
+            let args = args.iter().map(|&arg| arg.to_owned()).collect::<Vec<_>>();
+            let code = run_tool(dir, None, "clean", &args, &host)?;
+            let stdout = host.stream_bytes(Stream::Stdout);
+            let stderr = host.stream_bytes(Stream::Stderr);
+            assert_eq!(
+                String::from_utf8_lossy(stdout.as_slice().get(out..).unwrap_or_default()),
+                format!("Cleaning... {count}\n"),
+                "{args:?}"
+            );
+            let expected = if error.is_empty() {
+                String::new()
+            } else {
+                format!("ninja: error: {error}\n")
+            };
+            assert_eq!(
+                String::from_utf8_lossy(stderr.as_slice().get(err..).unwrap_or_default()),
+                expected,
+                "{args:?}"
+            );
+            assert_eq!(code, i32::from(!error.is_empty()), "{args:?}");
+        }
+        let error = run_tool(dir, None, "clean", &["-r".to_owned()], &host).unwrap_err();
+        assert_eq!(error.to_string(), "expected a rule to clean");
+        Ok(())
+    }
+
+    #[test]
+    fn compdb_matches_ninja_layout_escaping_and_edge_selection() -> Result<(), NinjaError> {
+        let host = PureHost::new("/b".into(), "/wefti".into());
+        let dir = Path::new("/b");
+        host.seed_file(
+            &dir.join("build.ninja"),
+            "rule cc\n  command = cc \"q\" \\\\ x\ty é \u{1}\u{8}\u{c}\u{1b}\u{7f} $in -o $out\nrule cat\n  command = cat $in_newline\nbuild a.o: cc a.c\nbuild y.o: cc | only_implicit.c\nbuild s.o: cc || oo.h\nbuild v.o: cc |@ val.c\nbuild f.o: cat a b\nbuild all: phony a.o\nbuild p: phony\n".as_bytes(),
+        )?;
+        assert_eq!(run_tool(dir, None, "compdb", &[], &host)?, 0);
+        let cc = concat!(r#"cc \"q\" \\\\ x\ty é \u0001\b\f\u001b"#, "\u{7f}");
+        let entry = |command: &str, file: &str, output: &str| {
+            format!(
+                "  {{\n    \"directory\": \"/b\",\n    \"command\": \"{command}\",\n    \"file\": \"{file}\",\n    \"output\": \"{output}\"\n  }}"
+            )
+        };
+        let entries = [
+            entry(&format!("{cc} a.c -o a.o"), "a.c", "a.o"),
+            entry(&format!("{cc}  -o y.o"), "only_implicit.c", "y.o"),
+            entry(&format!("{cc}  -o s.o"), "oo.h", "s.o"),
+            entry(r"cat a\nb", "a", "f.o"),
+            entry("", "a.o", "all"),
+        ];
+        let expected = format!("[\n{}\n]\n", entries.join(",\n"));
+        let output = host.stream_bytes(Stream::Stdout);
+        assert_eq!(String::from_utf8_lossy(output.as_slice()), expected);
+        host.seed_file(&dir.join("build.ninja"), b"build p: phony\n")?;
+        assert_eq!(run_tool(dir, None, "compdb", &[], &host)?, 0);
+        let output = host.stream_bytes(Stream::Stdout);
+        assert_eq!(
+            output.as_slice().get(expected.len()..),
+            Some(&b"[\n]\n"[..])
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn compdb_directory_is_the_physical_build_directory() -> Result<(), NinjaError> {
+        let host = PureHost::new("/b".into(), "/wefti".into());
+        let manifest = b"rule cc\n  command = cc $in -o $out\nbuild a.o: cc a.c\n";
+        host.seed_file(Path::new("/b/build.ninja"), manifest)?;
+        host.seed_file(Path::new("/b/sub/build.ninja"), manifest)?;
+        host.seed_file(Path::new("/b/sub/deep/build.ninja"), manifest)?;
+        host.symlink(Path::new("/b/sub"), Path::new("/b/link"))?;
+        for (dir, expected) in [
+            ("", "/b"),
+            (".", "/b"),
+            ("sub/./deep/..", "/b/sub"),
+            ("sub/deep/", "/b/sub/deep"),
+            ("link/deep", "/b/sub/deep"),
+            ("/b/sub/deep", "/b/sub/deep"),
+        ] {
+            let before = host.stream_bytes(Stream::Stdout).len();
+            assert_eq!(run_tool(Path::new(dir), None, "compdb", &[], &host)?, 0);
+            let output = host.stream_bytes(Stream::Stdout);
+            let database = wefti_json::parse(
+                output.as_slice().get(before..).unwrap_or_default(),
+                &wefti_json::ReadOptions::default(),
+            )
+            .map_err(|error| invalid(error.to_string()))?;
+            assert_eq!(
+                database
+                    .as_array()
+                    .and_then(|entries| entries.first()?.get("directory")?.as_str()),
+                Some(expected),
+                "{dir}"
+            );
+        }
         Ok(())
     }
 

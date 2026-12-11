@@ -6,14 +6,18 @@ use indexmap::IndexSet;
 use wefti_base::{BString, list, path_lex::Lexical, truth};
 use wefti_diag::{Backtrace, Location, MessageKind, PolicyId, PolicyStatus};
 use wefti_genex::{
-    ArtifactKind, ArtifactPart, ConfigId, EvalContext, GenexError, GenexHost, InterfaceView,
-    RuleProperty, TargetHandle, UsageTraversal,
+    ArtifactKind, ArtifactPart, ConfigId, EvalContext, EvalFlags, GenexError, GenexHost,
+    InterfaceView, RuleProperty, TargetHandle, UsageTraversal,
 };
 use wefti_host::Host;
 use wefti_model::{DirId, FileSetId, PropScope, TargetBinding, TargetId, UsageScope};
 
 use super::{UsageResolver, handle};
-use crate::{ResolveError, ResolvedTarget, lower::definition, sources::absolute_path};
+use crate::{
+    ResolveError, ResolvedTarget,
+    lower::{self, definition},
+    sources::absolute_path,
+};
 
 /// Index of resolved compile units by target and configuration.
 pub struct ObjectPaths<'a> {
@@ -112,6 +116,85 @@ impl<'model, 'resolver> ModelGenexHost<'model, 'resolver> {
         self.clock = Some(host);
         self.timestamp = Some(format);
         self
+    }
+
+    fn walk_property(
+        &mut self,
+        id: TargetId,
+        name: &[u8],
+        ctx: &EvalContext,
+        traversal: Option<UsageTraversal>,
+    ) -> Result<InterfaceView, GenexError> {
+        self.resolver.property_reads = self.resolver.property_reads.saturating_add(1);
+        let value = self
+            .resolver
+            .collect_property_with(id, name, ctx, traversal);
+        self.resolver.property_reads = self.resolver.property_reads.saturating_sub(1);
+        let value = value.map_err(genex_error)?;
+        Ok(InterfaceView {
+            value: list::join(value.entries.into_iter().map(|entry| entry.value)),
+            flags: value.flags,
+        })
+    }
+
+    fn linker_language(
+        &mut self,
+        id: TargetId,
+        config: &ConfigId,
+    ) -> Result<Option<BString>, ResolveError> {
+        const ACTIVE: &[u8] = b"\0wefti-linker-language";
+        let model = self.resolver.model;
+        let target = self.resolver.target(id)?;
+        if target.is_imported() || !target.kind.compiles_objects() {
+            return Ok(None);
+        }
+        if let Some(language) = target
+            .props
+            .get(b"LINKER_LANGUAGE")
+            .filter(|v| !v.is_empty())
+        {
+            return Ok(Some(language.clone()));
+        }
+        if target
+            .props
+            .get(b"HAS_CXX")
+            .is_some_and(|flag| truth::is_on(flag))
+        {
+            return Ok(Some("CXX".into()));
+        }
+        if self
+            .resolver
+            .active
+            .iter()
+            .any(|(active, name)| *active == id && name == ACTIVE)
+        {
+            return Ok(None);
+        }
+        let objects = self.objects;
+        self.resolver.with_property(id, ACTIVE, |resolver| {
+            let ctx = EvalContext {
+                config: config.clone(),
+                head: Some(handle(id)),
+                traversal: UsageTraversal::Link,
+                ..EvalContext::default()
+            };
+            let preferred = if let Some(objects) = objects {
+                let facts = |dependency| {
+                    objects
+                        .targets
+                        .get(&(dependency, config.0.as_slice()))
+                        .copied()
+                };
+                resolver.language_closure(id, &facts, &ctx, true)?.1
+            } else {
+                resolver.source_language_closure(id, &ctx)?
+            };
+            Ok(lower::linker_language(
+                model,
+                target,
+                preferred.iter().map(|language| language.as_slice()),
+            ))
+        })
     }
 
     pub(super) fn id(&self, target: TargetHandle) -> Option<TargetId> {
@@ -493,6 +576,18 @@ impl GenexHost for ModelGenexHost<'_, '_> {
         ctx: &EvalContext,
     ) -> Result<InterfaceView, GenexError> {
         let id = self.id(target).ok_or_else(missing_target)?;
+        if name == b"LINKER_LANGUAGE" {
+            return Ok(InterfaceView {
+                value: self
+                    .linker_language(id, &ctx.config)
+                    .map_err(genex_error)?
+                    .unwrap_or_default(),
+                flags: EvalFlags {
+                    context_sensitive: true,
+                    ..EvalFlags::default()
+                },
+            });
+        }
         let raw = self.raw_property(target, name);
         self.resolver
             .scalar_property(id, name, raw, ctx)
@@ -514,16 +609,48 @@ impl GenexHost for ModelGenexHost<'_, '_> {
             b"LINK_OPTIONS" | b"LINK_DIRECTORIES" | b"LINK_DEPENDS"
         ) && self.directory_policy(b"CMP0166", ctx) != Some(true))
         .then_some(UsageTraversal::Compile);
-        self.resolver.property_reads = self.resolver.property_reads.saturating_add(1);
-        let value = self
-            .resolver
-            .collect_property_with(id, name, ctx, traversal);
-        self.resolver.property_reads = self.resolver.property_reads.saturating_sub(1);
-        let value = value.map_err(genex_error)?;
-        Ok(InterfaceView {
-            value: list::join(value.entries.into_iter().map(|entry| entry.value)),
-            flags: value.flags,
-        })
+        self.walk_property(id, name, ctx, traversal)
+    }
+
+    fn custom_transitive_property(
+        &mut self,
+        target: TargetHandle,
+        name: &[u8],
+        traversal: UsageTraversal,
+        ctx: &EvalContext,
+    ) -> Result<InterfaceView, GenexError> {
+        let id = self.id(target).ok_or_else(missing_target)?;
+        self.walk_property(id, name, ctx, Some(traversal))
+    }
+
+    fn usage_dependencies(
+        &mut self,
+        target: TargetHandle,
+        interface: bool,
+        traversal: UsageTraversal,
+        ctx: &EvalContext,
+    ) -> Result<Vec<TargetHandle>, GenexError> {
+        let id = self.id(target).ok_or_else(missing_target)?;
+        let mut reached = IndexSet::from([id]);
+        let mut pending = vec![(id, interface)];
+        while let Some((owner, interface)) = pending.pop() {
+            let ctx = EvalContext {
+                head: ctx.head.or(Some(target)),
+                current: Some(handle(owner)),
+                traversal,
+                ..ctx.clone()
+            };
+            let (links, _) = self
+                .resolver
+                .usage_links(owner, interface, &ctx)
+                .map_err(genex_error)?;
+            for dependency in links.iter().flat_map(|item| item.edge_targets()) {
+                if reached.insert(dependency) {
+                    pending.push((dependency, true));
+                }
+            }
+        }
+        Ok(reached.into_iter().skip(1).map(handle).collect())
     }
 
     fn artifact(
@@ -860,5 +987,207 @@ fn genex_error(error: ResolveError) -> GenexError {
             expression: BString::default(),
             message: other.to_string().into(),
         },
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::path::Path;
+
+    use wefti_base::BString;
+    use wefti_diag::{Backtrace, PolicyId, PolicyMap, PolicyStatus};
+    use wefti_genex::{ConfigId, EvalContext, GenexError, evaluate, parse};
+    use wefti_host::PureHost;
+    use wefti_model::{
+        BT, DirId, GeneratorKind, LinkItem, ProjectModel, Target, TargetId, TargetKind,
+        TargetOrigin,
+    };
+
+    use crate::usage::{ObjectPaths, UsageResolver};
+
+    fn add(model: &mut ProjectModel, name: &str, kind: TargetKind) -> TargetId {
+        let id = model
+            .add_target(Target::new(
+                name.into(),
+                kind,
+                TargetOrigin::Normal,
+                DirId::ROOT,
+                Backtrace::default(),
+                PolicyMap::default(),
+            ))
+            .unwrap();
+        model
+            .target_mut(id)
+            .unwrap()
+            .policies
+            .policies
+            .set(PolicyId::new(99), PolicyStatus::New)
+            .unwrap();
+        id
+    }
+
+    fn prop(model: &mut ProjectModel, id: TargetId, key: &str, value: &str) {
+        model
+            .target_mut(id)
+            .unwrap()
+            .props
+            .set(key.into(), value.into());
+    }
+
+    fn link(model: &mut ProjectModel, id: TargetId, interface: bool, name: &str) {
+        let usage = &mut model.target_mut(id).unwrap().usage;
+        let entries = if interface {
+            &mut usage.interface_link_libraries
+        } else {
+            &mut usage.link_libraries
+        };
+        entries.get_or_insert_default().push(LinkItem {
+            opens_lookup_scope: false,
+            closes_lookup_scope: false,
+            scope: None,
+            text: BT::new(name.into(), Backtrace::default()),
+            lookup_dir: DirId::ROOT,
+        });
+    }
+
+    fn head_foo(declarer: &str, key: &str) -> Result<BString, GenexError> {
+        let mut model = ProjectModel::default();
+        model.set_root_dirs("/src".into(), "/build".into());
+        let head = add(&mut model, "head", TargetKind::Executable);
+        let dep = add(&mut model, "dep", TargetKind::StaticLibrary);
+        let deep = add(&mut model, "deep", TargetKind::StaticLibrary);
+        prop(&mut model, head, "FOO", "head");
+        prop(&mut model, dep, "INTERFACE_FOO", "dep");
+        prop(&mut model, deep, "INTERFACE_FOO", "deep");
+        link(&mut model, head, false, "dep");
+        link(&mut model, dep, false, "deep");
+        link(&mut model, dep, true, "$<LINK_ONLY:deep>");
+        let declarer = model.find_target(DirId::ROOT, declarer.as_bytes()).unwrap();
+        prop(&mut model, declarer, key, "FOO");
+        let mut resolver = UsageResolver::new(&model);
+        let ast = parse(b"$<TARGET_PROPERTY:head,FOO>")?;
+        let ctx = EvalContext::default();
+        evaluate(&ast, &ctx, &mut resolver.host(DirId::ROOT)).map(|(value, _)| value)
+    }
+
+    #[test]
+    fn transitive_property_names_follow_the_usage_closure_of_the_queried_target()
+    -> Result<(), GenexError> {
+        let compile = "TRANSITIVE_COMPILE_PROPERTIES";
+        let link = "TRANSITIVE_LINK_PROPERTIES";
+        assert_eq!(head_foo("dep", compile)?, "head;dep");
+        assert_eq!(head_foo("deep", compile)?, "head");
+        assert_eq!(head_foo("dep", link)?, "head;dep;deep");
+        assert_eq!(head_foo("deep", link)?, "head;dep;deep");
+        Ok(())
+    }
+
+    #[test]
+    fn linker_language_query_computes_the_language_of_build_targets()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut model = ProjectModel::default();
+        model.set_root_dirs("/src".into(), "/out".into());
+        model.generator = Some(GeneratorKind::Ninja);
+        let host = PureHost::default();
+        for file in ["/src/m.c", "/src/c.c", "/src/x.cpp"] {
+            host.seed_file(Path::new(file), b"")?;
+        }
+        for (name, kind, sources) in [
+            ("cexe", TargetKind::Executable, ["m.c", ""]),
+            ("cxxexe", TargetKind::Executable, ["x.cpp", ""]),
+            ("mixed", TargetKind::SharedLibrary, ["c.c", "x.cpp"]),
+            ("cxxstatic", TargetKind::StaticLibrary, ["x.cpp", ""]),
+            ("clinkscxx", TargetKind::Executable, ["m.c", ""]),
+            ("objs", TargetKind::ObjectLibrary, ["c.c", ""]),
+            ("explicit", TargetKind::StaticLibrary, ["c.c", ""]),
+            ("hascxx", TargetKind::StaticLibrary, ["c.c", ""]),
+            ("iface", TargetKind::InterfaceLibrary, ["", ""]),
+        ] {
+            let id = add(&mut model, name, kind);
+            let target = model.target_mut(id).unwrap();
+            target.sources.extend(
+                sources
+                    .iter()
+                    .filter(|source| !source.is_empty())
+                    .map(|&source| BT::new(source.into(), Backtrace::default())),
+            );
+        }
+        let id = |model: &ProjectModel, name: &str| model.find_target(DirId::ROOT, name.as_bytes());
+        let clinkscxx = id(&model, "clinkscxx").unwrap();
+        link(&mut model, clinkscxx, false, "cxxstatic");
+        for (name, key) in [
+            ("explicit", "LINKER_LANGUAGE"),
+            ("iface", "LINKER_LANGUAGE"),
+        ] {
+            let target = id(&model, name).unwrap();
+            prop(&mut model, target, key, "CXX");
+        }
+        let hascxx = id(&model, "hascxx").unwrap();
+        prop(&mut model, hascxx, "HAS_CXX", "ON");
+        let result = crate::resolve(&model, &host, &[ConfigId::default()])?;
+        let paths = ObjectPaths::new(&result.targets);
+        let mut resolver = UsageResolver::new(&model);
+        let mut evaluator = resolver.host(DirId::ROOT).with_object_paths(&paths);
+        let names = [
+            "cexe",
+            "cxxexe",
+            "mixed",
+            "cxxstatic",
+            "clinkscxx",
+            "objs",
+            "explicit",
+            "hascxx",
+            "iface",
+        ];
+        let expression: String = names
+            .iter()
+            .map(|name| format!("$<TARGET_PROPERTY:{name},LINKER_LANGUAGE>|"))
+            .collect();
+        let ast = parse(expression.as_bytes())?;
+        let (value, _) = evaluate(&ast, &EvalContext::default(), &mut evaluator)?;
+        assert_eq!(value, "C|CXX|CXX|CXX|CXX|C|CXX|CXX||");
+        Ok(())
+    }
+
+    #[test]
+    fn file_prefix_and_suffix_use_framework_and_unknown_naming() -> Result<(), GenexError> {
+        let mut model = ProjectModel::default();
+        model.set_root_dirs("/src".into(), "/out".into());
+        for (name, value) in [
+            ("CMAKE_SYSTEM_NAME", "Darwin"),
+            ("CMAKE_SHARED_LIBRARY_PREFIX", "lib"),
+            ("CMAKE_SHARED_LIBRARY_SUFFIX", ".dylib"),
+        ] {
+            model.global.props.set(name.into(), value.into());
+        }
+        let fw = add(&mut model, "fw", TargetKind::SharedLibrary);
+        prop(&mut model, fw, "FRAMEWORK", "TRUE");
+        let id = model
+            .add_target(Target::new(
+                "unk".into(),
+                TargetKind::UnknownLibrary,
+                TargetOrigin::Imported(wefti_model::ImportedVisibility::Global),
+                DirId::ROOT,
+                Backtrace::default(),
+                PolicyMap::default(),
+            ))
+            .unwrap();
+        prop(&mut model, id, "IMPORTED_LOCATION", "/x/libunk.so");
+        let mut resolver = UsageResolver::new(&model);
+        let ast = parse(
+            concat!(
+                "$<TARGET_FILE_PREFIX:fw>|$<TARGET_FILE_SUFFIX:fw>|",
+                "$<TARGET_FILE_PREFIX:unk>|$<TARGET_FILE_SUFFIX:unk>|",
+                "$<TARGET_LINKER_FILE_PREFIX:unk>|$<TARGET_LINKER_FILE_SUFFIX:unk>"
+            )
+            .as_bytes(),
+        )?;
+        let (value, _) = evaluate(
+            &ast,
+            &EvalContext::default(),
+            &mut resolver.host(DirId::ROOT),
+        )?;
+        assert_eq!(value, "fw.framework/|||||");
+        Ok(())
     }
 }

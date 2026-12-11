@@ -81,10 +81,7 @@ pub(super) fn export(
         .file_sets
         .iter()
         .filter_map(|id| model.file_set(*id))
-        .filter(|set| {
-            matches!(set.kind, FileSetKind::Sources | FileSetKind::Headers)
-                && set.scope != UsageScope::Private
-        })
+        .filter(|set| set.scope != UsageScope::Private)
         .map(|set| {
             let mut entries = Vec::new();
             for config in configs {
@@ -110,8 +107,13 @@ pub(super) fn export(
                 }
                 entries.push((config, bases, files));
             }
-            let base_paths = collect_paths(&entries, |(_, bases, _)| bases, install.is_some());
-            let files = collect_paths(&entries, |(_, _, files)| files, install.is_some());
+            let base_paths = collect_paths(
+                &entries,
+                |(_, bases, _)| bases,
+                install.is_some(),
+                install.is_none(),
+            );
+            let files = collect_paths(&entries, |(_, _, files)| files, install.is_some(), false);
             Ok(ExportedSourceSet {
                 kind: set.kind,
                 name: set.name.clone(),
@@ -125,10 +127,14 @@ pub(super) fn export(
 
 type FileSetEntries<'a> = (&'a ConfigId, IndexSet<BString>, IndexSet<BString>);
 
+/// Join the paths of each configuration. Paths that differ between configurations
+/// get a `$<CONFIG>` condition. With `repeat`, CMake writes equal paths once for
+/// each configuration.
 fn collect_paths(
     entries: &[FileSetEntries<'_>],
     select: impl for<'a> Fn(&'a FileSetEntries<'_>) -> &'a IndexSet<BString>,
     install: bool,
+    repeat: bool,
 ) -> Vec<BString> {
     let Some(first) = entries.first().map(&select) else {
         return Vec::new();
@@ -141,7 +147,10 @@ fn collect_paths(
         }
     };
     if entries.iter().all(|entry| select(entry) == first) {
-        return first.iter().map(as_path).collect();
+        let copies = if repeat { entries.len() } else { 1 };
+        return std::iter::repeat_n(first, copies)
+            .flat_map(|paths| paths.iter().map(as_path))
+            .collect();
     }
     entries
         .iter()
@@ -249,4 +258,33 @@ fn resolve_destination(
         }
     }
     Ok(None)
+}
+
+#[cfg(test)]
+#[test]
+fn build_exports_repeat_equal_base_directories_for_each_configuration() {
+    let configs = [ConfigId("Debug".into()), ConfigId("Release".into())];
+    let base: IndexSet<BString> = ["/src/inc".into()].into_iter().collect();
+    let files: IndexSet<BString> = ["/src/inc/h.h".into()].into_iter().collect();
+    let entries: Vec<FileSetEntries<'_>> = configs
+        .iter()
+        .map(|config| (config, base.clone(), files.clone()))
+        .collect();
+    assert_eq!(
+        collect_paths(&entries, |(_, bases, _)| bases, false, true),
+        ["/src/inc", "/src/inc"]
+    );
+    assert_eq!(
+        collect_paths(&entries, |(_, _, files)| files, false, false),
+        ["/src/inc/h.h"]
+    );
+    let installed: IndexSet<BString> = ["include".into()].into_iter().collect();
+    let entries: Vec<FileSetEntries<'_>> = configs
+        .iter()
+        .map(|config| (config, installed.clone(), installed.clone()))
+        .collect();
+    assert_eq!(
+        collect_paths(&entries, |(_, bases, _)| bases, true, false),
+        ["${_IMPORT_PREFIX}/include"]
+    );
 }

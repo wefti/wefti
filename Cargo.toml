@@ -206,6 +206,9 @@ opt-level = 3
 [profile.release.package.wefti-model]
 opt-level = 3
 
+[profile.release.package.wefti-ninja]
+opt-level = 3
+
 [profile.release.package.wefti-regex]
 opt-level = 3
 

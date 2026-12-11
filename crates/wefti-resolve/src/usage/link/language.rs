@@ -93,6 +93,28 @@ impl UsageResolver<'_> {
         ctx: &EvalContext,
         object_dependencies: bool,
     ) -> Result<(IndexSet<BString>, IndexSet<BString>, EvalFlags), ResolveError> {
+        self.closure(id, facts, ctx, object_dependencies, false)
+    }
+
+    /// Return the preferred link languages of `id` from the source languages of
+    /// the target and of the archives that it links. Use it before the
+    /// compile units exist.
+    pub(crate) fn source_language_closure(
+        &mut self,
+        id: TargetId,
+        ctx: &EvalContext,
+    ) -> Result<IndexSet<BString>, ResolveError> {
+        Ok(self.closure(id, &|_| None, ctx, false, true)?.1)
+    }
+
+    fn closure<'facts>(
+        &mut self,
+        id: TargetId,
+        facts: &impl Fn(TargetId) -> Option<&'facts ResolvedTarget>,
+        ctx: &EvalContext,
+        object_dependencies: bool,
+        from_sources: bool,
+    ) -> Result<(IndexSet<BString>, IndexSet<BString>, EvalFlags), ResolveError> {
         let ctx = &link_context(id, ctx);
         let target = self.target(id)?;
         let mut languages = IndexSet::new();
@@ -117,6 +139,12 @@ impl UsageResolver<'_> {
                         .map(|id| (id, Contribution::DirectObject)),
                 );
             }
+        } else if from_sources {
+            languages.extend(
+                self.target_compile_languages(id, &ctx.config)?
+                    .iter()
+                    .cloned(),
+            );
         }
         let mut preferred = languages.clone();
         let (direct, mut flags) = self.direct_links(id, ctx)?;
@@ -136,20 +164,23 @@ impl UsageResolver<'_> {
             {
                 let inherited = if library.is_imported() {
                     imported_languages(library, ctx)
-                } else {
-                    facts(dependency)
-                        .into_iter()
-                        .flat_map(|facts| {
-                            let rust = (library.kind == TargetKind::StaticLibrary
-                                && facts.rust_main_crate_root.is_some())
-                            .then(|| BString::from("Rust"));
-                            facts
-                                .compile_groups
-                                .iter()
-                                .map(|group| group.language.clone())
-                                .chain(rust)
-                        })
+                } else if let Some(facts) = facts(dependency) {
+                    let rust = (library.kind == TargetKind::StaticLibrary
+                        && facts.rust_main_crate_root.is_some())
+                    .then(|| BString::from("Rust"));
+                    facts
+                        .compile_groups
+                        .iter()
+                        .map(|group| group.language.clone())
+                        .chain(rust)
                         .collect()
+                } else if from_sources {
+                    self.target_compile_languages(dependency, &ctx.config)?
+                        .iter()
+                        .cloned()
+                        .collect()
+                } else {
+                    Vec::new()
                 };
                 languages.extend(inherited.iter().cloned());
                 preferred.extend(inherited.into_iter().filter(|language| {

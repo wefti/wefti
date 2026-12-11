@@ -157,6 +157,23 @@ pub(crate) fn qualify(
             }
         }
     }
+    for properties in exported.config_properties.values_mut() {
+        let Some(value) = properties.get_mut(b"IMPORTED_LINK_INTERFACE_LIBRARIES".as_slice())
+        else {
+            continue;
+        };
+        let mut items = Vec::new();
+        for item in list::split(value, list::Empty::Keep) {
+            let mut ast = parse(&item)?;
+            items.push(if ast.is_plain() {
+                name(target.dir, &item, true)?.unwrap_or(item)
+            } else {
+                qualify_expressions(&mut ast.nodes, &mut |input| name(target.dir, input, false))?;
+                render(&ast.nodes)
+            });
+        }
+        *value = list::join(items);
+    }
     if target.kind == TargetKind::Executable
         && !target
             .props

@@ -1,26 +1,21 @@
 //! Export C++ module file sets and write their per-configuration import files.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, HashMap};
 use std::path::{Path, PathBuf};
 
-use wefti_base::{BString, hash::HashAlgo, list, path_lex::Lexical};
+use wefti_base::{BString, hash::HashAlgo, path_lex::Lexical};
 use wefti_genex::{ConfigId, EvalContext};
 use wefti_host::{
     Host, ReadRange,
     path::{from_native, from_native_cmake, to_native},
 };
-use wefti_model::{
-    DirId, FileSet, FileSetKind, InstallKind, ProjectModel, Target, UsageField, UsageScope,
-};
+use wefti_model::{DirId, FileSet, FileSetKind, InstallKind, ProjectModel, Target, UsageScope};
 use wefti_resolve::{
     BuildStep, ExportPlan, GenerationResult, InstallAction, InstallActionKind, InstallManifest,
     usage::UsageResolver,
 };
 
-use super::{
-    export_output_directory, output_error, render_main, render_property, render_relative_path,
-    start_properties, write_output,
-};
+use super::{export_output_directory, output_error, render_main, write_output};
 use crate::{
     GenError, genex,
     install_script::{
@@ -103,7 +98,6 @@ pub fn write_module_exports(
             plan,
             action,
         };
-        let mut main = BString::default();
         let mut config_files: BTreeMap<&BString, (&ConfigId, BString)> = result
             .configs
             .iter()
@@ -136,12 +130,10 @@ pub fn write_module_exports(
             }
             let mut scans_by_config = BTreeMap::new();
             for set in module_sets(model, target).filter(|set| set.scope != UsageScope::Private) {
-                let files = render_file_set(
-                    &mut main,
+                let files = file_set_sources(
                     plan,
                     model,
                     target,
-                    &target_name,
                     set,
                     config_files.values().map(|(config, _)| *config),
                     usage,
@@ -209,27 +201,15 @@ pub fn write_module_exports(
                     &output,
                 );
             }
-            if let Some(features) = target.usage.fields.get(&UsageField::CompileFeatures) {
-                let features = list::join(features.iter().map(|entry| &entry.value));
-                start_properties(&mut main, &target_name);
-                render_property(
-                    &mut main,
-                    b"IMPORTED_CXX_MODULES_COMPILE_FEATURES",
-                    &features,
-                    plan.install,
-                );
-                main.extend_from_slice(b")\n");
-            }
         }
         let index_path = index.write(host, config_files, multi_config, &mut install)?;
-        include(&mut main, &index_path, false);
         let prefix = model
             .definition(DirId::ROOT, b"CMAKE_INSTALL_PREFIX")
             .map_or(b"/usr/local".as_slice(), |value| value.as_slice());
         write_output(
             host,
             &main_path,
-            &render_main(plan, destination, Some(prefix), &main)?,
+            &render_main(plan, destination, Some(prefix), Some(&index_path))?,
         )?;
     }
     write_module_install(host, bin, &install)?;
@@ -306,7 +286,7 @@ impl ModuleExportIndex<'_> {
         let mut index_contents = BString::default();
         if self.plan.install {
             index_contents.extend_from_slice(
-                b"file(GLOB _cmake_cxx_module_includes \"${CMAKE_CURRENT_LIST_DIR}/",
+                b"# Load information for each installed configuration.\nfile(GLOB _cmake_cxx_module_includes \"${CMAKE_CURRENT_LIST_DIR}/",
             );
             quoted_content(&mut index_contents, &self.stem);
             index_contents.extend_from_slice(
@@ -469,19 +449,16 @@ fn install_set_destination(
 
 type SourcePaths = BTreeMap<BString, BString>;
 
-#[allow(clippy::too_many_arguments)]
-fn render_file_set<'a>(
-    out: &mut BString,
+/// Map each source of a C++ module file set to its exported path, by configuration.
+fn file_set_sources<'a>(
     plan: &ExportPlan,
     model: &ProjectModel,
     target: &Target,
-    name: &[u8],
     set: &FileSet,
     configs: impl Iterator<Item = &'a ConfigId>,
     usage: &mut UsageResolver<'_>,
 ) -> Result<Vec<(&'a ConfigId, SourcePaths)>, GenError> {
     let mut sources = Vec::new();
-    let mut entries = Vec::new();
     for config in configs {
         let roots = set_files(model, usage, target, set, config)?;
         let destination = if plan.install {
@@ -493,10 +470,8 @@ fn render_file_set<'a>(
         } else {
             None
         };
-        let mut bases = BTreeSet::new();
         let mut paths = BTreeMap::new();
-        for (base, files) in roots {
-            bases.insert(destination.clone().unwrap_or(base));
+        for (_, files) in roots {
             for (source, relative) in files {
                 let path = destination.as_ref().map_or_else(
                     || source.clone(),
@@ -505,55 +480,8 @@ fn render_file_set<'a>(
                 paths.insert(source, path);
             }
         }
-        entries.push((config, bases, paths.values().cloned().collect::<Vec<_>>()));
         sources.push((config, paths));
     }
-    if entries.is_empty() {
-        return Ok(sources);
-    }
-    out.extend_from_slice(b"if(NOT CMAKE_VERSION VERSION_LESS \"3.28\")\n  target_sources(");
-    super::target_argument(out, name);
-    out.extend_from_slice(b" INTERFACE FILE_SET ");
-    quote(out, &set.name);
-    out.extend_from_slice(b" TYPE CXX_MODULES");
-    let multi = entries.len() > 1;
-    for (key, bases) in [(b" BASE_DIRS".as_slice(), true), (b" FILES", false)] {
-        if !entries.iter().any(|(_, dirs, paths)| {
-            if bases {
-                !dirs.is_empty()
-            } else {
-                !paths.is_empty()
-            }
-        }) {
-            continue;
-        }
-        out.extend_from_slice(key);
-        for (config, dirs, paths) in &entries {
-            let paths: Vec<_> = if bases {
-                dirs.iter().collect()
-            } else {
-                paths.iter().collect()
-            };
-            for path in paths {
-                out.extend_from_slice(b" \"");
-                if multi {
-                    out.extend_from_slice(b"$<$<CONFIG:");
-                    quoted_content(out, &config.0);
-                    out.extend_from_slice(b">:");
-                }
-                if plan.install {
-                    render_relative_path(out, plan, path, false);
-                } else {
-                    quoted_content(out, path);
-                }
-                if multi {
-                    out.push(b'>');
-                }
-                out.push(b'"');
-            }
-        }
-    }
-    out.extend_from_slice(b")\nendif()\n");
     Ok(sources)
 }
 

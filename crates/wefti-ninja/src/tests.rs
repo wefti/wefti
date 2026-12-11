@@ -337,6 +337,67 @@ fn missing_depfile_rebuilds_and_removed_header_dirties_the_edge() -> Result<(), 
     Ok(())
 }
 
+#[test]
+fn changed_command_or_response_content_rebuilds_the_output() -> Result<(), NinjaError> {
+    let manifest = |command: &str, content: &str| {
+        format!(
+            "rule r\n  command = {command} $out\n  rspfile = $out.rsp\n  rspfile_content = {content}\nbuild a: r src\n"
+        )
+    };
+    let (host, options) = sandbox(&manifest("one", "x"))?;
+    host.seed_file(Path::new("/b/src"), b"source")?;
+    host.set_command_handler(|host, request, _| {
+        host.seed_file(&request.cwd.join("a"), b"output")?;
+        Ok(exited(0))
+    })?;
+    assert_eq!(run_build(&options, &host)?.edges_built, 1);
+    assert_eq!(run_build(&options, &host)?.edges_built, 0);
+    host.seed_file(Path::new("/b/build.ninja"), manifest("two", "x").as_bytes())?;
+    assert_eq!(run_build(&options, &host)?.edges_built, 1);
+    assert_eq!(run_build(&options, &host)?.edges_built, 0);
+    host.seed_file(Path::new("/b/build.ninja"), manifest("two", "y").as_bytes())?;
+    assert_eq!(run_build(&options, &host)?.edges_built, 1);
+    assert_eq!(run_build(&options, &host)?.edges_built, 0);
+    Ok(())
+}
+
+#[test]
+fn deps_log_inputs_rebuild_only_their_dependents() -> Result<(), NinjaError> {
+    let (host, options) = sandbox(
+        "rule cc\n  command = $out\n  depfile = $out.d\n  deps = gcc\nrule gen\n  command = $out\nbuild gen.h: gen gen.in\nbuild a: cc a.src || gen.h\nbuild b: cc b.src\n",
+    )?;
+    for path in ["gen.in", "a.src", "b.src", "header.h"] {
+        host.seed_file(&options.dir.join(path), b"in")?;
+    }
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    host.set_command_handler(move |host, request, _| {
+        let output = command(request);
+        observed.lock().unwrap().push(output.to_owned());
+        let deps = match output {
+            "a" => &b"a: a.src gen.h header.h\n"[..],
+            "b" => &b"b: b.src\n"[..],
+            _ => &b""[..],
+        };
+        if !deps.is_empty() {
+            host.seed_file(&request.cwd.join(format!("{output}.d")), deps)?;
+        }
+        host.seed_file(&request.cwd.join(output), b"out")?;
+        Ok(exited(0))
+    })?;
+    assert_eq!(run_build(&options, &host)?.edges_built, 3);
+    assert_eq!(run_build(&options, &host)?.edges_built, 0);
+    calls.lock().unwrap().clear();
+    host.seed_file(Path::new("/b/header.h"), b"changed")?;
+    assert_eq!(run_build(&options, &host)?.edges_built, 1);
+    assert_eq!(run_build(&options, &host)?.edges_built, 0);
+    host.seed_file(Path::new("/b/gen.in"), b"changed")?;
+    assert_eq!(run_build(&options, &host)?.edges_built, 2);
+    assert_eq!(run_build(&options, &host)?.edges_built, 0);
+    assert_eq!(*calls.lock().unwrap(), ["a", "gen.h", "a"]);
+    Ok(())
+}
+
 #[cfg(unix)]
 #[test]
 fn golden_ninja_interop() -> Result<(), NinjaError> {
@@ -729,5 +790,37 @@ fn drains_large_output_and_keeps_diagnostics_and_dependencies() -> Result<(), Ni
             .collect::<Vec<_>>(),
         ["header.h"]
     );
+    Ok(())
+}
+
+#[test]
+fn caret_target_builds_the_first_output_of_the_first_consuming_edge() -> Result<(), NinjaError> {
+    let (host, mut options) = sandbox(
+        "rule cc\n  command = $out\nbuild v.out: cc x.c |@ chk\nbuild oo.out: cc a.c || h.h\nbuild imp.out | imp2.out: cc b.c | h.h\nbuild first.out: cc h.h\nbuild chk: cc a.c\n",
+    )?;
+    for source in ["h.h", "a.c", "b.c", "x.c"] {
+        host.seed_file(&Path::new("/b").join(source), b"source")?;
+    }
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    host.set_command_handler(move |host, request, _| {
+        observed.lock().unwrap().push(command(request).to_owned());
+        host.seed_file(&request.cwd.join(command(request)), b"object")?;
+        Ok(exited(0))
+    })?;
+    for (target, built) in [("h.h^", "oo.out"), ("./b.c^", "imp.out")] {
+        options.targets = vec![target.into()];
+        assert_eq!(run_build(&options, &host)?.edges_built, 1);
+        assert_eq!(calls.lock().unwrap().pop().as_deref(), Some(built));
+    }
+    for (target, message) in [
+        ("chk^", "'chk' has no out edge"),
+        ("./missing^", "unknown target 'missing'"),
+        ("h.h^^", "unknown target 'h.h^'"),
+    ] {
+        options.targets = vec![target.into()];
+        let error = run_build(&options, &host).unwrap_err();
+        assert_eq!(error.to_string(), message);
+    }
     Ok(())
 }

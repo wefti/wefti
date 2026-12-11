@@ -1,6 +1,6 @@
 //! Visual Studio 17 text solutions.
 
-use std::{collections::BTreeMap, fmt::Write};
+use std::{borrow::Cow, collections::BTreeMap, fmt::Write};
 
 use crate::{Project, Settings, plan::Solution, project_type, windows};
 
@@ -22,12 +22,14 @@ pub(crate) fn render(solution: &Solution, settings: &Settings, projects: &[Proje
         let path = field(&windows(folder));
         let _ = write!(
             out,
-            "Project(\"{{{}}}\") = \"{name}\", \"{path}\", \"{guid}\"\r\n",
-            project_type::FOLDER
+            "Project(\"{{{}}}\") = \"{name}\", \"{path}\", \"{}\"\r\n",
+            project_type::FOLDER,
+            field(guid)
         );
         if let Some(items) = solution.items.get(folder) {
             out.push_str("\tProjectSection(SolutionItems) = preProject\r\n");
             for item in items {
+                let item = line(item);
                 let _ = write!(out, "\t\t{item} = {item}\r\n");
             }
             out.push_str("\tEndProjectSection\r\n");
@@ -41,11 +43,12 @@ pub(crate) fn render(solution: &Solution, settings: &Settings, projects: &[Proje
             out,
             "Project(\"{{{}}}\") = \"{name}\", \"{path}\", \"{}\"\r\n",
             field(&project.type_id),
-            project.guid
+            field(&project.guid)
         );
         out.push_str("\tProjectSection(ProjectDependencies) = postProject\r\n");
         for dep in solution.dependencies(projects, project) {
-            let _ = write!(out, "\t\t{} = {}\r\n", dep.guid, dep.guid);
+            let guid = line(&dep.guid);
+            let _ = write!(out, "\t\t{guid} = {guid}\r\n");
         }
         out.push_str("\tEndProjectSection\r\n");
         out.push_str("EndProject\r\n");
@@ -59,11 +62,15 @@ pub(crate) fn render(solution: &Solution, settings: &Settings, projects: &[Proje
         "\tEndGlobalSection\r\n\tGlobalSection(ProjectConfigurationPlatforms) = postSolution\r\n",
     );
     for project in members {
-        let guid = &project.guid;
+        let guid = line(&project.guid);
         for (index, config) in settings.configs.iter().enumerate() {
             let cfg = format!("{config}|{platform}");
             // An external project can map the configuration and the platform.
-            let target = format!("{}|{}", project.config(index, config), project.platform);
+            let target = format!(
+                "{}|{}",
+                line(project.config(index, config)),
+                line(&project.platform)
+            );
             let _ = write!(out, "\t\t{guid}.{cfg}.ActiveCfg = {target}\r\n");
             if solution.builds(project, index) {
                 let _ = write!(out, "\t\t{guid}.{cfg}.Build.0 = {target}\r\n");
@@ -94,7 +101,7 @@ pub(crate) fn render(solution: &Solution, settings: &Settings, projects: &[Proje
         for (folder, entries) in children {
             if let Some(parent) = solution.folders.get(folder) {
                 for entry in entries {
-                    let _ = write!(out, "\t\t{entry} = {parent}\r\n");
+                    let _ = write!(out, "\t\t{} = {}\r\n", line(entry), line(parent));
                 }
             }
         }
@@ -105,10 +112,10 @@ pub(crate) fn render(solution: &Solution, settings: &Settings, projects: &[Proje
         let _ = write!(
             out,
             "\tGlobalSection({}) = {scope}Solution\r\n",
-            section.name
+            line(&section.name)
         );
         for (key, value) in &section.entries {
-            let _ = write!(out, "\t\t{key} = {value}\r\n");
+            let _ = write!(out, "\t\t{} = {}\r\n", line(key), line(value));
         }
         // CMake adds the solution GUID to a user `ExtensibilityGlobals`
         // section that does not set one.
@@ -116,7 +123,7 @@ pub(crate) fn render(solution: &Solution, settings: &Settings, projects: &[Proje
             && section.name == "ExtensibilityGlobals"
             && !section.entries.iter().any(|(key, _)| key == "SolutionGuid")
         {
-            let _ = write!(out, "\t\tSolutionGuid = {}\r\n", solution.guid);
+            let _ = write!(out, "\t\tSolutionGuid = {}\r\n", line(&solution.guid));
         }
         out.push_str("\tEndGlobalSection\r\n");
     }
@@ -124,7 +131,7 @@ pub(crate) fn render(solution: &Solution, settings: &Settings, projects: &[Proje
         let _ = write!(
             out,
             "\tGlobalSection(ExtensibilityGlobals) = postSolution\r\n\t\tSolutionGuid = {}\r\n\tEndGlobalSection\r\n",
-            solution.guid
+            line(&solution.guid)
         );
     }
     if !solution.overrides("ExtensibilityAddIns") {
@@ -137,5 +144,13 @@ pub(crate) fn render(solution: &Solution, settings: &Settings, projects: &[Proje
 }
 
 fn field(value: &str) -> String {
-    value.replace('"', "\"\"").replace(['\r', '\n'], " ")
+    line(value).replace('"', "\"\"")
+}
+
+fn line(value: &str) -> Cow<'_, str> {
+    if value.contains(['\r', '\n']) {
+        Cow::Owned(value.replace(['\r', '\n'], " "))
+    } else {
+        Cow::Borrowed(value)
+    }
 }

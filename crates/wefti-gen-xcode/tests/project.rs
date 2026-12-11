@@ -933,14 +933,20 @@ fn applies_ide_facts_and_checks_config_source_lists() {
 
 /// Return the Debug build settings of the target whose product is `name`.
 fn debug_settings<'a>(pbx: &'a str, name: &str) -> &'a str {
+    config_settings(pbx, name, "Debug")
+}
+
+/// Return the `config` build settings of the target whose product is `name`.
+fn config_settings<'a>(pbx: &'a str, name: &str, config: &str) -> &'a str {
     let product = format!("PRODUCT_NAME = {name};");
+    let config = format!("name = {config};");
     pbx.split("buildSettings = {")
         .skip(1)
         .find(|block| {
             block.contains(&product)
                 && block
                     .split_once("};")
-                    .is_some_and(|(_, rest)| rest.trim_start().starts_with("name = Debug;"))
+                    .is_some_and(|(_, rest)| rest.trim_start().starts_with(&config))
         })
         .and_then(|block| block.split_once("};"))
         .map_or("", |(settings, _)| settings)
@@ -1893,4 +1899,569 @@ fn force_linker_source_compiles_with_the_linker_language() {
         )
         .is_err()
     );
+}
+
+const CONFIGS: [&str; 4] = ["Debug", "Release", "MinSizeRel", "RelWithDebInfo"];
+
+/// CMake 4.5.1 writes `GCC_SYMBOLS_PRIVATE_EXTERN = NO` and
+/// `GCC_INLINES_ARE_PRIVATE_EXTERN = NO` for each native target in each
+/// configuration. The visibility properties add compile flags and do not
+/// change these two settings.
+#[test]
+fn every_native_target_writes_private_extern_defaults() {
+    let host = PureHost::default();
+    let out = Path::new("/out");
+    let mut model = model(Path::new("/src"), out);
+    host.seed_file(Path::new("/src/a.c"), b"")
+        .expect("seed source");
+    let mut products = Vec::new();
+    for (name, kind, property) in [
+        ("exe", TargetKind::Executable, None),
+        ("app", TargetKind::Executable, Some("MACOSX_BUNDLE")),
+        ("st", TargetKind::StaticLibrary, None),
+        ("sh", TargetKind::SharedLibrary, None),
+        ("mo", TargetKind::ModuleLibrary, None),
+        ("ob", TargetKind::ObjectLibrary, None),
+        ("fw", TargetKind::SharedLibrary, Some("FRAMEWORK")),
+        ("bun", TargetKind::ModuleLibrary, Some("BUNDLE")),
+    ] {
+        let id = add(&mut model, name, kind, Some("a.c"));
+        if let Some(property) = property {
+            prop(&mut model, id, property, "ON");
+        }
+        products.push(name.to_owned());
+    }
+    for preset in ["hidden", "default", "protected", "internal"] {
+        let name = format!("vis_{preset}");
+        let id = add(&mut model, &name, TargetKind::SharedLibrary, Some("a.c"));
+        prop(&mut model, id, "C_VISIBILITY_PRESET", preset);
+        prop(&mut model, id, "CXX_VISIBILITY_PRESET", preset);
+        prop(&mut model, id, "VISIBILITY_INLINES_HIDDEN", "ON");
+        products.push(name);
+    }
+    generate(&resolved(&model, &host), &model, &host, out).expect("generate");
+    let pbx = read(&host, &out.join("Demo.xcodeproj/project.pbxproj"));
+    for product in &products {
+        for config in CONFIGS {
+            let settings = config_settings(&pbx, product, config);
+            for key in [
+                "GCC_SYMBOLS_PRIVATE_EXTERN",
+                "GCC_INLINES_ARE_PRIVATE_EXTERN",
+            ] {
+                assert_eq!(setting(settings, key), "NO;", "{product} {config} {key}");
+            }
+        }
+    }
+}
+
+/// A target name, its product name, its properties, and the expected
+/// current and compatibility versions.
+type VersionCase = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+    &'static str,
+    &'static str,
+);
+
+/// CMake 4.5.1 writes both Mach-O versions for each shared library and
+/// framework, as `<major>.<minor>.<patch>` or as an empty string. The current
+/// version comes from `MACHO_CURRENT_VERSION`, else `VERSION`. The
+/// compatibility version comes from `MACHO_COMPATIBILITY_VERSION`, else
+/// `SOVERSION`. A set but empty `MACHO_*` property gives an empty version.
+#[test]
+fn shared_library_versions_follow_macho_properties() {
+    let host = PureHost::default();
+    let out = Path::new("/out");
+    let mut model = model(Path::new("/src"), out);
+    host.seed_file(Path::new("/src/a.c"), b"")
+        .expect("seed source");
+    let cases: [VersionCase; 9] = [
+        ("none", "none", &[], "\"\";", "\"\";"),
+        ("ver", "ver.1.2", &[("VERSION", "1.2")], "1.2.0;", "\"\";"),
+        ("so", "so.4", &[("SOVERSION", "4")], "\"\";", "4.0.0;"),
+        (
+            "both",
+            "both.1.2.3",
+            &[("VERSION", "1.2.3"), ("SOVERSION", "4.1")],
+            "1.2.3;",
+            "4.1.0;",
+        ),
+        (
+            "macho",
+            "macho.1.2.3",
+            &[
+                ("VERSION", "1.2.3"),
+                ("SOVERSION", "4"),
+                ("MACHO_CURRENT_VERSION", "6.1"),
+                ("MACHO_COMPATIBILITY_VERSION", "5"),
+            ],
+            "6.1.0;",
+            "5.0.0;",
+        ),
+        (
+            "empty",
+            "empty.1.2.3",
+            &[
+                ("VERSION", "1.2.3"),
+                ("SOVERSION", "4"),
+                ("MACHO_CURRENT_VERSION", ""),
+                ("MACHO_COMPATIBILITY_VERSION", ""),
+            ],
+            "\"\";",
+            "\"\";",
+        ),
+        (
+            "parse",
+            "parse",
+            &[
+                ("MACHO_CURRENT_VERSION", "00010.002x"),
+                ("MACHO_COMPATIBILITY_VERSION", "0.0"),
+            ],
+            "10.2.0;",
+            "\"\";",
+        ),
+        (
+            "signed",
+            "signed",
+            &[
+                ("MACHO_CURRENT_VERSION", " 1.-2"),
+                ("MACHO_COMPATIBILITY_VERSION", "2147483648"),
+            ],
+            "\"1.-2.0\";",
+            "\"-2147483648.0.0\";",
+        ),
+        (
+            "fw",
+            "fw",
+            &[
+                ("FRAMEWORK", "ON"),
+                ("VERSION", "1.2.3"),
+                ("SOVERSION", "4"),
+            ],
+            "1.2.3;",
+            "4.0.0;",
+        ),
+    ];
+    for (name, _, properties, _, _) in cases {
+        let id = add(&mut model, name, TargetKind::SharedLibrary, Some("a.c"));
+        for (key, value) in properties {
+            prop(&mut model, id, key, value);
+        }
+    }
+    for (name, kind) in [
+        ("mo", TargetKind::ModuleLibrary),
+        ("st", TargetKind::StaticLibrary),
+    ] {
+        let id = add(&mut model, name, kind, Some("a.c"));
+        prop(&mut model, id, "VERSION", "1.2.3");
+        prop(&mut model, id, "MACHO_CURRENT_VERSION", "6.1");
+    }
+    generate(&resolved(&model, &host), &model, &host, out).expect("generate");
+    let pbx = read(&host, &out.join("Demo.xcodeproj/project.pbxproj"));
+    for (name, product, _, current, compatibility) in cases {
+        let settings = debug_settings(&pbx, product);
+        assert_eq!(
+            setting(settings, "DYLIB_CURRENT_VERSION"),
+            current,
+            "{name}: {settings}"
+        );
+        assert_eq!(
+            setting(settings, "DYLIB_COMPATIBILITY_VERSION"),
+            compatibility,
+            "{name}: {settings}"
+        );
+    }
+    for product in ["mo", "st"] {
+        let settings = debug_settings(&pbx, product);
+        assert!(!settings.contains("DYLIB_CURRENT_VERSION"), "{settings}");
+        assert!(
+            !settings.contains("DYLIB_COMPATIBILITY_VERSION"),
+            "{settings}"
+        );
+    }
+}
+
+/// CMake 4.5.1 writes `CODE_SIGNING_ALLOWED` only from the
+/// `XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED` property, for each target type.
+#[test]
+fn code_signing_allowed_comes_only_from_the_attribute() {
+    let host = PureHost::default();
+    let out = Path::new("/out");
+    let mut model = model(Path::new("/src"), out);
+    host.seed_file(Path::new("/src/a.c"), b"")
+        .expect("seed source");
+    let targets = [
+        ("exe", TargetKind::Executable, None),
+        ("app", TargetKind::Executable, Some("MACOSX_BUNDLE")),
+        ("sh", TargetKind::SharedLibrary, None),
+        ("fw", TargetKind::SharedLibrary, Some("FRAMEWORK")),
+        ("sfw", TargetKind::StaticLibrary, Some("FRAMEWORK")),
+        ("bun", TargetKind::ModuleLibrary, Some("BUNDLE")),
+    ];
+    let attributes = [
+        ("", None),
+        (
+            "_yes",
+            Some(("XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED", "YES")),
+        ),
+        ("_no", Some(("XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED", "NO"))),
+        (
+            "_dbg",
+            Some(("XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED[variant=Debug]", "YES")),
+        ),
+    ];
+    for (base, kind, property) in targets {
+        for (suffix, attribute) in attributes {
+            let id = add(&mut model, &format!("{base}{suffix}"), kind, Some("a.c"));
+            if let Some(property) = property {
+                prop(&mut model, id, property, "ON");
+            }
+            if let Some((key, value)) = attribute {
+                prop(&mut model, id, key, value);
+            }
+        }
+    }
+    generate(&resolved(&model, &host), &model, &host, out).expect("generate");
+    let pbx = read(&host, &out.join("Demo.xcodeproj/project.pbxproj"));
+    for (base, _, _) in targets {
+        for config in CONFIGS {
+            for (suffix, expected) in [
+                ("", ""),
+                ("_yes", "YES;"),
+                ("_no", "NO;"),
+                ("_dbg", if config == "Debug" { "YES;" } else { "" }),
+            ] {
+                let product = format!("{base}{suffix}");
+                let settings = config_settings(&pbx, &product, config);
+                assert!(!settings.is_empty(), "{product} {config}");
+                assert_eq!(
+                    setting(settings, "CODE_SIGNING_ALLOWED"),
+                    expected,
+                    "{product} {config}"
+                );
+            }
+        }
+    }
+}
+
+/// Return the trimmed lines of a block of build settings.
+fn setting_lines(settings: &str) -> Vec<&str> {
+    settings
+        .lines()
+        .map(str::trim)
+        .filter(|line| !line.is_empty())
+        .collect()
+}
+
+/// Return the build settings of the project for `config`.
+fn project_settings<'a>(pbx: &'a str, config: &str) -> &'a str {
+    let config = format!("name = {config};");
+    pbx.split("buildSettings = {")
+        .skip(1)
+        .filter_map(|block| block.split_once("};"))
+        .find(|(settings, rest)| {
+            !settings.contains("PRODUCT_NAME") && rest.trim_start().starts_with(&config)
+        })
+        .map_or("", |(settings, _)| settings)
+}
+
+/// CMake 4.5.1 writes the same settings for each aggregate target
+/// (`ALL_BUILD`, `ZERO_CHECK`, and each `add_custom_target`) in each
+/// configuration. `ARCHS` comes from `OSX_ARCHITECTURES_<CONFIG>`, else
+/// `OSX_ARCHITECTURES`, else `_CMAKE_APPLE_ARCHS_DEFAULT`. The
+/// `XCODE_ATTRIBUTE_*` properties of a custom target add more settings.
+#[test]
+fn aggregate_targets_write_oracle_build_settings() {
+    let host = PureHost::default();
+    let out = Path::new("/out");
+    let mut model = model(Path::new("/src"), out);
+    define(&mut model, "_CMAKE_APPLE_ARCHS_DEFAULT", "arm64");
+    host.seed_file(Path::new("/src/a.c"), b"")
+        .expect("seed source");
+    add(&mut model, "exe", TargetKind::Executable, Some("a.c"));
+    let ct = add(&mut model, "ct", TargetKind::Utility, None);
+    for (key, value) in [
+        ("OSX_ARCHITECTURES", "x86_64;arm64"),
+        ("XCODE_ATTRIBUTE_FOO", "bar"),
+        ("XCODE_ATTRIBUTE_BAZ[variant=Debug]", "dbg"),
+        ("XCODE_ATTRIBUTE_PATH", "/abs/p"),
+    ] {
+        prop(&mut model, ct, key, value);
+    }
+    let ctrel = add(&mut model, "ctrel", TargetKind::Utility, None);
+    prop(&mut model, ctrel, "OSX_ARCHITECTURES_RELEASE", "x86_64");
+    generate(&resolved(&model, &host), &model, &host, out).expect("generate");
+    let pbx = read(&host, &out.join("Demo.xcodeproj/project.pbxproj"));
+    for config in CONFIGS {
+        for name in ["ALL_BUILD", "ZERO_CHECK", "ct", "ctrel"] {
+            let archs = match name {
+                "ct" => "ARCHS = (x86_64,arm64);",
+                "ctrel" if config == "Release" => "ARCHS = x86_64;",
+                _ => "ARCHS = arm64;",
+            };
+            let product = format!("PRODUCT_NAME = {name};");
+            let mut expected = vec![
+                "ALWAYS_SEARCH_USER_PATHS = NO;",
+                archs,
+                "COMBINE_HIDPI_IMAGES = YES;",
+                "GCC_GENERATE_DEBUGGING_SYMBOLS = YES;",
+                "GCC_INLINES_ARE_PRIVATE_EXTERN = NO;",
+                "GCC_OPTIMIZATION_LEVEL = 0;",
+                r#"GCC_PREPROCESSOR_DEFINITIONS = ("'CMAKE_INTDIR=\"$(CONFIGURATION)$(EFFECTIVE_PLATFORM_NAME)\"'","$(inherited)");"#,
+                "GCC_SYMBOLS_PRIVATE_EXTERN = NO;",
+                "INSTALL_PATH = \"\";",
+                "ONLY_ACTIVE_ARCH = NO;",
+                r#"OTHER_LDFLAGS = ("","$(inherited)");"#,
+                "OTHER_REZFLAGS = \"\";",
+                &product,
+                "SECTORDER_FLAGS = \"\";",
+                "USE_HEADERMAP = NO;",
+                r#"WARNING_CFLAGS = ("$(inherited)");"#,
+            ];
+            if name == "ct" {
+                expected.extend(["FOO = bar;", "PATH = /abs/p;"]);
+                if config == "Debug" {
+                    expected.push("BAZ = dbg;");
+                }
+                expected.sort_unstable();
+            }
+            assert_eq!(
+                setting_lines(config_settings(&pbx, name, config)),
+                expected,
+                "{name} {config}"
+            );
+        }
+    }
+}
+
+/// A target name, its kind, and its properties.
+type TargetCase = (
+    &'static str,
+    TargetKind,
+    &'static [(&'static str, &'static str)],
+);
+
+/// CMake 4.5.1 writes `EXECUTABLE_PREFIX` and `EXECUTABLE_SUFFIX` for each
+/// native target except an object library. An app bundle keeps its `PREFIX`
+/// and `SUFFIX`. A framework and a CFBundle always write empty values.
+/// `WRAPPER_EXTENSION` comes only from `BUNDLE_EXTENSION`. A plain module is
+/// the only target with `MACH_O_TYPE = mh_bundle` and `GCC_DYNAMIC_NO_PIC`.
+/// A static framework has no `LIBRARY_STYLE`.
+#[test]
+fn bundle_and_library_targets_write_oracle_product_settings() {
+    let host = PureHost::default();
+    let out = Path::new("/out");
+    let mut model = model(Path::new("/src"), out);
+    host.seed_file(Path::new("/src/a.c"), b"")
+        .expect("seed source");
+    let affixes: &[(&str, &str)] = &[("PREFIX", "pre"), ("SUFFIX", ".suf")];
+    let targets: [TargetCase; 18] = [
+        ("app", TargetKind::Executable, &[("MACOSX_BUNDLE", "ON")]),
+        (
+            "appext",
+            TargetKind::Executable,
+            &[("MACOSX_BUNDLE", "ON"), ("BUNDLE_EXTENSION", "xapp")],
+        ),
+        (
+            "appfix",
+            TargetKind::Executable,
+            &[
+                ("MACOSX_BUNDLE", "ON"),
+                ("PREFIX", "pre"),
+                ("SUFFIX", ".suf"),
+            ],
+        ),
+        ("fw", TargetKind::SharedLibrary, &[("FRAMEWORK", "ON")]),
+        (
+            "fwext",
+            TargetKind::SharedLibrary,
+            &[("FRAMEWORK", "ON"), ("BUNDLE_EXTENSION", "fwx")],
+        ),
+        (
+            "fwfix",
+            TargetKind::SharedLibrary,
+            &[("FRAMEWORK", "ON"), ("PREFIX", "pre"), ("SUFFIX", ".suf")],
+        ),
+        ("sfw", TargetKind::StaticLibrary, &[("FRAMEWORK", "ON")]),
+        (
+            "sfwfix",
+            TargetKind::StaticLibrary,
+            &[
+                ("FRAMEWORK", "ON"),
+                ("PREFIX", "pre"),
+                ("SUFFIX", ".suf"),
+                ("BUNDLE_EXTENSION", "sx"),
+            ],
+        ),
+        ("bun", TargetKind::ModuleLibrary, &[("BUNDLE", "ON")]),
+        (
+            "bunext",
+            TargetKind::ModuleLibrary,
+            &[("BUNDLE", "ON"), ("BUNDLE_EXTENSION", "plugin")],
+        ),
+        (
+            "bunfix",
+            TargetKind::ModuleLibrary,
+            &[("BUNDLE", "ON"), ("PREFIX", "pre"), ("SUFFIX", ".suf")],
+        ),
+        ("mo", TargetKind::ModuleLibrary, &[]),
+        ("mofix", TargetKind::ModuleLibrary, affixes),
+        ("ob", TargetKind::ObjectLibrary, &[]),
+        ("st", TargetKind::StaticLibrary, &[]),
+        ("stfix", TargetKind::StaticLibrary, affixes),
+        ("exe", TargetKind::Executable, &[]),
+        ("exefix", TargetKind::Executable, affixes),
+    ];
+    for (name, kind, properties) in targets {
+        let id = add(&mut model, name, kind, Some("a.c"));
+        for (key, value) in properties {
+            prop(&mut model, id, key, value);
+        }
+    }
+    generate(&resolved(&model, &host), &model, &host, out).expect("generate");
+    let pbx = read(&host, &out.join("Demo.xcodeproj/project.pbxproj"));
+    let empty = "\"\";";
+    // Name, prefix, suffix, wrapper extension, Mach-O type, library style,
+    // and `GCC_DYNAMIC_NO_PIC`. An empty value means no setting.
+    let expected: [(&str, &str, &str, &str, &str, &str, &str); 18] = [
+        ("app", empty, empty, "", "", "", ""),
+        ("appext", empty, empty, "xapp;", "", "", ""),
+        ("appfix", "pre;", ".suf;", "", "", "", ""),
+        ("fw", empty, empty, "", "", "DYNAMIC;", ""),
+        ("fwext", empty, empty, "fwx;", "", "DYNAMIC;", ""),
+        ("fwfix", empty, empty, "", "", "DYNAMIC;", ""),
+        ("sfw", empty, empty, "", "staticlib;", "", ""),
+        ("sfwfix", empty, empty, "sx;", "staticlib;", "", ""),
+        ("bun", empty, empty, "", "", "BUNDLE;", ""),
+        ("bunext", empty, empty, "plugin;", "", "BUNDLE;", ""),
+        ("bunfix", empty, empty, "", "", "BUNDLE;", ""),
+        ("mo", "lib;", ".so;", "", "mh_bundle;", "BUNDLE;", "NO;"),
+        ("mofix", "pre;", ".suf;", "", "mh_bundle;", "BUNDLE;", "NO;"),
+        ("ob", "", "", "", "", "STATIC;", ""),
+        ("st", "lib;", ".a;", "", "", "STATIC;", ""),
+        ("stfix", "pre;", ".suf;", "", "", "STATIC;", ""),
+        ("exe", empty, empty, "", "", "", ""),
+        ("exefix", "pre;", ".suf;", "", "", "", ""),
+    ];
+    for (name, prefix, suffix, wrapper, mach_o, style, no_pic) in expected {
+        for config in CONFIGS {
+            let settings = config_settings(&pbx, name, config);
+            assert!(!settings.is_empty(), "{name} {config}");
+            for (key, value) in [
+                ("EXECUTABLE_PREFIX", prefix),
+                ("EXECUTABLE_SUFFIX", suffix),
+                ("WRAPPER_EXTENSION", wrapper),
+                ("MACH_O_TYPE", mach_o),
+                ("LIBRARY_STYLE", style),
+                ("GCC_DYNAMIC_NO_PIC", no_pic),
+                (
+                    "INSTALL_PATH",
+                    if name.starts_with("fw") {
+                        "\"@rpath\";"
+                    } else {
+                        empty
+                    },
+                ),
+                ("OTHER_REZFLAGS", empty),
+                ("SECTORDER_FLAGS", empty),
+                ("SKIP_INSTALL", ""),
+                ("DYLIB_INSTALL_NAME_BASE", ""),
+            ] {
+                assert_eq!(setting(settings, key), value, "{name} {config} {key}");
+            }
+        }
+    }
+}
+
+/// CMake 4.5.1 writes `SDKROOT`, `SYMROOT`, the deployment target, and the
+/// default Swift settings only in the project settings. A target gets
+/// `SDKROOT` or `SYMROOT` only from its own `XCODE_ATTRIBUTE_*` property.
+/// A target gets `ARCHS` from `OSX_ARCHITECTURES`, else from
+/// `_CMAKE_APPLE_ARCHS_DEFAULT`, as a list when it has more than one value.
+/// The project writes `ONLY_ACTIVE_ARCH` only when it has no architectures.
+#[test]
+fn sdkroot_symroot_and_archs_follow_the_target_or_the_project() {
+    let host = PureHost::default();
+    let out = Path::new("/out");
+    let mut model = model(Path::new("/src"), out);
+    define(&mut model, "CMAKE_OSX_SYSROOT", "macosx");
+    define(&mut model, "CMAKE_OSX_ARCHITECTURES", "arm64;x86_64");
+    define(&mut model, "_CMAKE_APPLE_ARCHS_DEFAULT", "arm64");
+    define(&mut model, "CMAKE_XCODE_ATTRIBUTE_OTHER", "/abs/q");
+    host.seed_file(Path::new("/src/a.c"), b"")
+        .expect("seed source");
+    add(&mut model, "exe", TargetKind::Executable, Some("a.c"));
+    let sdk = add(&mut model, "exesdk", TargetKind::Executable, Some("a.c"));
+    prop(&mut model, sdk, "XCODE_ATTRIBUTE_SDKROOT", "/sdk/x");
+    prop(&mut model, sdk, "XCODE_ATTRIBUTE_SYMROOT", "/sym");
+    let arch = add(&mut model, "exearch", TargetKind::Executable, Some("a.c"));
+    prop(&mut model, arch, "OSX_ARCHITECTURES", "x86_64;arm64");
+    generate(&resolved(&model, &host), &model, &host, out).expect("generate");
+    let pbx = read(&host, &out.join("Demo.xcodeproj/project.pbxproj"));
+    for config in CONFIGS {
+        let project = project_settings(&pbx, config);
+        assert_eq!(setting(project, "SDKROOT"), "macosx;", "{config}");
+        assert_eq!(setting(project, "SYMROOT"), "/out/build;", "{config}");
+        assert_eq!(setting(project, "ARCHS"), "\"arm64 x86_64\";", "{config}");
+        assert_eq!(setting(project, "ONLY_ACTIVE_ARCH"), "", "{config}");
+        assert_eq!(setting(project, "OTHER"), "/abs/q;", "{config}");
+        for (name, sdkroot, symroot, archs) in [
+            ("exe", "", "", "arm64;"),
+            ("exesdk", "/sdk/x;", "/sym;", "arm64;"),
+            ("exearch", "", "", "(x86_64,arm64);"),
+        ] {
+            let settings = config_settings(&pbx, name, config);
+            assert_eq!(setting(settings, "SDKROOT"), sdkroot, "{name} {config}");
+            assert_eq!(setting(settings, "SYMROOT"), symroot, "{name} {config}");
+            assert_eq!(setting(settings, "ARCHS"), archs, "{name} {config}");
+            assert_eq!(
+                setting(settings, "ONLY_ACTIVE_ARCH"),
+                "NO;",
+                "{name} {config}"
+            );
+            for key in [
+                "MACOSX_DEPLOYMENT_TARGET",
+                "SWIFT_COMPILATION_MODE",
+                "OTHER",
+            ] {
+                assert_eq!(setting(settings, key), "", "{name} {config} {key}");
+            }
+        }
+    }
+}
+
+/// CMake 4.5.1 writes the build-tree install name directory of a shared
+/// library as `INSTALL_PATH`, without the last slash. For a versioned
+/// library it writes `INSTALL_PATH = ""` and adds `-install_name` after the
+/// creation flags. It writes no `DYLIB_INSTALL_NAME_BASE` and no
+/// `LD_DYLIB_INSTALL_NAME`.
+#[test]
+fn shared_libraries_write_the_install_name_like_the_oracle() {
+    let host = PureHost::default();
+    let out = Path::new("/out");
+    let mut model = model(Path::new("/src"), out);
+    host.seed_file(Path::new("/src/a.c"), b"")
+        .expect("seed source");
+    add(&mut model, "sh", TargetKind::SharedLibrary, Some("a.c"));
+    let shv = add(&mut model, "shv", TargetKind::SharedLibrary, Some("a.c"));
+    prop(&mut model, shv, "VERSION", "1.2");
+    prop(&mut model, shv, "SOVERSION", "1");
+    generate(&resolved(&model, &host), &model, &host, out).expect("generate");
+    let pbx = read(&host, &out.join("Demo.xcodeproj/project.pbxproj"));
+    for config in CONFIGS {
+        let sh = config_settings(&pbx, "sh", config);
+        assert_eq!(setting(sh, "INSTALL_PATH"), "\"@rpath\";", "{config}");
+        let shv = config_settings(&pbx, "shv.1.2", config);
+        assert_eq!(setting(shv, "INSTALL_PATH"), "\"\";", "{config}");
+        assert!(
+            setting(shv, "OTHER_LDFLAGS")
+                .ends_with("-install_name @rpath/libshv.1.dylib\",\"$(inherited)\");"),
+            "{config}: {shv}"
+        );
+        for settings in [sh, shv] {
+            assert_eq!(setting(settings, "DYLIB_INSTALL_NAME_BASE"), "", "{config}");
+            assert_eq!(setting(settings, "LD_DYLIB_INSTALL_NAME"), "", "{config}");
+        }
+    }
 }

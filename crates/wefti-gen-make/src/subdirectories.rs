@@ -7,7 +7,7 @@ use wefti_model::{DirId, ProjectModel, TargetId};
 use wefti_resolve::{GenerationResult, usage::UsageResolver};
 
 use super::{
-    BString, GenError, Host, MAKEFILE2, MakeDialect, Path, Target, check_make_path_for,
+    BString, GenError, Host, MAKEFILE2, MakeDialect, Path, Target, check_make_goal_for,
     make_recipe_text_for, makefile_header, path, phony_for, quote_arg, recursive_make_for,
     write_makefile,
 };
@@ -95,7 +95,7 @@ pub(super) fn write(
             .unwrap_or_default();
         for name in [b"all".as_slice(), b"clean", b"preinstall"] {
             let goal = Lexical::new(relative).append(name);
-            check_make_path_for(dialect, &goal)?;
+            check_make_goal_for(dialect, &goal)?;
             let prereq = match name {
                 b"all" => Some(BString::from("cmake_check_build_system")),
                 b"preinstall" => Some(Lexical::new(relative).append(b"all")),

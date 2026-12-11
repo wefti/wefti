@@ -4,7 +4,7 @@ use std::collections::{BTreeMap, HashMap, HashSet, VecDeque};
 
 use wefti_host::Host;
 
-use crate::dirty::{Inputs, Logs, Scan, discover};
+use crate::dirty::{Dep, Inputs, Logs, Scan, discover};
 use crate::graph::{EdgeId, Manifest, NodeId};
 use crate::{NinjaError, invalid};
 
@@ -22,6 +22,7 @@ pub(crate) struct Task {
     pub(crate) deps: Vec<EdgeId>,
     pub(crate) predecessors: Vec<EdgeId>,
     pub(crate) dyndep: Option<NodeId>,
+    pub(crate) hash: Option<u64>,
 }
 
 #[derive(Default)]
@@ -51,10 +52,11 @@ impl Plan {
         let mut roots = VecDeque::from(roots.to_vec());
         let mut visits = HashSet::new();
         let mut discovered_size = 0usize;
+        let mut logged = Vec::new();
         while let Some(node) = roots.pop_front() {
             let Some(id) = graph.producer(node) else {
                 let path = graph.path(node);
-                if scan.time(host, graph, path)?.is_none() {
+                if scan.time(host, graph, node)?.is_none() {
                     return Err(invalid(format!(
                         "'{path}' is missing and no rule can build it"
                     )));
@@ -85,12 +87,10 @@ impl Plan {
                     deps.extend(graph.producer(file));
                 } else {
                     if edge.rule.is_some() {
-                        inputs = discover(host, graph, edge, logs, scan)?;
-                        for input in &inputs.discovered {
-                            discovered_size = discovered_size
-                                .saturating_add(input.len() + std::mem::size_of::<String>());
-                        }
-                        if discovered_size > 64 * 1024 * 1024 {
+                        inputs = discover(host, graph, edge, logs, scan, &mut logged)?;
+                        discovered_size = discovered_size
+                            .saturating_add(inputs.discovered.len() * std::mem::size_of::<Dep>());
+                        if discovered_size.saturating_add(scan.extra_bytes) > 64 * 1024 * 1024 {
                             return Err(invalid(
                                 "Discovered Ninja dependencies exceed the size limit",
                             ));
@@ -101,8 +101,9 @@ impl Plan {
                             .chain(edge.order_only.iter().copied())
                             .filter_map(|node| graph.producer(node)),
                     );
-                    deps.extend(inputs.discovered.iter().filter_map(|path| {
-                        graph.lookup(path).and_then(|node| graph.producer(node))
+                    deps.extend(inputs.discovered.iter().filter_map(|&dep| match dep {
+                        Dep::Node(node) => graph.producer(node),
+                        Dep::Extra(_) => None,
                     }));
                 }
                 deps.sort_unstable();
@@ -120,6 +121,7 @@ impl Plan {
                         inputs,
                         dyndep,
                         dependents: Vec::new(),
+                        hash: None,
                     },
                 );
                 stack.push(Frame { id, next: 0 });

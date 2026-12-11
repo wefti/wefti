@@ -1272,3 +1272,43 @@ fn pch_database_uses_one_project_for_all_consumers() -> Result<(), Box<dyn std::
     }
     Ok(())
 }
+
+#[test]
+fn solution_values_cannot_add_lines_to_either_solution_format() {
+    for version in [VsVersion::Vs17, VsVersion::Vs18] {
+        let host = PureHost::default();
+        let dir = if cfg!(windows) { "C:/out" } else { "/out" };
+        let bin = Path::new(dir);
+        let mut model = ProjectModel::default();
+        model.set_root_dirs(dir.into(), dir.into());
+        let root = model.dir_mut(DirId::ROOT);
+        root.props.set(
+            "VS_SOLUTION_ITEMS".into(),
+            "notes.txt\r\nInjected item".into(),
+        );
+        root.props.set(
+            "VS_GLOBAL_SECTION_POST_Section\nInjected section".into(),
+            "key\r\nInjected key=value\nInjected value".into(),
+        );
+        model.cache.insert(
+            "ALL_BUILD_GUID_CMAKE".into(),
+            CacheEntry {
+                value: "0}\r\nInjected guid".into(),
+                ty: CacheType::Internal,
+                help: Default::default(),
+                advanced: false,
+                props: Default::default(),
+            },
+        );
+        generate(version, &GenerationResult::default(), &model, &host, bin)
+            .expect("generate solution");
+        let solution = contents(&host, bin, &format!("Project.{}", solution_ext(version)));
+        assert!(solution.contains("Injected item"), "{solution}");
+        assert!(
+            !solution
+                .split(['\r', '\n'])
+                .any(|line| line.trim_start().starts_with("Injected")),
+            "{solution}"
+        );
+    }
+}

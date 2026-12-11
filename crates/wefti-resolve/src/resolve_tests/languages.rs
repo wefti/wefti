@@ -500,3 +500,52 @@ fn autogen_and_object_intermediate_directory_strategies_are_independent() -> Tes
     assert!(resolve(&model, &host, &[]).is_err());
     Ok(())
 }
+
+#[test]
+fn runtime_library_executable_without_exports_is_a_plain_name() -> TestResult {
+    let (mut model, host, src) = fixture(GeneratorKind::Ninja);
+    for (key, value) in [
+        ("ENABLED_LANGUAGES", "CUDA;CXX"),
+        ("CMAKE_CUDA_COMPILER", "nvcc"),
+        ("CMAKE_CUDA_COMPILER_ID", "NVIDIA"),
+        ("CMAKE_CUDA_COMPILER_VERSION", "12.6.85"),
+        ("CMAKE_CUDA_ARCHITECTURES", "52"),
+        ("CMAKE_CUDA_RUNTIME_LIBRARY_DEFAULT", "SHARED"),
+        ("CMAKE_CUDA_RUNTIME_LIBRARIES_SHARED", "tool"),
+        (
+            "CMAKE_CXX_LINK_EXECUTABLE",
+            "c++ <LINK_FLAGS> <OBJECTS> -o <TARGET> <LINK_LIBRARIES>",
+        ),
+    ] {
+        define(&mut model, key, value);
+    }
+    for name in ["main.cpp", "k.cu"] {
+        host.seed_file(&Path::new(&src).join(name), b"")?;
+    }
+    let tool = model.add_target(target("tool", TargetKind::Executable, &["main.cpp"]))?;
+    let cu = model.add_target(target("cu", TargetKind::StaticLibrary, &["k.cu"]))?;
+    let mut app = target("app", TargetKind::Executable, &["main.cpp"]);
+    app.usage.link_libraries = Some(vec![link_item("cu")]);
+    model.add_target(app)?;
+    let output = resolve(&model, &host, &[])?;
+    let app = output
+        .targets
+        .iter()
+        .find(|target| target.metadata.name == "app")
+        .ok_or("Missing app.")?;
+    assert_eq!(app.dependencies, [cu]);
+    assert!(!app.dependencies.contains(&tool));
+    let fragments: Vec<_> = app
+        .link
+        .as_ref()
+        .ok_or("Missing app link.")?
+        .fragments
+        .iter()
+        .map(|fragment| fragment.text.value.to_string())
+        .collect();
+    assert!(
+        fragments.iter().any(|text| text == "-ltool"),
+        "{fragments:?}"
+    );
+    Ok(())
+}

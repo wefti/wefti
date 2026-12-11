@@ -1767,6 +1767,86 @@ mod tests {
     }
 
     #[test]
+    fn link_groups_follow_entry_order_identity_and_first_backtraces()
+    -> Result<(), Box<dyn std::error::Error>> {
+        use wefti_diag::{Backtrace, Frame, FrameKind};
+        use wefti_model::LinkItem;
+
+        let item = |text: &str, line| LinkItem {
+            text: BT::new(
+                text.into(),
+                Backtrace::default().push(Frame {
+                    file: b"/src/CMakeLists.txt".as_slice().into(),
+                    line,
+                    name: None,
+                    kind: FrameKind::Command,
+                }),
+            ),
+            lookup_dir: DirId::ROOT,
+            opens_lookup_scope: false,
+            closes_lookup_scope: false,
+            scope: None,
+        };
+        let mut model = ProjectModel::default();
+        model.set_root_dirs("/src".into(), "/out".into());
+        model.generator = Some(GeneratorKind::Ninja);
+        for (name, value) in [
+            ("CMAKE_STATIC_LIBRARY_PREFIX", "lib"),
+            ("CMAKE_STATIC_LIBRARY_SUFFIX", ".a"),
+            ("CMAKE_C_LINK_GROUP_USING_RESCAN_SUPPORTED", "TRUE"),
+            ("CMAKE_C_LINK_GROUP_USING_RESCAN", "-start;-end"),
+            ("CMAKE_C_LINK_LIBRARY_USING_pre_SUPPORTED", "TRUE"),
+            ("CMAKE_C_LINK_LIBRARY_USING_pre", "-pre;<LINK_ITEM>;-post"),
+        ] {
+            model.global.props.set(name.into(), value.into());
+        }
+        for name in ["a", "b", "c"] {
+            model.add_target(test_target(name, TargetKind::StaticLibrary, &["a.c"]))?;
+        }
+        let mut interface = test_target("i", TargetKind::InterfaceLibrary, &[]);
+        interface.usage.interface_link_libraries = Some(vec![item("$<LINK_GROUP:RESCAN,b,a>", 20)]);
+        model.add_target(interface)?;
+        let mut app = test_target("app", TargetKind::Executable, &["main.c"]);
+        app.usage.link_libraries = Some(vec![
+            item("a", 21),
+            item("i", 22),
+            item("$<LINK_LIBRARY:pre,q>", 23),
+            item("$<LINK_GROUP:RESCAN,a,b>", 23),
+            item("$<LINK_GROUP:RESCAN,a,c>", 24),
+            item("a", 25),
+        ]);
+        let id = model.add_target(app)?;
+        let host = PureHost::default();
+        host.seed_file(Path::new("/src/a.c"), b"")?;
+        host.seed_file(Path::new("/src/main.c"), b"")?;
+        let result = crate::resolve(&model, &host, &[])?;
+        let step = result
+            .targets
+            .iter()
+            .find(|target| target.id == id)
+            .and_then(|target| target.link.as_ref())
+            .ok_or("Missing executable link step.")?;
+        let line: Vec<_> = step
+            .fragments
+            .iter()
+            .filter(|fragment| fragment.role == LinkFragmentRole::Libraries)
+            .map(|fragment| {
+                let line = fragment.text.backtrace.top().map_or(0, |frame| frame.line);
+                format!("{}@{line}", fragment.text.value)
+            })
+            .collect();
+        assert_eq!(
+            line.join(" "),
+            "liba.a@21 -pre@23 -lq@23 -start@23 -post@23 liba.a@21 libb.a@23 -end@23 \
+             -start@24 liba.a@21 libc.a@24 -end@24 \
+             -start@23 liba.a@21 libb.a@23 -end@23 \
+             -start@24 liba.a@21 libc.a@24 -end@24 \
+             -start@20 libb.a@23 liba.a@21 -end@20"
+        );
+        Ok(())
+    }
+
+    #[test]
     fn ninja_target_objects_keep_text_spelling_and_unity_prepend_order()
     -> Result<(), Box<dyn std::error::Error>> {
         use crate::usage::ObjectPaths;

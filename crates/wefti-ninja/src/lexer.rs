@@ -1,24 +1,25 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use std::borrow::Cow;
+
 use crate::{NinjaError, invalid};
 
-pub(crate) const MAX_FILE: u64 = 32 * 1024 * 1024;
 const MAX_LINE: usize = 1024 * 1024;
 
-pub(crate) struct Line {
+pub(crate) struct Line<'a> {
     pub(crate) number: usize,
     pub(crate) indented: bool,
-    pub(crate) text: String,
+    pub(crate) text: Cow<'a, str>,
 }
 
-pub(crate) fn lines(input: &str) -> impl Iterator<Item = Result<Line, NinjaError>> + '_ {
+pub(crate) fn lines(input: &str) -> impl Iterator<Item = Result<Line<'_>, NinjaError>> + '_ {
     let mut physical = input.split_inclusive('\n').enumerate();
     std::iter::from_fn(move || {
         loop {
             let (index, first) = physical.next()?;
             let indented = first.starts_with(' ');
             let mut current = first;
-            let mut text = String::new();
+            let mut text = Cow::Borrowed("");
             loop {
                 if !current.ends_with('\n') {
                     return Some(Err(invalid(format!(
@@ -40,13 +41,18 @@ pub(crate) fn lines(input: &str) -> impl Iterator<Item = Result<Line, NinjaError
                 }
                 let dollars = body.bytes().rev().take_while(|&c| c == b'$').count();
                 if current.ends_with('\n') && dollars % 2 == 1 {
-                    text.push_str(body.strip_suffix('$').unwrap_or(body));
+                    text.to_mut()
+                        .push_str(body.strip_suffix('$').unwrap_or(body));
                     let Some((_, next)) = physical.next() else {
                         return Some(Err(invalid("Incomplete line continuation")));
                     };
                     current = next;
                 } else {
-                    text.push_str(body);
+                    if text.is_empty() {
+                        text = Cow::Borrowed(body);
+                    } else {
+                        text.to_mut().push_str(body);
+                    }
                     break;
                 }
             }

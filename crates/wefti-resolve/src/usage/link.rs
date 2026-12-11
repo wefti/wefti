@@ -107,9 +107,7 @@ impl ResolvedLinkItem {
             ResolvedLinkKind::Raw | ResolvedLinkKind::ObjectFile => {
                 LinkKey::Raw(self.text.value.clone())
             }
-            ResolvedLinkKind::Group { feature, members } => {
-                LinkKey::Group(feature.clone(), members.iter().map(Self::key).collect())
-            }
+            ResolvedLinkKind::Group { .. } => LinkKey::Group(self.text.value.clone()),
         }
     }
 }
@@ -118,7 +116,7 @@ impl ResolvedLinkItem {
 enum LinkKey {
     Target(TargetId),
     Raw(BString),
-    Group(BString, Vec<Self>),
+    Group(BString),
 }
 
 /// Collect direct and transitive link items in link order.
@@ -205,6 +203,20 @@ impl<'a> UsageResolver<'a> {
         let mut ctx = context(target, ctx, ctx.traversal);
         ctx.head.get_or_insert(handle(target));
         let (items, _) = self.usage_links(target, interface, &ctx)?;
+        Ok(items)
+    }
+
+    /// Read the direct entries of a target's link implementation or interface,
+    /// without the `CMAKE_<LANG>_RUNTIME_LIBRARIES_<MODE>` targets.
+    pub fn direct_link_libraries(
+        &mut self,
+        target: TargetId,
+        interface: bool,
+        ctx: &EvalContext,
+    ) -> Result<Arc<[Arc<ResolvedLinkItem>]>, ResolveError> {
+        let mut ctx = context(target, ctx, ctx.traversal);
+        ctx.head.get_or_insert(handle(target));
+        let (items, _) = self.links(target, interface, &ctx, false)?;
         Ok(items)
     }
 
@@ -422,6 +434,16 @@ impl<'a> UsageResolver<'a> {
         interface: bool,
         ctx: &EvalContext,
     ) -> Result<SharedLinks, ResolveError> {
+        self.links(owner, interface, ctx, true)
+    }
+
+    fn links(
+        &mut self,
+        owner: TargetId,
+        interface: bool,
+        ctx: &EvalContext,
+        runtime: bool,
+    ) -> Result<SharedLinks, ResolveError> {
         if interface
             && self
                 .target(owner)
@@ -447,10 +469,15 @@ impl<'a> UsageResolver<'a> {
             return Ok(links.clone());
         }
         let (name, entries) = self.link_entries(owner, interface)?;
+        let target = self.target(owner)?;
+        let legacy = interface
+            .then(|| legacy_link_interface(target, &ctx.config))
+            .flatten();
+        let entries = legacy.as_ref().map_or(entries, std::slice::from_ref);
         let explicit = self.evaluate_links(owner, name, entries, ctx, !interface, false)?;
         let (mut items, flags) =
             self.effective_links(owner, interface, ctx, explicit.items, explicit.value.flags)?;
-        if self.has_language_runtime_libraries {
+        if runtime && self.has_language_runtime_libraries {
             self.apply_language_runtime_libraries(owner, interface, ctx, &mut items)?;
         }
         let links: SharedLinks = (items.into_iter().map(Arc::new).collect(), flags);
@@ -460,6 +487,7 @@ impl<'a> UsageResolver<'a> {
             && self.source_reads.is_none()
             && (interface || !self.has_injections)
             && (self.active.is_empty() || !flags.context_sensitive)
+            && legacy.is_none()
             && entries.iter().all(|entry| literal_link(&entry.text.value))
         {
             self.link_memo.insert(key, links.clone());
@@ -557,23 +585,8 @@ impl<'a> UsageResolver<'a> {
         ctx: &EvalContext,
     ) -> Result<bool, ResolveError> {
         let target = self.target(owner)?;
-        if !self.has_runtime_default(target, lang) {
+        if target.is_imported() || !self.has_runtime_default(target, lang) {
             return Ok(false);
-        }
-        if target.is_imported() {
-            if !interface {
-                return Ok(false);
-            }
-            return Ok(super::artifacts::imported_property(
-                target,
-                b"IMPORTED_LINK_INTERFACE_LANGUAGES",
-                &ctx.config,
-            )
-            .is_some_and(|(_, langs)| {
-                list::split(&langs, list::Empty::Drop)
-                    .iter()
-                    .any(|item| item.as_slice() == lang)
-            }));
         }
         if interface
             && !matches!(
@@ -634,13 +647,8 @@ impl<'a> UsageResolver<'a> {
             if id == owner {
                 continue;
             }
-            let kind = match self.target(id)?.kind {
-                TargetKind::ObjectLibrary if !interface => ResolvedLinkKind::Objects(id),
-                TargetKind::InterfaceLibrary | TargetKind::ObjectLibrary => {
-                    ResolvedLinkKind::Interface(id)
-                }
-                _ => ResolvedLinkKind::Library(id),
-            };
+            let kind =
+                target_link_kind(id, self.target(id)?, !interface).unwrap_or(ResolvedLinkKind::Raw);
             resolved.push(ResolvedLinkItem {
                 text: BT::new(name, Default::default()),
                 kind,
@@ -842,14 +850,12 @@ impl<'a> UsageResolver<'a> {
                 }
                 continue;
             }
-            let kind = if let Some(id) = self.model.find_target(origin.lookup_dir, value) {
-                match self.target(id)?.kind {
-                    TargetKind::ObjectLibrary if direct => ResolvedLinkKind::Objects(id),
-                    TargetKind::InterfaceLibrary | TargetKind::ObjectLibrary => {
-                        ResolvedLinkKind::Interface(id)
-                    }
-                    _ => ResolvedLinkKind::Library(id),
-                }
+            let target_kind = match self.model.find_target(origin.lookup_dir, value) {
+                Some(id) => target_link_kind(id, self.target(id)?, direct),
+                None => None,
+            };
+            let kind = if let Some(kind) = target_kind {
+                kind
             } else if (wefti_base::path_lex::Lexical::new(value).absolute()
                 || self
                     .source_paths
@@ -979,6 +985,19 @@ fn literal_link(value: &[u8]) -> bool {
 pub(super) const DIRECT: &[u8] = b"INTERFACE_LINK_LIBRARIES_DIRECT";
 pub(super) const EXCLUDE: &[u8] = b"INTERFACE_LINK_LIBRARIES_DIRECT_EXCLUDE";
 
+/// Return the link kind of a target named by a link item, or `None` for an executable
+/// without `ENABLE_EXPORTS`, which links as a plain name.
+fn target_link_kind(id: TargetId, target: &Target, direct: bool) -> Option<ResolvedLinkKind> {
+    match target.kind {
+        TargetKind::Executable if !super::on(target, b"ENABLE_EXPORTS") => None,
+        TargetKind::ObjectLibrary if direct => Some(ResolvedLinkKind::Objects(id)),
+        TargetKind::InterfaceLibrary | TargetKind::ObjectLibrary => {
+            Some(ResolvedLinkKind::Interface(id))
+        }
+        _ => Some(ResolvedLinkKind::Library(id)),
+    }
+}
+
 #[derive(Default)]
 struct Injection {
     visited: HashSet<TargetId>,
@@ -1040,6 +1059,35 @@ impl Injection {
         }
         Ok(())
     }
+}
+
+/// The `IMPORTED_LINK_INTERFACE_LIBRARIES_<CONFIG>` or
+/// `IMPORTED_LINK_INTERFACE_LIBRARIES` entry of an imported library that does
+/// not set `INTERFACE_LINK_LIBRARIES`. The suffix is the selected imported
+/// configuration.
+fn legacy_link_interface(target: &Target, config: &ConfigId) -> Option<LinkItem> {
+    if !target.is_imported()
+        || target.kind == TargetKind::InterfaceLibrary
+        || target.usage.interface_link_libraries.is_some()
+    {
+        return None;
+    }
+    let property = b"IMPORTED_LINK_INTERFACE_LIBRARIES";
+    let value = super::artifacts::selected_imported_config(target, config)
+        .filter(|selected| !selected.is_empty())
+        .and_then(|selected| {
+            target
+                .props
+                .get(&[property.as_slice(), b"_", &selected].concat())
+        })
+        .or_else(|| target.props.get(property))?;
+    Some(LinkItem {
+        opens_lookup_scope: false,
+        closes_lookup_scope: false,
+        scope: None,
+        text: BT::new(value.clone(), target.backtrace.clone()),
+        lookup_dir: target.dir,
+    })
 }
 
 /// Return `true` for an imported target that is not available for `config`: it is

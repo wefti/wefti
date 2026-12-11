@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use std::borrow::Cow;
 use std::collections::{BTreeMap, HashMap, HashSet};
 use std::path::PathBuf;
 
@@ -11,7 +12,6 @@ pub(crate) type EdgeId = usize;
 pub(crate) const MAX_NODES: usize = 500_000;
 const MAX_EDGES: usize = 250_000;
 const MAX_REFERENCES: usize = 2_000_000;
-const MAX_EXPANDED_BYTES: usize = 64 * 1024 * 1024;
 
 #[derive(Debug, Default)]
 pub(crate) struct Scope {
@@ -82,6 +82,7 @@ pub struct Manifest {
     pub(crate) defaults: Vec<NodeId>,
     references: usize,
     expanded_bytes: usize,
+    max_expanded_bytes: usize,
 }
 
 impl Manifest {
@@ -104,6 +105,8 @@ impl Manifest {
             defaults: Vec::new(),
             references: 0,
             expanded_bytes: 0,
+            max_expanded_bytes: usize::try_from(wefti_base::Limits::default().max_file_read)
+                .unwrap_or(usize::MAX),
         }
     }
 
@@ -136,11 +139,37 @@ impl Manifest {
     }
 
     pub(crate) fn lookup(&self, path: &str) -> Option<NodeId> {
-        self.ids.get(&normalize(path, self.windows)).copied()
+        self.ids
+            .get(canonical(path, self.windows).as_ref())
+            .copied()
+    }
+
+    pub(crate) fn target(&self, name: &str) -> Result<NodeId, NinjaError> {
+        let Some(path) = name.strip_suffix('^') else {
+            return self.exact_target(name);
+        };
+        let node = self.exact_target(path)?;
+        self.edges
+            .iter()
+            .find(|edge| {
+                edge.inputs()
+                    .chain(edge.order_only.iter().copied())
+                    .any(|input| input == node)
+            })
+            .and_then(|edge| edge.outputs().next())
+            .ok_or_else(|| invalid(format!("'{}' has no out edge", self.path(node))))
+    }
+
+    pub(crate) fn exact_target(&self, name: &str) -> Result<NodeId, NinjaError> {
+        let path = canonical(name, self.windows);
+        self.ids
+            .get(path.as_ref())
+            .copied()
+            .ok_or_else(|| invalid(format!("unknown target '{path}'")))
     }
 
     pub(crate) fn intern(&mut self, raw: &str) -> Result<NodeId, NinjaError> {
-        let path = normalize(raw, self.windows);
+        let path = canonical(raw, self.windows);
         if path.is_empty()
             || path
                 .bytes()
@@ -148,9 +177,10 @@ impl Manifest {
         {
             return Err(invalid("Invalid Ninja path"));
         }
-        if let Some(&id) = self.ids.get(&path) {
+        if let Some(&id) = self.ids.get(path.as_ref()) {
             return Ok(id);
         }
+        let path = path.into_owned();
         if self.nodes.len() >= MAX_NODES {
             return Err(invalid("Ninja node limit exceeded"));
         }
@@ -174,7 +204,7 @@ impl Manifest {
 
     pub(crate) fn account_bytes(&mut self, count: usize) -> Result<(), NinjaError> {
         self.expanded_bytes = self.expanded_bytes.saturating_add(count);
-        if self.expanded_bytes > MAX_EXPANDED_BYTES {
+        if self.expanded_bytes > self.max_expanded_bytes {
             return Err(invalid("Ninja graph text exceeds the size limit"));
         }
         Ok(())
@@ -244,9 +274,17 @@ impl Manifest {
 }
 
 pub(crate) fn normalize(path: &str, windows: bool) -> String {
-    if path.is_empty() {
-        return String::new();
+    canonical(path, windows).into_owned()
+}
+
+fn canonical(path: &str, windows: bool) -> Cow<'_, str> {
+    if path.is_empty() || is_canonical(path, windows) {
+        return Cow::Borrowed(path);
     }
+    Cow::Owned(rebuild(path, windows))
+}
+
+fn rebuild(path: &str, windows: bool) -> String {
     let windows_path;
     let path = if windows {
         windows_path = path.replace('\\', "/");
@@ -283,6 +321,29 @@ pub(crate) fn normalize(path: &str, windows: bool) -> String {
     format!("{prefix}{root}{}", parts.join("/"))
 }
 
+fn is_canonical(path: &str, windows: bool) -> bool {
+    if windows
+        && (path.contains('\\') || path.starts_with("//") || path.as_bytes().get(1) == Some(&b':'))
+    {
+        return false;
+    }
+    let (rooted, tail) = path
+        .strip_prefix('/')
+        .map_or((false, path), |tail| (true, tail));
+    if tail.is_empty() {
+        return rooted;
+    }
+    let mut leading = !rooted;
+    tail.split('/').all(|part| match part {
+        "" | "." => false,
+        ".." => leading,
+        _ => {
+            leading = false;
+            true
+        }
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -296,5 +357,22 @@ mod tests {
         assert!(graph.attach(id, 2).is_err());
         assert_eq!(normalize("C:\\dir\\..\\x", true), "C:/x");
         Ok(())
+    }
+
+    #[test]
+    fn canonical_paths_are_borrowed_and_match_normalization() {
+        for windows in [false, true] {
+            for path in [
+                "a", "a/b", "/", "/a/b", "..", "../a", "../../a", "../..", "a/..", "a/../b", "./a",
+                "a/.", ".", "a//b", "a/", "//a", "/../a", "C:/x", "C:x", "a\\b", "//s/x",
+            ] {
+                let fast = canonical(path, windows);
+                assert_eq!(fast, rebuild(path, windows), "{path} windows={windows}");
+                assert!(
+                    !matches!(fast, Cow::Borrowed(_)) || fast == path,
+                    "{path} windows={windows}"
+                );
+            }
+        }
     }
 }

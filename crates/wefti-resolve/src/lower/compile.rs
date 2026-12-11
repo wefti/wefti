@@ -9,7 +9,7 @@ use std::sync::Arc;
 use indexmap::IndexSet;
 use wefti_base::{BString, list, path_lex::Lexical, shell::quote, truth};
 use wefti_genex::{ConfigId, EvalContext};
-use wefti_model::{DirId, GeneratorKind, ProjectModel, Target};
+use wefti_model::{BT, DirId, GeneratorKind, ProjectModel, Target};
 
 use super::artifacts::{compile_pdb, is_darwin};
 use super::launcher;
@@ -23,7 +23,7 @@ use super::standard::{LanguageStandard, codemodel_standard, escaped_standard_fla
 use super::{definition, expand_rule, join, object_path, without_trailing_slashes};
 use crate::{
     ArtifactSet, BuildStep, CompileGroup, CompileUnit, InterfaceInclude, ResolveError,
-    usage::UsageResolver,
+    ResolvedTarget, usage::UsageResolver,
 };
 
 /// Return whether `target` uses CMake's bundled one-step Swift compilation mode
@@ -42,7 +42,141 @@ pub(crate) fn language_flags(
     language: &[u8],
 ) -> Vec<BString> {
     language_flag_values(model, target, config, language)
-        .map(|value| raw_flags(model, target.dir, value))
+        .map(|value| raw_flags(model, target.dir, &ninja_raw_text(model, value)))
+        .collect()
+}
+
+/// Return raw build file text as a Ninja edge binding reads it. Other
+/// generators get the text unchanged.
+///
+/// CMake writes raw flags, such as `CMAKE_<LANG>_FLAGS`, `COMPILE_FLAGS`, and the
+/// `add_definitions` flags, into `build.ninja` as they are. Ninja reads `$$`, `$ `,
+/// `$:`, and a `$` at a line end as escapes. It replaces `$name` and `${name}`
+/// with a variable of the file scope, where CMake sets only
+/// `ninja_required_version` and `cmake_ninja_workdir`. Other names give empty text.
+pub(super) fn ninja_raw_text(model: &ProjectModel, raw: &[u8]) -> BString {
+    if !model.generator.is_some_and(GeneratorKind::is_ninja) || !raw.contains(&b'$') {
+        return raw.into();
+    }
+    let variable = |name: &[u8]| -> BString {
+        match name {
+            b"ninja_required_version" => "1.5".into(),
+            b"cmake_ninja_workdir" => [model.dir(DirId::ROOT).binary_dir.as_slice(), b"/"]
+                .concat()
+                .into(),
+            _ => BString::default(),
+        }
+    };
+    let simple = |byte: &u8| byte.is_ascii_alphanumeric() || matches!(byte, b'_' | b'-');
+    let mut out = BString::default();
+    let mut rest = raw;
+    while let Some((&byte, tail)) = rest.split_first() {
+        rest = tail;
+        if byte != b'$' {
+            out.push(byte);
+            continue;
+        }
+        match rest.split_first() {
+            Some((&next @ (b'$' | b' ' | b':'), tail)) => {
+                out.push(next);
+                rest = tail;
+            }
+            Some((b'\n', tail)) => {
+                let spaces = tail.iter().take_while(|&&byte| byte == b' ').count();
+                rest = tail.get(spaces..).unwrap_or_default();
+            }
+            Some((b'{', tail))
+                if let Some(end) = tail.iter().position(|&byte| byte == b'}')
+                    && tail.get(..end).is_some_and(|name| {
+                        name.iter().all(|byte| simple(byte) || *byte == b'.')
+                    }) =>
+            {
+                out.extend_from_slice(&variable(tail.get(..end).unwrap_or_default()));
+                rest = tail.get(end + 1..).unwrap_or_default();
+            }
+            Some((next, _)) if simple(next) => {
+                let end = rest
+                    .iter()
+                    .position(|byte| !simple(byte))
+                    .unwrap_or(rest.len());
+                out.extend_from_slice(&variable(rest.get(..end).unwrap_or_default()));
+                rest = rest.get(end..).unwrap_or_default();
+            }
+            _ => out.push(byte),
+        }
+    }
+    out
+}
+
+/// Write each `$` as `$$`, which is how a Makefile or a Ninja file writes a
+/// literal `$`. CMake writes escaped words in this form in the compile
+/// database and in the File API fragments of these generators.
+#[must_use]
+pub fn double_dollars(text: &[u8]) -> BString {
+    let mut out = BString::default();
+    for &byte in text {
+        if byte == b'$' {
+            out.push(b'$');
+        }
+        out.push(byte);
+    }
+    out
+}
+
+/// Quote one compile option for a build command (`AppendCompileOptions`).
+fn quote_option(model: &ProjectModel, target: &Target, value: &[u8]) -> BString {
+    if model.generator.is_some_and(GeneratorKind::is_ninja)
+        && !super::shell::windows_host(model, target.dir)
+    {
+        super::shell::cmake_posix_quote(value)
+    } else {
+        quote(value)
+    }
+}
+
+/// The compile option words of `group` for one command `text`.
+///
+/// A `SHELL:` value is text that goes into the command as it is. In a source
+/// `COMPILE_OPTIONS` group, it is one option that `sources.rs` quoted with
+/// [`super::shell::cmake_posix_quote`]; it gets the option quote of the build
+/// command. In other places, it is raw `COMPILE_FLAGS` text. The compile
+/// database writes `$` of an escaped word as `$$` and keeps raw text.
+fn option_words(
+    model: &ProjectModel,
+    target: &Target,
+    group: &CompileGroup,
+    text: FlagText,
+) -> Vec<BString> {
+    let in_source_group = |index: usize| {
+        group
+            .source_option_groups
+            .iter()
+            .any(|&(start, len)| (start..start + len).contains(&index))
+    };
+    let escaped = |word: BString| {
+        if text == FlagText::CompileDb {
+            double_dollars(&word)
+        } else {
+            word
+        }
+    };
+    group
+        .flags
+        .iter()
+        .enumerate()
+        .filter(|(_, flag)| !flag.value.is_empty() && flag.value.as_slice() != b"SHELL:")
+        .map(|(index, flag)| match flag.value.strip_prefix(b"SHELL:") {
+            None => escaped(quote_option(model, target, &flag.value)),
+            Some(quoted) if in_source_group(index) => {
+                let mut words = crate::usage::link_options::shell_arguments(quoted);
+                match (words.pop(), words.is_empty()) {
+                    (Some(option), true) => escaped(quote_option(model, target, &option)),
+                    _ => escaped(quoted.into()),
+                }
+            }
+            Some(raw) if text == FlagText::Build => ninja_raw_text(model, raw),
+            Some(raw) => raw.into(),
+        })
         .collect()
 }
 
@@ -214,6 +348,8 @@ enum FlagText {
     Build,
     CodeModel,
     NMakeRule,
+    /// The Ninja compile database: raw text as it is, and `$` of an escaped word as `$$`.
+    CompileDb,
 }
 
 /// The compile flags in three parts: the language and standard flags, the Apple
@@ -239,9 +375,14 @@ fn compile_flag_parts(
     // as they are. The File API keeps that text; only a build rule of a
     // Windows host splits it into words again.
     let verbatim = nmake || for_codemodel;
-    let mut leading = if verbatim {
+    let compile_db = text == FlagText::CompileDb;
+    let mut leading: Vec<BString> = if verbatim {
         language_flag_values(model, target, config, language)
             .cloned()
+            .collect()
+    } else if compile_db {
+        language_flag_values(model, target, config, language)
+            .map(|value| raw_flags(model, target.dir, value))
             .collect()
     } else {
         language_flags(model, target, config, language)
@@ -354,12 +495,24 @@ fn compile_flag_parts(
             *piece = cmd_rule_value(piece);
         }
     }
+    if compile_db {
+        for piece in leading
+            .iter_mut()
+            .skip(language_count)
+            .chain(&mut architectures)
+            .chain(&mut flags)
+        {
+            *piece = double_dollars(piece);
+        }
+    }
     let define_flags = &model.dir(target.dir).define_flags;
     if !define_flags.iter().all(u8::is_ascii_whitespace) {
         let mut piece = if verbatim {
             define_flags.clone()
-        } else {
+        } else if compile_db {
             raw_flags(model, target.dir, define_flags)
+        } else {
+            raw_flags(model, target.dir, &ninja_raw_text(model, define_flags))
         };
         piece.insert(0, b' ');
         flags.push(piece);
@@ -388,6 +541,8 @@ fn compile_flag_parts(
             }
             flags.push(if nmake {
                 cmd_rule_value(&framework_flags)
+            } else if compile_db {
+                double_dollars(&framework_flags)
             } else {
                 framework_flags
             });
@@ -754,14 +909,11 @@ pub(super) fn formatted_defines(
     config: &ConfigId,
     group: &CompileGroup,
 ) -> BString {
-    let boundary = group.source_define_start.unwrap_or(group.defines.len());
-    let (target_defines, source_defines) = group
-        .defines
-        .split_at_checked(boundary)
-        .unwrap_or((&group.defines, &[]));
+    let (target_defines, source_defines) = split_defines(group);
     let mut target_defs: Vec<&[u8]> = target_defines
         .iter()
         .map(|define| define.value.as_slice())
+        .filter(|define| dropped_define_reason(define).is_none())
         .collect();
     target_defs.sort_unstable();
     target_defs.dedup();
@@ -770,6 +922,7 @@ pub(super) fn formatted_defines(
     let mut source_defs: Vec<&[u8]> = source_defines
         .iter()
         .map(|define| define.value.as_slice())
+        .filter(|define| dropped_define_reason(define).is_none())
         .collect();
     if let Some(intdir) = intdir_define.as_deref() {
         source_defs.push(intdir);
@@ -798,6 +951,88 @@ pub(super) fn formatted_defines(
             .map(format_define)
             .chain(source_defs.into_iter().map(format_define)),
     )
+}
+
+fn dropped_define_reason(define: &[u8]) -> Option<&'static str> {
+    if define.iter().find(|&&byte| matches!(byte, b'(' | b'=')) == Some(&b'(') {
+        Some("Function-style preprocessor definitions")
+    } else if define.contains(&b'#') {
+        Some("Preprocessor definitions containing '#'")
+    } else {
+        None
+    }
+}
+
+fn split_defines(group: &CompileGroup) -> (&[BT<BString>], &[BT<BString>]) {
+    let boundary = group.source_define_start.unwrap_or(group.defines.len());
+    group
+        .defines
+        .split_at_checked(boundary)
+        .unwrap_or((&group.defines, &[]))
+}
+
+fn unique_target_defines(group: &CompileGroup) -> impl Iterator<Item = &BT<BString>> {
+    let mut seen = HashSet::new();
+    split_defines(group)
+        .0
+        .iter()
+        .filter(move |define| seen.insert(define.value.as_slice()))
+}
+
+/// Warn once for each preprocessor definition that the Makefile and Ninja compile lines drop.
+///
+/// Source definitions warn for each source. Target definitions warn once for each unique
+/// value, target, configuration, and language. Ninja warns in source order. The Makefile
+/// generators warn for the target definitions of each language first, then for the sources.
+pub(crate) fn dropped_define_warnings(
+    generator: Option<GeneratorKind>,
+    host: &dyn wefti_host::Host,
+    targets: &[ResolvedTarget],
+) {
+    if generator.is_some_and(GeneratorKind::is_ide) {
+        return;
+    }
+    let languages_first = matches!(
+        generator,
+        Some(GeneratorKind::UnixMakefiles | GeneratorKind::NMakeMakefiles)
+    );
+    let mut by_target = indexmap::IndexMap::<_, Vec<_>>::new();
+    for facts in targets {
+        by_target.entry(facts.id).or_default().push(facts);
+    }
+    for facts in by_target.into_values().flatten() {
+        let groups: Vec<_> = facts
+            .compile_units
+            .iter()
+            .filter_map(|unit| facts.compile_groups.get(unit.group))
+            .collect();
+        let mut dropped = Vec::new();
+        if languages_first {
+            let mut languages = std::collections::BTreeMap::new();
+            for group in &groups {
+                languages.entry(group.language.as_slice()).or_insert(*group);
+            }
+            dropped.extend(languages.into_values().flat_map(unique_target_defines));
+            dropped.extend(groups.iter().flat_map(|group| split_defines(group).1));
+        } else {
+            let mut warned_languages = HashSet::new();
+            for group in groups {
+                dropped.extend(split_defines(group).1);
+                if warned_languages.insert(group.language.as_slice()) {
+                    dropped.extend(unique_target_defines(group));
+                }
+            }
+        }
+        for define in dropped {
+            if let Some(reason) = dropped_define_reason(&define.value) {
+                let message = format!(
+                    "WARNING: {reason} may not be passed on the compiler command line because many compilers do not support it.\nCMake is dropping a preprocessor definition: {}\nConsider defining the macro in a (configured) header file.\n\n",
+                    define.value
+                );
+                host.write_out(wefti_host::Stream::Stderr, message.as_bytes());
+            }
+        }
+    }
 }
 
 pub(super) fn formatted_includes(
@@ -841,26 +1076,7 @@ pub(super) fn swift_compile_flags(
         position_independent,
         (None, Some(usage)),
     )?;
-    let ninja_posix = model.generator.is_some_and(GeneratorKind::is_ninja)
-        && !super::shell::windows_host(model, target.dir);
-    let quote_option = |value: &[u8]| {
-        if ninja_posix {
-            super::shell::cmake_posix_quote(value)
-        } else {
-            quote(value)
-        }
-    };
-    flags.extend(
-        group
-            .flags
-            .iter()
-            .filter(|flag| !flag.value.is_empty() && flag.value.as_slice() != b"SHELL:")
-            .map(|flag| {
-                flag.value
-                    .strip_prefix(b"SHELL:")
-                    .map_or_else(|| quote_option(&flag.value), BString::from)
-            }),
-    );
+    flags.extend(option_words(model, target, group, FlagText::Build));
     Ok(flags)
 }
 
@@ -966,27 +1182,16 @@ fn compile_arguments_for_arch(
         }
         None => compute((architecture, usage))?,
     };
-    let ninja_posix = model.generator.is_some_and(GeneratorKind::is_ninja)
-        && !super::shell::windows_host(model, target.dir);
-    let quote_option = |value: &[u8]| {
-        if ninja_posix {
-            super::shell::cmake_posix_quote(value)
+    let escaped = |word: BString| {
+        if text == FlagText::CompileDb {
+            double_dollars(&word)
         } else {
-            quote(value)
+            word
         }
     };
-    let extra_flags: Vec<BString> = group
-        .flags
-        .iter()
-        .filter(|flag| !flag.value.is_empty() && flag.value.as_slice() != b"SHELL:")
-        .map(|flag| {
-            flag.value
-                .strip_prefix(b"SHELL:")
-                .map_or_else(|| quote_option(&flag.value), BString::from)
-        })
-        .collect();
-    let defines = formatted_defines(model, target, config, group);
-    let includes = includes(model, target, group, system_dirs.as_deref());
+    let extra_flags = option_words(model, target, group, text);
+    let defines = escaped(formatted_defines(model, target, config, group));
+    let includes = escaped(includes(model, target, group, system_dirs.as_deref()));
     let explicit_language = model
         .dir(target.dir)
         .source_props
@@ -1014,7 +1219,7 @@ fn compile_arguments_for_arch(
         // flag comes before every other flag so user flags can override it.
         let mut options: Vec<BString> = list::split(options, list::Empty::Drop)
             .into_iter()
-            .map(|value| quote_option(&value))
+            .map(|value| escaped(quote_option(model, target, &value)))
             .collect();
         let [leading, architectures, _] = &mut base_parts;
         // CMake appends all compile flags after this option with one space. The
@@ -1100,6 +1305,7 @@ pub(super) fn compile(
             FlagText::Build
         },
     )?;
+    let option_count = extra_flags.len();
     if let Some(pch) = settings.pch {
         extra_flags.extend(pch.options(model, target, language));
     }
@@ -1166,7 +1372,7 @@ pub(super) fn compile(
     } else {
         None
     };
-    let lookup_paths = |key: &[u8]| match key {
+    let paths = |quote: &dyn Fn(&[u8]) -> BString, key: &[u8]| match key {
         b"SOURCE" => Some(quote(settings.compile_input.unwrap_or(&source))),
         b"CUDA_COMPILE_MODE" => Some(super::cuda::compile_mode(model, target)),
         b"TARGET_NAME" => Some(quote(&target.name)),
@@ -1204,6 +1410,27 @@ pub(super) fn compile(
         _ => None,
     };
     let ninja = model.generator.is_some_and(GeneratorKind::is_ninja);
+    let windows = super::shell::windows_host(model, target.dir);
+    // The Ninja generator writes `DEP_FILE` with the CMake shell quote and the
+    // rule writes `$out` and `$in`, which Ninja quotes itself.
+    let lookup_paths = |key: &[u8]| {
+        if ninja && !windows && key == b"DEP_FILE" {
+            return Some(super::shell::cmake_posix_quote(&depfile));
+        }
+        paths(&|text| quote(text), key)
+    };
+    let db_paths = |key: &[u8]| {
+        paths(
+            &|text| {
+                double_dollars(&if windows {
+                    quote(text)
+                } else {
+                    super::shell::cmake_posix_quote(text)
+                })
+            },
+            key,
+        )
+    };
     let expanded_dep_flags = dep_flags.map(|dep_flags| expand_rule(dep_flags, lookup_paths));
     let mut all_flags: Vec<BString> = base_parts.iter().flatten().cloned().collect();
     let encode = |flag: &BString| {
@@ -1268,14 +1495,33 @@ pub(super) fn compile(
         invocation.share_prefix(cache.prefix_slot(*group_index), varies);
     }
     invocation.derive_shell();
-    let compile_db_command = (ninja && settings.compile_db).then(|| {
-        let mut db_flags = codemodel_flag_text(base_parts);
-        for piece in &extra_flags {
+    let compile_db_command = if ninja && settings.compile_db {
+        let db = compile_arguments_for_arch(
+            model,
+            target,
+            config,
+            group,
+            settings.standard,
+            &source,
+            settings.position_independent,
+            (settings.pch.and_then(PchFlags::architecture), Some(usage)),
+            settings
+                .flag_cache
+                .as_mut()
+                .map(|(cache, index)| (&mut **cache, *index)),
+            FlagText::CompileDb,
+        )?;
+        let mut db_flags = codemodel_flag_text(db.base_parts);
+        let added = extra_flags
+            .iter()
+            .skip(option_count)
+            .map(|piece| double_dollars(piece));
+        for piece in db.extra_flags.into_iter().chain(added) {
             if !piece.iter().all(u8::is_ascii_whitespace) {
                 if !db_flags.is_empty() {
                     db_flags.push(b' ');
                 }
-                db_flags.extend_from_slice(piece);
+                db_flags.extend_from_slice(&piece);
             }
         }
         if db_flags.iter().all(u8::is_ascii_whitespace) {
@@ -1283,16 +1529,16 @@ pub(super) fn compile(
         }
         let db_template = strip_empty_ninja_compile_db_placeholders(
             template_text,
-            defines.is_empty(),
-            includes.is_empty(),
+            db.defines.is_empty(),
+            db.includes.is_empty(),
             db_flags.is_empty(),
         );
         let mut db_invocations =
             rule_invocations(model, target.dir, &db_template, |key| match key {
                 b"FLAGS" => Some(db_flags.clone()),
-                b"DEFINES" => Some(defines.clone()),
-                b"INCLUDES" => Some(includes.clone()),
-                _ => lookup_paths(key),
+                b"DEFINES" => Some(db.defines.clone()),
+                b"INCLUDES" => Some(db.includes.clone()),
+                _ => db_paths(key),
             });
         let slot_index = if compiler_index < db_invocations.len() {
             compiler_index
@@ -1300,12 +1546,12 @@ pub(super) fn compile(
             0
         };
         if let (Some(prefix), Some(inv)) = (&launcher_prefix, db_invocations.get_mut(slot_index)) {
-            let shell = join_words([prefix.clone(), inv.take_shell()]);
+            let shell = join_words([double_dollars(prefix), inv.take_shell()]);
             inv.set_shell(shell);
         }
         if let Some(prefix) = &rule_launcher_prefix {
             for inv in &mut db_invocations {
-                let shell = join_words([prefix.clone(), inv.take_shell()]);
+                let shell = join_words([double_dollars(prefix), inv.take_shell()]);
                 inv.set_shell(shell);
             }
         }
@@ -1316,8 +1562,10 @@ pub(super) fn compile(
             }
             line.extend_from_slice(&inv.shell());
         }
-        line
-    });
+        Some(line)
+    } else {
+        None
+    };
     let byproducts = match settings.pch {
         Some(PchFlags::Create(plan)) if plan.companion_object.is_some() => {
             vec![plan.artifact.clone()]
@@ -1995,5 +2243,203 @@ fn language_flag_values_discard_whitespace_only_and_empty_config() -> Result<(),
             .map(|v| v.to_string())
             .collect();
     assert_eq!(empty_cfg_flags, ["-DLEFT=1  -Wno-asm-operand-widths"]);
+    Ok(())
+}
+
+/// A model with the generator `generator` on the host `system`, and one C
+/// executable `app` with the source `/src/<source>`, which `edit` can change.
+#[cfg(test)]
+fn dollar_project(
+    generator: GeneratorKind,
+    system: &str,
+    source: &str,
+    edit: impl FnOnce(&mut Target),
+) -> Result<(ProjectModel, wefti_host::PureHost), Box<dyn std::error::Error>> {
+    use wefti_model::{TargetKind, TargetOrigin};
+
+    let mut model = ProjectModel::default();
+    model.set_root_dirs("/src".into(), "/out".into());
+    model.generator = Some(generator);
+    for (name, value) in [
+        ("CMAKE_SYSTEM_NAME", system),
+        ("CMAKE_HOST_SYSTEM_NAME", system),
+        ("CMAKE_C_COMPILER", "/usr/bin/cc"),
+        ("CMAKE_C_SOURCE_FILE_EXTENSIONS", "c"),
+    ] {
+        model.global.props.set(name.into(), value.into());
+    }
+    let mut app = Target::new(
+        "app".into(),
+        TargetKind::Executable,
+        TargetOrigin::Normal,
+        DirId::ROOT,
+        Default::default(),
+        Default::default(),
+    );
+    app.sources.push(BT::new(source.into(), Default::default()));
+    edit(&mut app);
+    model.add_target(app)?;
+    let host = wefti_host::PureHost::default();
+    host.seed_file(std::path::Path::new(&format!("/src/{source}")), b"")?;
+    Ok((model, host))
+}
+
+/// The step index and the build command of the only compile step of `graph`.
+#[cfg(test)]
+fn only_compile(graph: &crate::BuildGraph) -> Result<(usize, String), Box<dyn std::error::Error>> {
+    graph
+        .steps
+        .iter()
+        .enumerate()
+        .find_map(|(index, step)| match step {
+            BuildStep::Compile { invocation, .. } => {
+                Some((index, invocation.shell_text().to_string()))
+            }
+            _ => None,
+        })
+        .ok_or_else(|| "missing compile step".into())
+}
+
+#[test]
+fn source_shell_option_gets_the_option_quote_of_the_build_command()
+-> Result<(), Box<dyn std::error::Error>> {
+    let value = r#"SHELL:-Wq"a b"$v\w"#;
+    for (system, expected) in [
+        ("Linux", r#" "SHELL:-Wq\"a b\"\$v\\w" "#),
+        ("Windows", r#" 'SHELL:-Wq"a b"$v\w' "#),
+    ] {
+        let (mut model, host) = dollar_project(GeneratorKind::Ninja, system, "a.c", |_| {})?;
+        model
+            .dir_mut(DirId::ROOT)
+            .source_props
+            .entry("/src/a.c".into())
+            .or_default()
+            .set("COMPILE_OPTIONS".into(), value.into());
+        let result = crate::resolve(&model, &host, &[])?;
+        let (_, shell) = only_compile(result.graphs.first().ok_or("missing graph")?)?;
+        assert!(shell.contains(expected), "{system}: {shell}");
+    }
+    Ok(())
+}
+
+#[test]
+fn ninja_writes_dollar_by_its_origin_in_the_build_and_database_commands()
+-> Result<(), Box<dyn std::error::Error>> {
+    use wefti_model::UsageField;
+
+    let (mut model, host) = dollar_project(GeneratorKind::Ninja, "Linux", "s$x.c", |app| {
+        app.props.set("COMPILE_FLAGS".into(), "-Wtf$t".into());
+        for (field, value) in [
+            (UsageField::CompileOptions, "-Wa$a"),
+            (UsageField::CompileDefinitions, "D=a$b"),
+            (UsageField::IncludeDirectories, "/src/inc$i"),
+        ] {
+            app.usage
+                .push(field, BT::new(value.into(), Default::default()));
+        }
+    })?;
+    model.global.props.set(
+        "CMAKE_C_FLAGS".into(),
+        "-DCF=c$f -DW=$cmake_ninja_workdir -DV=${ninja_required_version} -DL=$$".into(),
+    );
+    let props = model
+        .dir_mut(DirId::ROOT)
+        .source_props
+        .entry("/src/s$x.c".into())
+        .or_default();
+    props.set("COMPILE_FLAGS".into(), "-Wcf$u".into());
+    props.set("COMPILE_OPTIONS".into(), "-Wso$o;SHELL:-Wss$q".into());
+    let result = crate::pipeline::resolve_project(
+        &model,
+        &host,
+        &[],
+        &crate::ResolveOptions::default(),
+        true,
+        None,
+        &crate::CompileDbSelection::All,
+    )?;
+    let graph = result.graphs.first().ok_or("missing graph")?;
+    let (index, shell) = only_compile(graph)?;
+    assert_eq!(
+        shell,
+        r#"/usr/bin/cc -DD="a\$b" -I"/src/inc\$i" -DCF=c -DW=/out/ -DV=1.5 -DL=$ -Wtf "-Wa\$a" -Wcf "-Wso\$o" "SHELL:-Wss\$q" -MD -MT 'CMakeFiles/app.dir/s$x.c.o' -MF "CMakeFiles/app.dir/s\$x.c.o.d" -o 'CMakeFiles/app.dir/s$x.c.o' -c '/src/s$x.c'"#
+    );
+    assert_eq!(
+        graph
+            .compile_db_commands
+            .get(&index)
+            .map(ToString::to_string),
+        Some(
+            r#"/usr/bin/cc -DD="a\$$b" -I"/src/inc\$$i" -DCF=c$f -DW=$cmake_ninja_workdir -DV=${ninja_required_version} -DL=$$ -Wtf$t "-Wa\$$a" -Wcf$u "-Wso\$$o" "SHELL:-Wss\$$q" -o "CMakeFiles/app.dir/s\$$x.c.o" -c "/src/s\$$x.c""#
+                .into()
+        )
+    );
+    Ok(())
+}
+
+#[test]
+fn ninja_raw_text_reads_escapes_and_file_scope_variables() {
+    let mut model = ProjectModel::default();
+    model.set_root_dirs("/src".into(), "/out".into());
+    let raw = b"a$$b$ c$:d${ninja_required_version}$cmake_ninja_workdir.x$in$/$\n   e";
+    assert_eq!(ninja_raw_text(&model, raw), raw.as_slice());
+    model.generator = Some(GeneratorKind::Ninja);
+    assert_eq!(ninja_raw_text(&model, raw), "a$b c:d1.5/out/.x$/e");
+}
+
+#[test]
+fn ninja_link_commands_expand_raw_flags_and_keep_linker_flags()
+-> Result<(), Box<dyn std::error::Error>> {
+    use wefti_model::TargetKind;
+
+    let (mut model, host) = dollar_project(GeneratorKind::Ninja, "Linux", "m.c", |app| {
+        app.props.set("LINK_FLAGS".into(), "-Wl,-lf$p".into());
+    })?;
+    let mut archive = Target::new(
+        "st".into(),
+        TargetKind::StaticLibrary,
+        wefti_model::TargetOrigin::Normal,
+        DirId::ROOT,
+        Default::default(),
+        Default::default(),
+    );
+    archive
+        .sources
+        .push(BT::new("m.c".into(), Default::default()));
+    archive
+        .props
+        .set("STATIC_LIBRARY_FLAGS".into(), "-y$t".into());
+    model.add_target(archive)?;
+    for (name, value) in [
+        ("CMAKE_C_FLAGS", "-DCF=c$f"),
+        ("CMAKE_EXE_LINKER_FLAGS", "-Wl,-el$e"),
+        ("CMAKE_STATIC_LINKER_FLAGS", "-x$s"),
+        (
+            "CMAKE_C_LINK_EXECUTABLE",
+            "<CMAKE_C_COMPILER> <FLAGS> <LINK_FLAGS> <OBJECTS> -o <TARGET> <LINK_LIBRARIES>",
+        ),
+        (
+            "CMAKE_C_CREATE_STATIC_LIBRARY",
+            "ar qc <TARGET> <LINK_FLAGS> <OBJECTS>",
+        ),
+    ] {
+        model.global.props.set(name.into(), value.into());
+    }
+    let result = crate::resolve(&model, &host, &[])?;
+    let graph = result.graphs.first().ok_or("missing graph")?;
+    let link = |kind: crate::LinkKind| {
+        graph.steps.iter().find_map(|step| match step {
+            BuildStep::Link {
+                step, invocations, ..
+            } if step.kind == kind => invocations
+                .first()
+                .map(|invocation| invocation.shell_text().to_string()),
+            _ => None,
+        })
+    };
+    let app = link(crate::LinkKind::Executable).ok_or("missing app link")?;
+    assert!(app.contains(" -DCF=c -Wl,-el$e -Wl,-lf$p "), "{app}");
+    let archive = link(crate::LinkKind::StaticArchive).ok_or("missing archive")?;
+    assert!(archive.contains(" -x -y "), "{archive}");
     Ok(())
 }

@@ -414,7 +414,7 @@ pub struct CompileGroup {
     pub flags: Vec<BT<BString>>,
     /// Index of the first source- or file-set-level compile flag, if present.
     pub source_flag_start: Option<usize>,
-    /// Source- and file-set-level `COMPILE_OPTIONS` entry spans `(start, len)` inside `flags`.
+    /// Source-level `COMPILE_OPTIONS` entry spans `(start, len)` inside `flags`.
     pub source_option_groups: Vec<(usize, usize)>,
     /// Preprocessor definitions (`NAME` or `NAME=value`).
     pub defines: Vec<BT<BString>>,
@@ -982,6 +982,8 @@ pub struct ExportedTarget {
     pub source_sets: Vec<ExportedSourceSet>,
     /// Target properties for an Android.mk export.
     pub android: Option<AndroidExportTarget>,
+    /// Whether the target sets `INTERFACE_SOURCES`, even when the export removes every entry.
+    pub has_interface_sources: bool,
 }
 
 /// A source file set for one imported target.
@@ -1037,4 +1039,8 @@ pub struct ExportPlan {
     pub targets: Vec<ExportedTarget>,
     /// Package names and extra arguments in lookup order.
     pub package_dependencies: IndexMap<BString, Vec<BString>>,
+    /// Whether the file finds its package dependencies (`EXPORT_PACKAGE_DEPENDENCIES`).
+    pub export_package_dependencies: bool,
+    /// Targets of other export sets that the exported interface properties name.
+    pub external_targets: Vec<BString>,
 }

@@ -51,7 +51,7 @@ pub use artifacts::{
     source_language,
 };
 pub(crate) use artifacts::{object_dir, short_object_paths};
-pub use compile::{ImplicitIncludes, codemodel_compile_info};
+pub use compile::{ImplicitIncludes, codemodel_compile_info, double_dollars};
 pub(crate) use compile::{language_flags, msvc::debug_options as msvc_debug_options};
 pub(crate) use custom::{checked_command_outputs, command_outputs};
 pub use graph::lower;
@@ -76,8 +76,8 @@ pub(crate) use pch::{IdeLowering, Plans as PchPlans};
 pub(crate) use policy_flags::warning_as_error_option;
 pub(crate) use shell::windows_host;
 pub use shell::{
-    cmake_posix_quote, custom_shell_operator, rule_command_chain, simple_args as rule_arguments,
-    windows_arguments, xcode_flag_escape,
+    cmake_make_quote, cmake_posix_quote, custom_shell_operator, rule_command_chain,
+    simple_args as rule_arguments, windows_arguments, xcode_flag_escape,
 };
 pub use standard::LanguageStandard;
 pub(crate) use standard::{

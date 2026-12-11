@@ -285,6 +285,52 @@ fn subdirectory_makefile_builds_only_the_directory_and_included_children()
     Ok(())
 }
 
+fn generate_in_subdirectory(name: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let root = Path::new("/build");
+    let host = PureHost::new(root.into(), "/tools/wefti".into());
+    let mut model = ProjectModel::default();
+    model.set_root_dirs("/src".into(), "/build".into());
+    let sub = model.add_directory(
+        DirId::ROOT,
+        format!("/src/{name}").into(),
+        format!("/build/{name}").into(),
+        Default::default(),
+    )?;
+    model.add_target(wefti_model::Target::new(
+        "inside".into(),
+        wefti_model::TargetKind::Utility,
+        wefti_model::TargetOrigin::Normal,
+        sub,
+        Default::default(),
+        Default::default(),
+    ))?;
+    let result = GenerationResult {
+        graphs: vec![BuildGraph {
+            targets: vec![graph_target("inside", Vec::new(), Vec::new(), true)],
+            ..BuildGraph::default()
+        }],
+        ..GenerationResult::default()
+    };
+    generate_with_model(&result, &host, root, &model)?;
+    Ok(read(&host, &root.join("Makefile")) + &read(&host, &root.join("CMakeFiles/Makefile2")))
+}
+
+#[test]
+fn recursive_make_goals_accept_parentheses_and_refuse_equals_signs()
+-> Result<(), Box<dyn std::error::Error>> {
+    let makefiles = generate_in_subdirectory("p (1)")?;
+    assert!(makefiles.contains("p\\ (1)/all: "), "{makefiles}");
+    assert!(
+        makefiles.contains("$(MAKE) $(MAKE_SILENT) -f 'CMakeFiles/Makefile2' 'p (1)/all'"),
+        "{makefiles}"
+    );
+    let error = generate_in_subdirectory("x=y")
+        .err()
+        .ok_or("x=y was accepted")?;
+    assert!(error.to_string().contains("x=y/all"), "{error}");
+    Ok(())
+}
+
 #[test]
 fn link_event_byproducts_are_cleaned_without_forcing_relink_outputs()
 -> Result<(), Box<dyn std::error::Error>> {
@@ -1047,5 +1093,183 @@ fn nmake_adds_space_before_colon_for_single_letter_targets()
         unix_top.contains("\nx: cmake_check_build_system\n"),
         "{unix_top}"
     );
+    Ok(())
+}
+
+#[test]
+fn custom_command_recipes_match_cmake_with_and_without_verbatim()
+-> Result<(), Box<dyn std::error::Error>> {
+    use wefti_model::{CustomCommand, CustomCommandKind, GeneratorKind, Target, TargetKind};
+
+    let root = Path::new("/build");
+    let host = PureHost::new(root.into(), "/tools/wefti".into());
+    let mut model = ProjectModel::default();
+    model.generator = Some(GeneratorKind::UnixMakefiles);
+    model.set_root_dirs("/src".into(), "/build".into());
+    let arguments = [
+        "printf",
+        "%s:",
+        "first",
+        "",
+        "mid",
+        "a b",
+        r"x\;y",
+        r"back\\sl",
+        "d$x",
+        "h#1",
+        "$(V)",
+        "$$V",
+        "a*b",
+        "last",
+        "",
+        "&&",
+        "echo",
+    ];
+    for (name, verbatim, working_directory) in
+        [("nv", false, Some("/build/w d")), ("vb", true, None)]
+    {
+        let target = model.add_target(Target::new(
+            name.into(),
+            TargetKind::Utility,
+            wefti_model::TargetOrigin::Normal,
+            DirId::ROOT,
+            Default::default(),
+            Default::default(),
+        ))?;
+        let mut command = CustomCommand::new(
+            DirId::ROOT,
+            CustomCommandKind::Utility(target),
+            Default::default(),
+            Default::default(),
+        );
+        command.verbatim = verbatim;
+        command.working_directory = working_directory.map(BString::from);
+        command
+            .command_lines
+            .push(arguments.map(BString::from).to_vec());
+        command
+            .command_lines
+            .push(vec!["$(MAKE)".into(), "a b".into()]);
+        model.add_command(command)?;
+    }
+    let result = wefti_resolve::resolve(&model, &host, &[])?;
+    generate_with_model(&result, &host, root, &model)?;
+    let legacy = read(&host, &root.join("CMakeFiles/nv.dir/build.make"));
+    assert!(
+        legacy.contains(concat!(
+            "\t",
+            r#"$(SILENT)cd "/build/w d" && printf %s: first  mid a\ b x\;y back\\sl d$x"#,
+            " h#1 $(V) $$V a*b last  && echo\n",
+            "\t$(SILENT)cd \"/build/w d\" && $(MAKE) a\\ b\n",
+        )),
+        "{legacy}"
+    );
+    let verbatim = read(&host, &root.join("CMakeFiles/vb.dir/build.make"));
+    assert!(
+        verbatim.contains(concat!(
+            "\t",
+            r#"$(SILENT)printf %s: first "" mid "a b" "x\\;y" "back\\\\sl""#,
+            r#" "d\$$x" "h#1" $(V) "\$$\$$V" "a*b" last "" && echo"#,
+            "\n",
+            "\t$(SILENT)$(MAKE) \"a b\"\n",
+        )),
+        "{verbatim}"
+    );
+    Ok(())
+}
+
+#[test]
+fn framework_content_has_one_copy_rule_per_file_headers_first()
+-> Result<(), Box<dyn std::error::Error>> {
+    use wefti_model::{BT, GeneratorKind, Target, TargetKind};
+
+    let root = Path::new("/build");
+    let host = PureHost::new(root.into(), "/tools/wefti".into());
+    let mut model = ProjectModel::default();
+    model.generator = Some(GeneratorKind::UnixMakefiles);
+    model.set_root_dirs("/src".into(), "/build".into());
+    model
+        .global
+        .props
+        .set("CMAKE_SYSTEM_NAME".into(), "Darwin".into());
+    let mut framework = Target::new(
+        "fw".into(),
+        TargetKind::SharedLibrary,
+        wefti_model::TargetOrigin::Normal,
+        DirId::ROOT,
+        Default::default(),
+        Default::default(),
+    );
+    for (key, value) in [
+        ("FRAMEWORK", "TRUE"),
+        ("PUBLIC_HEADER", "pub2.h;pub.h"),
+        ("PRIVATE_HEADER", "priv.h"),
+        ("RESOURCE", "res/icon.png;data.txt"),
+    ] {
+        framework.props.set(key.into(), value.into());
+    }
+    let sources = [
+        "data.txt",
+        "f.c",
+        "pub.h",
+        "extra.txt",
+        "priv.h",
+        "res/icon.png",
+        "loc.json",
+        "more.h",
+        "pub2.h",
+    ];
+    framework
+        .sources
+        .extend(sources.map(|source| BT::new(source.into(), Default::default())));
+    model.add_target(framework)?;
+    for (source, location) in [
+        ("extra.txt", "Resources/sub"),
+        ("loc.json", "Resources"),
+        ("more.h", "Headers/more"),
+    ] {
+        model
+            .dir_mut(DirId::ROOT)
+            .source_props
+            .entry(format!("/src/{source}").into())
+            .or_default()
+            .set("MACOSX_PACKAGE_LOCATION".into(), location.into());
+    }
+    for source in sources {
+        host.seed_file(&Path::new("/src").join(source), b"")?;
+    }
+    let result = wefti_resolve::resolve(&model, &host, &[])?;
+    generate_with_model(&result, &host, root, &model)?;
+    let rules = read(&host, &root.join("CMakeFiles/fw.dir/build.make"));
+    let copies = rules
+        .lines()
+        .filter_map(|line| line.split_once(" -E copy ").map(|(_, files)| files))
+        .collect::<Vec<_>>();
+    let content = [
+        ("pub.h", "Headers/pub.h"),
+        ("priv.h", "PrivateHeaders/priv.h"),
+        ("more.h", "Headers/more/more.h"),
+        ("pub2.h", "Headers/pub2.h"),
+        ("data.txt", "Resources/data.txt"),
+        ("extra.txt", "Resources/sub/extra.txt"),
+        ("res/icon.png", "Resources/icon.png"),
+        ("loc.json", "Resources/loc.json"),
+    ];
+    assert_eq!(
+        copies,
+        content.map(|(source, file)| format!("/src/{source} fw.framework/Versions/A/{file})")),
+        "{rules}"
+    );
+    for (source, file) in content {
+        let output = format!("fw.framework/Versions/A/{file}");
+        assert!(
+            rules.contains(&format!(
+                "\n{output}: /src/{source} CMakeFiles/fw.dir/build.make\n\
+                 \t@printf '%s\\n' 'Copying OS X content {output}'\n"
+            )),
+            "{rules}"
+        );
+    }
+    assert!(!rules.contains("framework resources"), "{rules}");
     Ok(())
 }

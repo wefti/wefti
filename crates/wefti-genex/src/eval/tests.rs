@@ -30,6 +30,8 @@ struct Host {
     link_queries: Vec<TargetHandle>,
     limits: Limits,
     warnings: Vec<BString>,
+    dependencies: HashMap<(TargetHandle, bool, UsageTraversal), Vec<TargetHandle>>,
+    custom_walks: Vec<(TargetHandle, BString, UsageTraversal)>,
 }
 
 impl Host {
@@ -131,6 +133,31 @@ impl GenexHost for Host {
             run(&property, &context, self)?;
         }
         Ok(Vec::new())
+    }
+
+    fn usage_dependencies(
+        &mut self,
+        target: TargetHandle,
+        interface: bool,
+        traversal: UsageTraversal,
+        _ctx: &EvalContext,
+    ) -> Result<Vec<TargetHandle>, GenexError> {
+        Ok(self
+            .dependencies
+            .get(&(target, interface, traversal))
+            .cloned()
+            .unwrap_or_default())
+    }
+
+    fn custom_transitive_property(
+        &mut self,
+        target: TargetHandle,
+        name: &[u8],
+        traversal: UsageTraversal,
+        ctx: &EvalContext,
+    ) -> Result<InterfaceView, GenexError> {
+        self.custom_walks.push((target, name.into(), traversal));
+        self.transitive_property(target, name, ctx)
     }
 
     fn definition(&self, name: &[u8]) -> Option<BString> {
@@ -345,6 +372,74 @@ fn boolean_and_comparisons() {
 }
 
 #[test]
+fn transitive_property_names_come_from_usage_dependencies() -> Result<(), GenexError> {
+    let mut host = Host::default();
+    host.set(OTHER, "TRANSITIVE_LINK_PROPERTIES", "FOO");
+    host.set(LEFT, "TRANSITIVE_COMPILE_PROPERTIES", "BAR;FOO");
+    host.set(RIGHT, "TRANSITIVE_COMPILE_PROPERTIES", "BAZ");
+    host.dependencies
+        .insert((HEAD, false, UsageTraversal::Link), vec![OTHER, LEFT]);
+    host.dependencies
+        .insert((HEAD, false, UsageTraversal::Compile), vec![LEFT]);
+    host.dependencies
+        .insert((HEAD, true, UsageTraversal::Compile), vec![RIGHT]);
+    run(
+        concat!(
+            "$<TARGET_PROPERTY:head,FOO>$<TARGET_PROPERTY:head,BAR>",
+            "$<TARGET_PROPERTY:head,BAZ>$<TARGET_PROPERTY:head,INTERFACE_BAZ>",
+            "$<TARGET_PROPERTY:head,INTERFACE_FOO>$<TARGET_PROPERTY:right,BAZ>",
+        )
+        .as_bytes(),
+        &context(),
+        &mut host,
+    )?;
+    assert_eq!(
+        host.custom_walks,
+        [
+            (HEAD, "FOO".into(), UsageTraversal::Link),
+            (HEAD, "BAR".into(), UsageTraversal::Compile),
+            (HEAD, "INTERFACE_BAZ".into(), UsageTraversal::Compile),
+            (RIGHT, "BAZ".into(), UsageTraversal::Compile),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn equal_accepts_binary_literals() {
+    let min = format!("0b-1{}", "0".repeat(63));
+    let max = format!("-0b{}", "1".repeat(63));
+    check(
+        &[
+            ("$<EQUAL:0b11,3>/$<EQUAL:0B101,5>/$<EQUAL:0B11,3>", "1/1/1"),
+            ("$<EQUAL:-0b1,-1>/$<EQUAL:+0b1,1>/$<EQUAL:0b0,0>", "1/1/1"),
+            (
+                "$<EQUAL:0b-11,-3>/$<EQUAL:-0b-11,-3>/$<EQUAL:-0b+11,-3>",
+                "1/1/1",
+            ),
+            ("$<EQUAL:0b 1,1>/$<EQUAL:0b  -1,-1>", "1/1"),
+            (
+                &format!("$<EQUAL:{min},-9223372036854775808>/$<EQUAL:{max},-9223372036854775807>"),
+                "1/1",
+            ),
+        ],
+        &context(),
+        &mut Host::default(),
+    );
+    let overflow = format!("-0b1{}", "0".repeat(63));
+    for value in [
+        "0b", "0b2", "0b1x", " 0b11", "0bb1", "0b--1", "0b1 ", "0b0b1", "-+0b1", &overflow,
+    ] {
+        let expression = format!("$<EQUAL:{value},3>");
+        let error = error_text(run(expression.as_bytes(), &context(), &mut Host::default()));
+        assert_eq!(
+            error,
+            format!("$<EQUAL> parameter {value} is not a valid integer.")
+        );
+    }
+}
+
+#[test]
 fn string_operations() {
     check(
         &[
@@ -537,6 +632,31 @@ fn list_callbacks_and_argument_expansion() {
     ] {
         let error = error_text(run(expr.as_bytes(), &context(), &mut Host::default()));
         assert!(error.contains(expected), "{error}");
+    }
+}
+
+#[test]
+fn filter_reports_an_invalid_regex_like_cmake() {
+    for (expr, expected) in [
+        (
+            "$<FILTER:a;b,INCLUDE,(>",
+            "$<FILTER:...> failed to compile regex",
+        ),
+        (
+            "$<FILTER:a;b,EXCLUDE,[a>",
+            "$<FILTER:...> failed to compile regex",
+        ),
+        (
+            "$<FILTER:,INCLUDE,*>",
+            "$<FILTER:...> failed to compile regex",
+        ),
+        (
+            "$<LIST:FILTER,a;b,INCLUDE,(>",
+            "sub-command FILTER, failed to compile regex \"(\".",
+        ),
+    ] {
+        let error = error_text(run(expr.as_bytes(), &context(), &mut Host::default()));
+        assert_eq!(error, expected, "{expr}");
     }
 }
 

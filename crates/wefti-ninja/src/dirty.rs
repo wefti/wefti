@@ -13,8 +13,17 @@ use crate::{NinjaError, depfile, invalid};
 
 #[derive(Default)]
 pub(crate) struct Scan {
-    times: HashMap<String, Option<i64>>,
+    nodes: Vec<Option<Option<i64>>>,
+    extra_ids: HashMap<String, u32>,
+    extra: Vec<(String, Option<Option<i64>>)>,
+    pub(crate) extra_bytes: usize,
     pub(crate) changed: HashSet<NodeId>,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub(crate) enum Dep {
+    Node(NodeId),
+    Extra(u32),
 }
 
 pub(crate) fn mtime(
@@ -34,18 +43,63 @@ impl Scan {
         &mut self,
         host: &dyn Host,
         graph: &Manifest,
-        path: &str,
+        node: NodeId,
     ) -> Result<Option<i64>, NinjaError> {
-        if let Some(&time) = self.times.get(path) {
+        if let Some(&Some(time)) = self.nodes.get(node as usize) {
             return Ok(time);
         }
-        let time = mtime(host, &graph.dir.join(path), graph.windows)?;
-        self.times.insert(path.to_owned(), time);
+        let time = mtime(host, &graph.dir.join(graph.path(node)), graph.windows)?;
+        self.store(node, time);
         Ok(time)
     }
 
-    pub(crate) fn set(&mut self, graph: &Manifest, node: NodeId, time: Option<i64>, changed: bool) {
-        self.times.insert(graph.path(node).to_owned(), time);
+    fn store(&mut self, node: NodeId, time: Option<i64>) {
+        let index = node as usize;
+        if self.nodes.len() <= index {
+            self.nodes.resize(index + 1, None);
+        }
+        if let Some(slot) = self.nodes.get_mut(index) {
+            *slot = Some(time);
+        }
+    }
+
+    pub(crate) fn resolve(&mut self, graph: &Manifest, path: &str) -> Dep {
+        if let Some(node) = graph.lookup(path) {
+            return Dep::Node(node);
+        }
+        if let Some(&id) = self.extra_ids.get(path) {
+            return Dep::Extra(id);
+        }
+        let id = self.extra.len() as u32;
+        self.extra_bytes = self.extra_bytes.saturating_add(2 * path.len());
+        self.extra_ids.insert(path.to_owned(), id);
+        self.extra.push((path.to_owned(), None));
+        Dep::Extra(id)
+    }
+
+    pub(crate) fn dep_time(
+        &mut self,
+        host: &dyn Host,
+        graph: &Manifest,
+        dep: Dep,
+    ) -> Result<Option<i64>, NinjaError> {
+        let id = match dep {
+            Dep::Node(node) => return self.time(host, graph, node),
+            Dep::Extra(id) => id as usize,
+        };
+        let Some((path, cached)) = self.extra.get_mut(id) else {
+            return Ok(None);
+        };
+        if let Some(time) = *cached {
+            return Ok(time);
+        }
+        let time = mtime(host, &graph.dir.join(path.as_str()), graph.windows)?;
+        *cached = Some(time);
+        Ok(time)
+    }
+
+    pub(crate) fn set(&mut self, node: NodeId, time: Option<i64>, changed: bool) {
+        self.store(node, time);
         if changed {
             self.changed.insert(node);
         }
@@ -58,8 +112,8 @@ impl Scan {
         edge: &Edge,
     ) -> Result<(), NinjaError> {
         for input in edge.inputs().chain(edge.order_only.iter().copied()) {
-            let path = graph.path(input);
-            if graph.producer(input).is_none() && self.time(host, graph, path)?.is_none() {
+            if graph.producer(input).is_none() && self.time(host, graph, input)?.is_none() {
+                let path = graph.path(input);
                 let output = edge.outputs().next().map_or("", |node| graph.path(node));
                 return Err(invalid(format!(
                     "'{path}', needed by '{output}', is missing and no rule can build it"
@@ -78,13 +132,12 @@ impl Scan {
         let mut latest = None;
         let mut changed = false;
         for input in edge.inputs() {
-            latest = latest.max(self.time(host, graph, graph.path(input))?);
+            latest = latest.max(self.time(host, graph, input)?);
             changed |= self.changed.contains(&input);
         }
         for output in edge.outputs() {
-            let real = self.time(host, graph, graph.path(output))?;
+            let real = self.time(host, graph, output)?;
             self.set(
-                graph,
                 output,
                 real.or(latest),
                 changed
@@ -125,35 +178,54 @@ pub(crate) fn command(
     let line = graph.binding(edge, "command", true)?;
     let rsp_content = graph.binding(edge, "rspfile_content", true)?;
     let hash = log.command_hash(&line, &rsp_content);
-    let path = |name| {
-        graph
-            .binding(edge, name, false)
-            .map(|value| (!value.is_empty()).then(|| graph.dir.join(value)))
-    };
-    let depfile = path("depfile")?;
-    let deps = match graph.binding(edge, "deps", false)?.as_str() {
-        "" => DepsMode::None,
-        "gcc" if depfile.is_some() => DepsMode::Gcc,
-        "gcc" => return Err(invalid("deps = gcc requires a depfile")),
-        "msvc" => DepsMode::Msvc,
-        other => return Err(invalid(format!("Unknown Ninja deps mode '{other}'"))),
-    };
+    let path = |value: String| (!value.is_empty()).then(|| graph.dir.join(value));
+    let (deps, depfile) = deps_mode(graph, edge)?;
     Ok(Command {
         line,
         hash,
         rsp_content,
         deps,
-        depfile,
+        depfile: path(depfile),
         description: graph.binding(edge, "description", true)?,
         msvc_prefix: graph.binding(edge, "msvc_deps_prefix", false)?,
-        generator: !graph.binding(edge, "generator", false)?.is_empty(),
-        restat: edge.dynamic_restat || !graph.binding(edge, "restat", false)?.is_empty(),
-        rspfile: path("rspfile")?,
+        generator: generator(graph, edge)?,
+        restat: restat(graph, edge)?,
+        rspfile: path(graph.binding(edge, "rspfile", false)?),
     })
 }
 
+pub(crate) fn label(graph: &Manifest, edge: &Edge, verbose: bool) -> Result<String, NinjaError> {
+    if !verbose {
+        let description = graph.binding(edge, "description", true)?;
+        if !description.is_empty() {
+            return Ok(description);
+        }
+    }
+    graph.binding(edge, "command", true)
+}
+
+fn deps_mode(graph: &Manifest, edge: &Edge) -> Result<(DepsMode, String), NinjaError> {
+    let depfile = graph.binding(edge, "depfile", false)?;
+    let deps = match graph.binding(edge, "deps", false)?.as_str() {
+        "" => DepsMode::None,
+        "gcc" if !depfile.is_empty() => DepsMode::Gcc,
+        "gcc" => return Err(invalid("deps = gcc requires a depfile")),
+        "msvc" => DepsMode::Msvc,
+        other => return Err(invalid(format!("Unknown Ninja deps mode '{other}'"))),
+    };
+    Ok((deps, depfile))
+}
+
+fn generator(graph: &Manifest, edge: &Edge) -> Result<bool, NinjaError> {
+    Ok(!graph.binding(edge, "generator", false)?.is_empty())
+}
+
+fn restat(graph: &Manifest, edge: &Edge) -> Result<bool, NinjaError> {
+    Ok(edge.dynamic_restat || !graph.binding(edge, "restat", false)?.is_empty())
+}
+
 pub(crate) struct Inputs {
-    pub(crate) discovered: Vec<String>,
+    pub(crate) discovered: Vec<Dep>,
     pub(crate) incomplete: bool,
 }
 
@@ -194,39 +266,47 @@ pub(crate) fn discover(
     edge: &Edge,
     logs: &Logs,
     scan: &mut Scan,
+    logged: &mut Vec<Option<Dep>>,
 ) -> Result<Inputs, NinjaError> {
     let mut result = Inputs {
         discovered: Vec::new(),
         incomplete: false,
     };
-    let mode = graph.binding(edge, "deps", false)?;
-    if !mode.is_empty() {
-        let mut seen = HashSet::new();
+    let (mode, path) = deps_mode(graph, edge)?;
+    if mode != DepsMode::None {
         for output in edge.outputs() {
-            let path = graph.path(output);
-            let time = scan.time(host, graph, path)?;
+            let time = scan.time(host, graph, output)?;
             if let Some(entry) = logs
                 .deps
-                .get(path)
+                .get(graph.path(output))
                 .filter(|entry| time.is_some_and(|time| entry.mtime >= time))
             {
                 for &input in &entry.inputs {
-                    if seen.insert(input) {
-                        result.discovered.push(logs.deps.path(input).into());
+                    let index = input as usize;
+                    if logged.len() <= index {
+                        logged.resize(index + 1, None);
                     }
+                    let dep = match logged.get_mut(index) {
+                        Some(Some(dep)) => *dep,
+                        Some(slot) => *slot.insert(scan.resolve(graph, logs.deps.path(input))),
+                        None => scan.resolve(graph, logs.deps.path(input)),
+                    };
+                    result.discovered.push(dep);
                 }
             } else {
                 result.incomplete = true;
             }
         }
-    } else {
-        let path = graph.binding(edge, "depfile", false)?;
-        if !path.is_empty() {
-            if let Some(inputs) = depfile::read(host, graph, Some(edge), &graph.dir.join(path))? {
-                result.discovered = inputs;
-            } else {
-                result.incomplete = true;
-            }
+        result.discovered.sort_unstable();
+        result.discovered.dedup();
+    } else if !path.is_empty() {
+        if let Some(inputs) = depfile::read(host, graph, Some(edge), &graph.dir.join(path))? {
+            result.discovered = inputs
+                .iter()
+                .map(|input| scan.resolve(graph, input))
+                .collect();
+        } else {
+            result.incomplete = true;
         }
     }
     Ok(result)
@@ -248,39 +328,52 @@ impl DirtyCheck<'_> {
         &self,
         scan: &mut Scan,
         edge: &Edge,
-        command: &Command,
         inputs: &Inputs,
+        hash: &mut Option<u64>,
     ) -> Result<Check, NinjaError> {
         let Self { host, graph, log } = *self;
+        let generator = generator(graph, edge)?;
+        let restat = restat(graph, edge)?;
         let mut dirty = inputs.incomplete;
         let mut latest = None;
         for input in edge.inputs() {
-            latest = latest.max(scan.time(host, graph, graph.path(input))?);
+            latest = latest.max(scan.time(host, graph, input)?);
             dirty |= scan.changed.contains(&input);
         }
-        for path in &inputs.discovered {
-            let time = scan.time(host, graph, path)?;
+        for &dep in &inputs.discovered {
+            let time = scan.dep_time(host, graph, dep)?;
             latest = latest.max(time);
-            dirty |= time.is_none()
-                || graph
-                    .lookup(path)
-                    .is_some_and(|input| scan.changed.contains(&input));
+            dirty |=
+                time.is_none() || matches!(dep, Dep::Node(input) if scan.changed.contains(&input));
         }
         let mut before = Vec::new();
         for output in edge.outputs() {
-            let path = graph.path(output);
-            let time = scan.time(host, graph, path)?;
-            let entry = log.entries.get(path);
+            let time = scan.time(host, graph, output)?;
+            let entry = log.entries.get(graph.path(output));
             dirty |= time.is_none();
-            if !command.restat || entry.is_none() {
+            if !restat || entry.is_none() {
                 dirty |= time < latest;
             }
             dirty |= entry.is_some_and(|entry| Some(entry.mtime) < latest);
-            if !command.generator {
-                dirty |= entry.is_none_or(|entry| entry.hash != command.hash);
+            if !generator && !dirty {
+                dirty = match entry {
+                    Some(entry) => entry.hash != self.hash(edge, hash)?,
+                    None => true,
+                };
             }
             before.push((output, time));
         }
         Ok(Check { dirty, before })
+    }
+
+    fn hash(&self, edge: &Edge, hash: &mut Option<u64>) -> Result<u64, NinjaError> {
+        if let Some(hash) = *hash {
+            return Ok(hash);
+        }
+        let line = self.graph.binding(edge, "command", true)?;
+        let rsp_content = self.graph.binding(edge, "rspfile_content", true)?;
+        let value = self.log.command_hash(&line, &rsp_content);
+        *hash = Some(value);
+        Ok(value)
     }
 }

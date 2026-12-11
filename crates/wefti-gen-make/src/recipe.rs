@@ -1,5 +1,8 @@
 use super::*;
-use wefti_resolve::{Invocation, lower::custom_shell_operator};
+use wefti_resolve::{
+    Invocation,
+    lower::{cmake_make_quote, custom_shell_operator},
+};
 
 pub(super) fn write_step(
     dialect: MakeDialect,
@@ -109,6 +112,11 @@ pub(super) fn write_step(
                 .is_some_and(|program| program == b"$(CMAKE_COMMAND)")
             {
                 out.push_str(b"\t@+");
+                if !dialect.is_nmake() && invocation.is_make_recipe() {
+                    make_recipe_line(out, invocation)?;
+                    out.push(b'\n');
+                    continue;
+                }
                 if let Some(directory) = &invocation.working_dir {
                     out.push_str(b"cd ");
                     make_recipe_text(out, &quote_always(directory))?;
@@ -132,7 +140,8 @@ pub(super) fn write_step(
             || invocations
                 .iter()
                 .any(|invocation| invocation.link_response.is_some())
-            || step.revised_invocations.is_some();
+            || step.revised_invocations.is_some()
+            || invocations.iter().any(Invocation::is_make_recipe);
         for (index, command) in commands.iter().enumerate() {
             if separate {
                 out.push_str(b"\t$(SILENT)");
@@ -288,7 +297,9 @@ pub(super) fn recipe_invocation(
     custom: bool,
 ) -> Result<Option<Vec<u8>>, GenError> {
     let mut recipe = Vec::new();
-    if custom
+    if !dialect.is_nmake() && invocation.is_make_recipe() {
+        make_recipe_line(&mut recipe, invocation)?;
+    } else if custom
         && invocation
             .argv()
             .first()
@@ -418,6 +429,27 @@ fn write_custom_arguments(
             }
         }
     }
+    Ok(())
+}
+
+/// Write a command whose text is already Makefile recipe text, as CMake writes it.
+fn make_recipe_line(out: &mut Vec<u8>, invocation: &Invocation) -> Result<(), GenError> {
+    if let Some(directory) = &invocation.working_dir {
+        out.push_str(b"cd ");
+        if directory.starts_with(b"-") {
+            out.push_str(b"./");
+        }
+        out.push_str(cmake_make_quote(directory));
+        out.push_str(b" && ");
+    }
+    let text = invocation.shell();
+    if text
+        .iter()
+        .any(|byte| matches!(byte, b'\n' | b'\r' | b'\0'))
+    {
+        return Err(invalid_graph("invalid byte in recipe"));
+    }
+    out.push_str(&text);
     Ok(())
 }
 

@@ -152,7 +152,12 @@ impl Project<'_> {
                 }
                 .build(&configured_product, plist.as_deref())?
             } else {
-                Attrs::new()
+                crate::settings::aggregate(
+                    self.model,
+                    raw,
+                    facts.and_then(|facts| facts.ide.as_deref()),
+                    config,
+                )
             };
             let base_config = facts
                 .and_then(|facts| facts.ide.as_deref())

@@ -151,12 +151,7 @@ impl Session<'_> {
                     self.options
                         .targets
                         .iter()
-                        .map(|path| {
-                            phase
-                                .graph
-                                .lookup(path)
-                                .ok_or_else(|| invalid(format!("Unknown target '{path}'")))
-                        })
+                        .map(|name| phase.graph.target(name))
                         .collect::<Result<Vec<_>, _>>()?
                 };
                 phase.run(self, roots)
@@ -263,14 +258,14 @@ impl<'a> Phase<'a> {
             pool.waiting.clear();
         }
         session.status.total =
-            session.status.started + self.estimate(session.host, &plan, &jobs.running)?;
+            session.status.started + self.estimate(session.host, &mut plan, &jobs.running)?;
         Ok(plan)
     }
 
     fn estimate(
         &mut self,
         host: &dyn Host,
-        plan: &Plan,
+        plan: &mut Plan,
         running: &HashSet<EdgeId>,
     ) -> Result<usize, NinjaError> {
         // Keep metadata from the estimate, but discard changes that only the estimate predicted.
@@ -283,7 +278,7 @@ impl<'a> Phase<'a> {
                 log: &self.logs.build,
             };
             for &id in &plan.ordered {
-                let Some(task) = plan.tasks.get(&id) else {
+                let Some(task) = plan.tasks.get_mut(&id) else {
                     continue;
                 };
                 let Some(edge) = self.graph.edges.get(id) else {
@@ -301,8 +296,8 @@ impl<'a> Phase<'a> {
                     }
                     continue;
                 }
-                let command = dirty::command(self.graph, edge, &self.logs.build)?;
-                let check = check_dirty.check(&mut self.scan, edge, &command, &task.inputs)?;
+                let check =
+                    check_dirty.check(&mut self.scan, edge, &task.inputs, &mut task.hash)?;
                 if running.contains(&id) {
                     self.scan.changed.extend(edge.outputs());
                 } else if check.dirty {
@@ -518,13 +513,16 @@ impl<'a> Phase<'a> {
             state.waiting.push_back(id);
             return Ok(Ready::Skip);
         }
-        let command = dirty::command(self.graph, edge, &self.logs.build)?;
+        let task = plan
+            .tasks
+            .get_mut(&id)
+            .ok_or_else(|| invalid("Unknown scheduled task"))?;
         let check = DirtyCheck {
             host: session.host,
             graph: self.graph,
             log: &self.logs.build,
         }
-        .check(&mut self.scan, edge, &command, &task.inputs)?;
+        .check(&mut self.scan, edge, &task.inputs, &mut task.hash)?;
         if !check.dirty {
             self.done.insert(id, Done::Success);
             plan.finish(id, Done::Success);
@@ -535,23 +533,25 @@ impl<'a> Phase<'a> {
             .pool
             .and_then(|id| self.graph.pools.get(id))
             .is_some_and(|pool| pool.name == "console");
-        let label = if session.options.verbose || command.description.is_empty() {
-            &command.line
-        } else {
-            &command.description
-        };
-        let label = label.to_owned();
         if session.options.dry_run {
+            let label = dirty::label(self.graph, edge, session.options.verbose)?;
             session.status.start(&label, false);
             session.status.finish(&label, false, b"");
             for (node, time) in check.before {
-                self.scan.set(self.graph, node, time, true);
+                self.scan.set(node, time, true);
             }
             self.done.insert(id, Done::Success);
             plan.finish(id, Done::Success);
             session.outcome.edges_built += 1;
             return Ok(Ready::Skip);
         }
+        let command = dirty::command(self.graph, edge, &self.logs.build)?;
+        let label = if session.options.verbose || command.description.is_empty() {
+            &command.line
+        } else {
+            &command.description
+        };
+        let label = label.to_owned();
         let slot = jobs
             .slots
             .pop_front()
@@ -809,7 +809,7 @@ impl<'a> Phase<'a> {
             })
             .collect::<Vec<_>>();
         for (node, time, changed) in times {
-            self.scan.set(self.graph, node, time, changed);
+            self.scan.set(node, time, changed);
         }
         self.logs
             .build

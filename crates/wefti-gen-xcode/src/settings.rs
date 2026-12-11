@@ -226,7 +226,7 @@ pub(crate) fn project(
     settings.extend(
         attributes
             .into_iter()
-            .map(|(key, value)| (text(&key), attribute_value(&value))),
+            .map(|(key, value)| (text(&key), text(&value).into())),
     );
     Ok(settings)
 }
@@ -252,15 +252,14 @@ fn project_defaults(model: &ProjectModel, root: DirId, bin: &Path, config: &str)
             "SYMROOT",
             bin.join("build").to_string_lossy().into_owned().into(),
         ),
-        (
-            "ONLY_ACTIVE_ARCH",
-            if archs.is_empty() { "YES" } else { "NO" }.into(),
-        ),
     ]);
     if !archs.is_empty() {
         settings.insert("ARCHS".into(), archs.replace(';', " ").into());
-    } else if system == "Darwin" && (sdk.is_empty() || sdk.to_ascii_lowercase().contains("macos")) {
-        settings.insert("ARCHS".into(), "$(NATIVE_ARCH_ACTUAL)".into());
+    } else {
+        settings.insert("ONLY_ACTIVE_ARCH".into(), "YES".into());
+        if system == "Darwin" && (sdk.is_empty() || sdk.to_ascii_lowercase().contains("macos")) {
+            settings.insert("ARCHS".into(), "$(NATIVE_ARCH_ACTUAL)".into());
+        }
     }
     let deployment = value(b"CMAKE_OSX_DEPLOYMENT_TARGET");
     if !deployment.is_empty() {
@@ -353,15 +352,71 @@ fn attribute(out: &mut Attrs, key: &[u8], value: &[u8], prefix: &str, config: &s
     } else {
         key.into()
     };
-    out.insert(name, attribute_value(value));
+    out.insert(name, text(value).into());
 }
 
-fn attribute_value(value: &[u8]) -> Value {
-    if value.starts_with(b"/") {
-        Value::QuotedText(text(value))
-    } else {
-        text(value).into()
+/// The settings that each native target and each aggregate target starts
+/// with: the fixed defaults and the architectures from
+/// `OSX_ARCHITECTURES[_<CONFIG>]`, else `_CMAKE_APPLE_ARCHS_DEFAULT`.
+fn target_defaults(model: &ProjectModel, raw: &Target, config: &str) -> Attrs {
+    let mut settings = attrs([
+        ("ALWAYS_SEARCH_USER_PATHS", "NO".into()),
+        ("COMBINE_HIDPI_IMAGES", "YES".into()),
+        ("GCC_INLINES_ARE_PRIVATE_EXTERN", "NO".into()),
+        ("GCC_SYMBOLS_PRIVATE_EXTERN", "NO".into()),
+        ("INSTALL_PATH", "".into()),
+        ("OTHER_REZFLAGS", "".into()),
+        ("SECTORDER_FLAGS", "".into()),
+        ("USE_HEADERMAP", "NO".into()),
+        ("WARNING_CFLAGS", list([INHERITED])),
+    ]);
+    let arch_key = format!("OSX_ARCHITECTURES_{}", config.to_ascii_uppercase());
+    let archs = raw
+        .props
+        .get(arch_key.as_bytes())
+        .or_else(|| raw.props.get(b"OSX_ARCHITECTURES"))
+        .filter(|archs| !archs.is_empty())
+        .or_else(|| model.definition(raw.dir, b"_CMAKE_APPLE_ARCHS_DEFAULT"))
+        .map(|archs| strings(archs))
+        .unwrap_or_default();
+    match archs.as_slice() {
+        [] => {}
+        [arch] => {
+            settings.insert("ARCHS".into(), arch.clone().into());
+        }
+        _ => {
+            settings.insert("ARCHS".into(), list(archs));
+        }
     }
+    if settings.contains_key("ARCHS") {
+        settings.insert("ONLY_ACTIVE_ARCH".into(), "NO".into());
+    }
+    settings
+}
+
+/// The build settings of an aggregate target: `ALL_BUILD`, `ZERO_CHECK`, a
+/// custom target, or another utility target.
+pub(crate) fn aggregate(
+    model: &ProjectModel,
+    raw: &Target,
+    ide: Option<&IdeFacts>,
+    config: &str,
+) -> Attrs {
+    let mut settings = target_defaults(model, raw, config);
+    settings.extend(attrs([
+        ("GCC_GENERATE_DEBUGGING_SYMBOLS", "YES".into()),
+        ("GCC_OPTIMIZATION_LEVEL", "0".into()),
+        (
+            "GCC_PREPROCESSOR_DEFINITIONS",
+            inherited_values(vec![xcode_flag(&format!("CMAKE_INTDIR=\"{CONFIG_DIR}\""))]),
+        ),
+        ("OTHER_LDFLAGS", flags_with_inherited(&[])),
+        ("PRODUCT_NAME", text(&raw.name).into()),
+    ]));
+    for (key, value) in ide.into_iter().flat_map(|ide| &ide.attributes) {
+        attribute(&mut settings, key, value, "XCODE_ATTRIBUTE_", config);
+    }
+    settings
 }
 
 pub(crate) struct TargetSettings<'a> {
@@ -379,19 +434,8 @@ pub(crate) struct TargetSettings<'a> {
 
 impl TargetSettings<'_> {
     pub(crate) fn build(&self, product: &Product, plist: Option<&Path>) -> Result<Attrs, GenError> {
-        let mut settings = project_defaults(self.model, self.raw.dir, self.bin, self.config);
+        let mut settings = target_defaults(self.model, self.raw, self.config);
         let ide = self.target.and_then(|target| target.ide.as_deref());
-        let arch_key = format!("OSX_ARCHITECTURES_{}", self.config.to_ascii_uppercase());
-        if let Some(arches) = self
-            .raw
-            .props
-            .get(arch_key.as_bytes())
-            .or_else(|| self.raw.props.get(b"OSX_ARCHITECTURES"))
-            .filter(|arches| !arches.is_empty())
-        {
-            settings.insert("ARCHS".into(), text(arches).replace(';', " ").into());
-            settings.insert("ONLY_ACTIVE_ARCH".into(), "NO".into());
-        }
         self.add_product_settings(&mut settings, product, plist);
         self.add_compile_settings(&mut settings, ide)?;
         if let Some(target) = self.target
@@ -443,8 +487,6 @@ impl TargetSettings<'_> {
             bin, config, raw, ..
         } = *self;
         settings.extend(attrs([
-            ("ALWAYS_SEARCH_USER_PATHS", "NO".into()),
-            ("COMBINE_HIDPI_IMAGES", "YES".into()),
             ("CONFIGURATION_BUILD_DIR", product.dir.clone().into()),
             (
                 "GCC_GENERATE_DEBUGGING_SYMBOLS",
@@ -473,17 +515,15 @@ impl TargetSettings<'_> {
                     .into_owned()
                     .into(),
             ),
-            ("USE_HEADERMAP", "NO".into()),
-            ("WARNING_CFLAGS", list([INHERITED])),
-            ("SKIP_INSTALL", "YES".into()),
         ]));
-        if !matches!(
-            product.bundle,
-            BundleKind::App { .. } | BundleKind::Framework { .. }
-        ) {
+        if product.kind != TargetKind::ObjectLibrary {
+            let (prefix, suffix) = match product.bundle {
+                BundleKind::Framework { .. } | BundleKind::Bundle { .. } => ("", ""),
+                _ => (product.prefix.as_str(), product.suffix.as_str()),
+            };
             settings.extend(attrs([
-                ("EXECUTABLE_PREFIX", product.prefix.clone().into()),
-                ("EXECUTABLE_SUFFIX", product.suffix.clone().into()),
+                ("EXECUTABLE_PREFIX", prefix.into()),
+                ("EXECUTABLE_SUFFIX", suffix.into()),
             ]));
         }
         if let Some(plist) = plist {
@@ -491,28 +531,32 @@ impl TargetSettings<'_> {
                 "INFOPLIST_FILE".into(),
                 from_native_cmake(plist).to_string().into(),
             );
-            settings.insert("CODE_SIGNING_ALLOWED".into(), "NO".into());
         }
-        if let Some(extension) = product.bundle.extension() {
+        if let Some(extension) = product
+            .bundle
+            .extension()
+            .filter(|_| raw.props.get(b"BUNDLE_EXTENSION").is_some())
+        {
             settings.insert("WRAPPER_EXTENSION".into(), text(extension).into());
         }
-        match &product.bundle {
-            BundleKind::Framework { version, .. } => {
-                settings.insert("FRAMEWORK_VERSION".into(), text(version).into());
-                if product.kind == TargetKind::StaticLibrary {
-                    settings.insert("MACH_O_TYPE".into(), "staticlib".into());
-                }
+        let static_framework = product.kind == TargetKind::StaticLibrary
+            && matches!(product.bundle, BundleKind::Framework { .. });
+        if let BundleKind::Framework { version, .. } = &product.bundle {
+            settings.insert("FRAMEWORK_VERSION".into(), text(version).into());
+            if static_framework {
+                settings.insert("MACH_O_TYPE".into(), "staticlib".into());
             }
-            BundleKind::Bundle { .. } => {
-                settings.insert("MACH_O_TYPE".into(), "mh_bundle".into());
-            }
-            _ => {}
         }
-        if product.kind == TargetKind::SharedLibrary {
-            settings.insert("INSTALL_PATH".into(), "@rpath".into());
-            settings.insert("DYLIB_INSTALL_NAME_BASE".into(), "@rpath".into());
+        if product.kind == TargetKind::SharedLibrary && product.library_version().is_none() {
+            settings.insert(
+                "INSTALL_PATH".into(),
+                self.install_name_dir()
+                    .trim_end_matches('/')
+                    .to_owned()
+                    .into(),
+            );
         }
-        if product.kind.is_library() {
+        if product.kind.is_library() && !static_framework {
             settings.insert(
                 "LIBRARY_STYLE".into(),
                 if matches!(
@@ -528,9 +572,18 @@ impl TargetSettings<'_> {
                 .into(),
             );
         }
-        if product.kind == TargetKind::ModuleLibrary {
+        if product.kind == TargetKind::ModuleLibrary && product.bundle == BundleKind::None {
             settings.insert("MACH_O_TYPE".into(), "mh_bundle".into());
+            settings.insert("GCC_DYNAMIC_NO_PIC".into(), "NO".into());
         }
+    }
+
+    /// The install name directory of a shared library in the build tree.
+    fn install_name_dir(&self) -> String {
+        self.target
+            .and_then(|target| target.ide.as_deref())
+            .and_then(|ide| ide.install_name_dir.as_ref())
+            .map_or_else(|| "@rpath/".into(), |dir| text(dir))
     }
 
     /// The value of the directory variable `key`, or `None` when it is not set.
@@ -755,6 +808,12 @@ impl TargetSettings<'_> {
                     .map(|option| flag_text(&option.value)),
             );
             ldflags.extend(self.creation_flags(product, language)?);
+            if product.kind == TargetKind::SharedLibrary
+                && let Some(version) = product.library_version()
+            {
+                let name = product.versioned_file(product.soversion.as_deref().unwrap_or(version));
+                ldflags.push(format!("-install_name {}{name}", self.install_name_dir()));
+            }
         }
         let objects_at = ldflags.len();
         let mut libraries = UniqueList::default();
@@ -847,9 +906,6 @@ impl TargetSettings<'_> {
                     IdeLinkItem::XcodeFeature(_) | IdeLinkItem::VisualStudioFeature { .. } => {}
                 }
             }
-            if let Some(dir) = &ide.install_name_dir {
-                settings.insert("DYLIB_INSTALL_NAME_BASE".into(), text(dir).into());
-            }
             ldflags.extend(ide.build_rpaths.iter().map(|path| rpath(&text(path))));
         }
         let source_objects = ide
@@ -885,21 +941,20 @@ impl TargetSettings<'_> {
             settings.insert("LIBRARY_SEARCH_PATHS".into(), inherited_paths(libraries));
         }
         if product.kind == TargetKind::SharedLibrary {
-            if let Some(version) = product.version.as_ref().or(product.soversion.as_ref()) {
-                settings.insert("DYLIB_CURRENT_VERSION".into(), version.clone().into());
-            }
-            if let Some(version) = product.soversion.as_ref().or(product.version.as_ref()) {
-                settings.insert("DYLIB_COMPATIBILITY_VERSION".into(), version.clone().into());
-            }
-            if let Some(version) = product.library_version() {
-                let base = ide
-                    .and_then(|facts| facts.install_name_dir.as_ref())
-                    .map_or_else(|| "@rpath".into(), |path| text(path));
-                let name = product.versioned_file(product.soversion.as_deref().unwrap_or(version));
-                settings.insert(
-                    "LD_DYLIB_INSTALL_NAME".into(),
-                    format!("{}/{name}", base.trim_end_matches('/')).into(),
-                );
+            for (key, property, fallback) in [
+                ("DYLIB_CURRENT_VERSION", "MACHO_CURRENT_VERSION", "VERSION"),
+                (
+                    "DYLIB_COMPATIBILITY_VERSION",
+                    "MACHO_COMPATIBILITY_VERSION",
+                    "SOVERSION",
+                ),
+            ] {
+                let value = raw
+                    .props
+                    .get(property.as_bytes())
+                    .or_else(|| raw.props.get(fallback.as_bytes()))
+                    .map_or(b"".as_slice(), |value| value.as_slice());
+                settings.insert(key.into(), macho_version(value).into());
             }
         }
         Ok(())
@@ -948,6 +1003,53 @@ pub(crate) fn strings(value: &[u8]) -> Vec<String> {
         .iter()
         .map(|part| text(part))
         .collect()
+}
+
+/// The `<major>.<minor>.<patch>` that Darwin `sscanf` reads from `value` with
+/// `%d.%d.%d`, or an empty string when all three are zero. Each number
+/// converts like `strtol`, and its low 32 bits are kept.
+fn macho_version(value: &[u8]) -> String {
+    let mut rest = value;
+    let mut parts = [0_i32; 3];
+    for part in &mut parts {
+        let space = rest
+            .iter()
+            .take_while(|byte| byte.is_ascii_whitespace() || **byte == 0x0b)
+            .count();
+        let input = rest.get(space..).unwrap_or_default();
+        let (negative, digits) = match input.split_first() {
+            Some((b'-', tail)) => (true, tail),
+            Some((b'+', tail)) => (false, tail),
+            _ => (false, input),
+        };
+        let end = digits
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        let number = digits.get(..end).unwrap_or_default();
+        if number.is_empty() {
+            break;
+        }
+        let value = number.iter().try_fold(0_i64, |total, byte| {
+            let digit = i64::from(byte - b'0');
+            let total = total.checked_mul(10)?;
+            if negative {
+                total.checked_sub(digit)
+            } else {
+                total.checked_add(digit)
+            }
+        });
+        let saturated = if negative { i64::MIN } else { i64::MAX };
+        *part = value.unwrap_or(saturated) as i32;
+        let Some(tail) = digits.get(end..).and_then(|tail| tail.strip_prefix(b".")) else {
+            break;
+        };
+        rest = tail;
+    }
+    match parts {
+        [0, 0, 0] => String::new(),
+        [major, minor, patch] => format!("{major}.{minor}.{patch}"),
+    }
 }
 
 fn rpath(path: &str) -> String {
@@ -1074,7 +1176,7 @@ impl UniqueList {
 
 #[cfg(test)]
 mod tests {
-    use super::{deployment_platform_setting, xcode_flag};
+    use super::{deployment_platform_setting, macho_version, xcode_flag};
 
     #[test]
     fn deployment_platform_follows_resolved_apple_sdk() {
@@ -1111,6 +1213,40 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(xcode_flag(input), escaped);
+        }
+    }
+
+    /// The values that CMake 4.5.1 writes for `MACHO_CURRENT_VERSION` in
+    /// `DYLIB_CURRENT_VERSION` (`cmake -G Xcode`).
+    #[test]
+    fn macho_version_reads_three_integers_like_darwin_sscanf() {
+        for (input, expected) in [
+            ("", ""),
+            ("0", ""),
+            ("0.0.0", ""),
+            (".5", ""),
+            ("x1", ""),
+            ("1", "1.0.0"),
+            ("0.1", "0.1.0"),
+            ("0.0.1", "0.0.1"),
+            ("1.2.3.4", "1.2.3"),
+            ("1.2.3abc", "1.2.3"),
+            ("1a", "1.0.0"),
+            ("1..3", "1.0.0"),
+            ("1 .2", "1.0.0"),
+            ("1.\t2", "1.2.0"),
+            ("\u{b}3", "3.0.0"),
+            ("+5.+6", "5.6.0"),
+            ("-1", "-1.0.0"),
+            ("1.-2", "1.-2.0"),
+            ("00010.002", "10.2.0"),
+            ("2147483648", "-2147483648.0.0"),
+            ("4294967297", "1.0.0"),
+            ("-4294967297", "-1.0.0"),
+            ("99999999999999999999", "-1.0.0"),
+            ("-99999999999999999999", ""),
+        ] {
+            assert_eq!(macho_version(input.as_bytes()), expected, "{input:?}");
         }
     }
 }

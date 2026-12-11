@@ -2419,3 +2419,168 @@ fn xcode_force_linker_source_reads_the_languages_of_used_object_libraries() -> T
     assert_eq!(path(&target, &c_library), Some(force.into()));
     Ok(())
 }
+
+#[test]
+fn make_and_ninja_compile_fragments_escape_dollar_for_the_build_file() -> TestResult {
+    for (generator, expected) in [
+        (GeneratorKind::Ninja, "\"-Wopt\\$$v\""),
+        (GeneratorKind::UnixMakefiles, "\"-Wopt\\$$v\""),
+        (GeneratorKind::Xcode, "'-Wopt$v'"),
+    ] {
+        let host = PureHost::default();
+        let source = Path::new("/src");
+        let build = Path::new("/build");
+        let reply = build.join(API_DIR).join("reply");
+        let (mut model, mut result) = fixture(source, build)?;
+        model.generator = Some(generator);
+        let group = result
+            .targets
+            .iter_mut()
+            .find(|target| target.metadata.name == "app")
+            .and_then(|target| target.compile_groups.first_mut())
+            .ok_or("missing app compile group")?;
+        group.flags = vec![tagged(source, 9, "target_compile_options", b"-Wopt$v")];
+        group.defines = vec![tagged(source, 8, "target_compile_definitions", b"D=a$b")];
+        query_files(&host, build)?;
+        write_replies(&model, &result, &host, build)?;
+        let (_, index) = index(&host, &reply)?;
+        let codemodel = follow(&host, &reply, get(get(&index, "reply"), "codemodel-v2"))?;
+        let config = at(items(get(&codemodel, "configurations")), 0)?;
+        let app = follow(&host, &reply, entry(get(config, "targets"), "name", "app"))?;
+        let group = at(items(get(&app, "compileGroups")), 0)?;
+        let fragments: Vec<&[u8]> = items(get(group, "compileCommandFragments"))
+            .iter()
+            .map(|fragment| string(get(fragment, "fragment")))
+            .collect();
+        assert_eq!(fragments, [expected.as_bytes()], "{generator:?}");
+        let define = at(items(get(group, "defines")), 0)?;
+        assert_eq!(string(get(define, "define")), b"D=a$b", "{generator:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn link_fragments_escape_dollar_as_each_generator_writes_the_build_file() -> TestResult {
+    let language = "-DCF=c$f".as_bytes();
+    for (generator, linker, option, rpath) in [
+        (
+            GeneratorKind::Ninja,
+            "-Wl,-el$$e",
+            r#""-Wl,-lk\$$k""#,
+            r#"-Wl,-rpath,"/opt/ld\$$w""#,
+        ),
+        (
+            GeneratorKind::UnixMakefiles,
+            "-Wl,-el$e",
+            r#""-Wl,-lk\$k""#,
+            r#"-Wl,-rpath,"/opt/ld\$$w""#,
+        ),
+    ] {
+        let host = PureHost::default();
+        let source = Path::new("/src");
+        let build = Path::new("/build");
+        let reply = build.join(API_DIR).join("reply");
+        let (mut model, mut result) = fixture(source, build)?;
+        model.generator = Some(generator);
+        for (name, value) in [
+            ("CMAKE_C_FLAGS", language),
+            ("CMAKE_EXE_LINKER_FLAGS", b"-Wl,-el$e".as_slice()),
+        ] {
+            model.global.props.set(name.into(), value.into());
+        }
+        let mut graph = wefti_resolve::BuildGraph::default();
+        graph.link_runtime_paths.insert(
+            "app".into(),
+            wefti_resolve::LinkRuntimePaths {
+                rpath: Some(r#"-Wl,-rpath,"/opt/ld\$w""#.into()),
+                rpath_link: None,
+            },
+        );
+        result.graphs = vec![graph];
+        let link = result
+            .targets
+            .iter_mut()
+            .find(|target| target.metadata.name == "app")
+            .and_then(|target| target.link.as_mut())
+            .ok_or("missing app link step")?;
+        link.fragments.insert(
+            0,
+            LinkFragment {
+                text: tagged(source, 13, "target_link_options", br#""-Wl,-lk\$k""#),
+                role: LinkFragmentRole::Flags,
+            },
+        );
+        query_files(&host, build)?;
+        write_replies(&model, &result, &host, build)?;
+        let (_, index) = index(&host, &reply)?;
+        let codemodel = follow(&host, &reply, get(get(&index, "reply"), "codemodel-v2"))?;
+        let config = at(items(get(&codemodel, "configurations")), 0)?;
+        let app = follow(&host, &reply, entry(get(config, "targets"), "name", "app"))?;
+        let fragments: Vec<&[u8]> = items(get(get(&app, "link"), "commandFragments"))
+            .iter()
+            .map(|fragment| string(get(fragment, "fragment")))
+            .collect();
+        let expected: [&[u8]; 4] = [
+            language,
+            linker.as_bytes(),
+            option.as_bytes(),
+            rpath.as_bytes(),
+        ];
+        for fragment in expected {
+            assert!(
+                fragments.contains(&fragment),
+                "{generator:?}: {fragment:?} in {fragments:?}"
+            );
+        }
+    }
+    Ok(())
+}
+
+#[test]
+fn source_option_fragments_escape_dollar_and_raw_compile_flags_keep_it() -> TestResult {
+    for (generator, options) in [
+        (GeneratorKind::Ninja, r#""-Wso\$$o" "SHELL:-Wss\$$q""#),
+        (
+            GeneratorKind::UnixMakefiles,
+            r#""-Wso\$$o" "SHELL:-Wss\$$q""#,
+        ),
+    ] {
+        let host = PureHost::default();
+        let source = Path::new("/src");
+        let build = Path::new("/build");
+        let reply = build.join(API_DIR).join("reply");
+        let (mut model, mut result) = fixture(source, build)?;
+        model.generator = Some(generator);
+        let group = result
+            .targets
+            .iter_mut()
+            .find(|target| target.metadata.name == "app")
+            .and_then(|target| target.compile_groups.first_mut())
+            .ok_or("missing app compile group")?;
+        let source_bt = |value: &[u8]| tagged(source, 14, "set_source_files_properties", value);
+        group.flags = vec![
+            BT::new("SHELL:-Wcf$u".into(), Backtrace::default()),
+            source_bt(b"-Wso$o"),
+            source_bt(br#"SHELL:"SHELL:-Wss\$q""#),
+        ];
+        group.source_flag_start = Some(0);
+        group.source_option_groups = vec![(1, 2)];
+        query_files(&host, build)?;
+        write_replies(&model, &result, &host, build)?;
+        let (_, index) = index(&host, &reply)?;
+        let codemodel = follow(&host, &reply, get(get(&index, "reply"), "codemodel-v2"))?;
+        let config = at(items(get(&codemodel, "configurations")), 0)?;
+        let app = follow(&host, &reply, entry(get(config, "targets"), "name", "app"))?;
+        let group = at(items(get(&app, "compileGroups")), 0)?;
+        let fragments: Vec<&[u8]> = items(get(group, "compileCommandFragments"))
+            .iter()
+            .map(|fragment| string(get(fragment, "fragment")))
+            .collect();
+        assert_eq!(
+            fragments,
+            [b"-Wcf$u".as_slice(), options.as_bytes()],
+            "{generator:?}"
+        );
+    }
+    Ok(())
+}

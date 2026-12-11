@@ -164,3 +164,19 @@ impl Ninja {
         );
     }
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn line_breaks_in_values_stay_inside_the_statement() {
+        let mut ninja = Ninja::default();
+        ninja.binding(b"COMMAND", b"a$\r\nbuild evil: phony\0\r");
+        ninja.path(b"out\r\nbuild evil: phony");
+        assert_eq!(
+            ninja.0,
+            b"  COMMAND = a$$\r$\nbuild evil: phony\0\r\nout\r$\nbuild$ evil$:$ phony"
+        );
+    }
+}

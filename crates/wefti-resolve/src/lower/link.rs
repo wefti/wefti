@@ -536,6 +536,7 @@ fn link_step_flags(
         // `DumpLinkCommandFragments` trims the language flags and drops them when empty.
         push_non_empty(&mut flags, &join_link_flags(language_flags));
     }
+    let language_flag_count = flags.len();
     if let Some(value) = creation_flags(model, target, kind, language) {
         let value = if policy_new(181) {
             wrapper.flag_string(value)?
@@ -609,7 +610,28 @@ fn link_step_flags(
         }
         push_non_empty(&mut flags, &extra);
     }
+    if text == LanguageFlagText::Codemodel {
+        ninja_link_flag_literals(
+            model,
+            flags.get_mut(language_flag_count..).unwrap_or_default(),
+        );
+        ninja_link_flag_literals(model, &mut post_flags);
+    }
     Ok((flags, post_flags, ipo))
+}
+
+/// Write `$` as `$$` in link flags for the Ninja generator.
+///
+/// The Ninja generator writes the `LINK_FLAGS` binding of a link step with
+/// each `$` as `$$` (`cmGlobalNinjaGenerator::EncodeLiteral`), and the File API
+/// shows that text. The language flags are in the `FLAGS` binding, and the
+/// archive flags have no such binding, so both keep `$`.
+fn ninja_link_flag_literals(model: &ProjectModel, flags: &mut [BString]) {
+    if model.generator.is_some_and(GeneratorKind::is_ninja) {
+        for flag in flags {
+            *flag = super::compile::double_dollars(flag);
+        }
+    }
 }
 
 pub(super) struct LoweredLink {
@@ -781,6 +803,15 @@ pub(super) fn link(
         LinkKind::SharedLibrary | LinkKind::ModuleLibrary => language != b"Swift" || split_swift,
         LinkKind::StaticArchive => language != b"Swift",
     };
+    // The Ninja generator writes the archive flags as they are, and Ninja
+    // expands them. It writes the other link flags with `$` as `$$`.
+    let archive_text = |value: &[u8]| {
+        if kind == LinkKind::StaticArchive {
+            super::compile::ninja_raw_text(model, value)
+        } else {
+            value.into()
+        }
+    };
     if include_linker_flags {
         let base = if kind == LinkKind::SharedLibrary
             && darwin
@@ -797,7 +828,7 @@ pub(super) fn link(
         let configured = [base.as_slice(), b"_", &config.0.to_ascii_uppercase()].concat();
         for key in [&base, &configured] {
             if let Some(value) = definition(model, target.dir, key) {
-                flags.push(parse_flags(value.clone())?);
+                flags.push(parse_flags(archive_text(value))?);
             }
         }
     }
@@ -834,13 +865,13 @@ pub(super) fn link(
             target
                 .props
                 .get(raw_flags)
-                .map(|flags| wrapper.driver_flags(flags)),
+                .map(|flags| wrapper.driver_flags(&archive_text(flags))),
         );
         flags.extend(
             target
                 .props
                 .get(&[raw_flags, b"_", &config.0.to_ascii_uppercase()].concat())
-                .map(|flags| wrapper.driver_flags(flags)),
+                .map(|flags| wrapper.driver_flags(&archive_text(flags))),
         );
     }
     for fragment in step

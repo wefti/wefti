@@ -261,3 +261,49 @@ fn xcode_links_the_real_file_name_of_a_versioned_shared_library() -> TestResult 
     }
     Ok(())
 }
+
+#[test]
+fn imported_interface_languages_do_not_add_runtime_library_targets() -> TestResult {
+    let mut model = project();
+    for (key, value) in [
+        ("CMAKE_CUDA_RUNTIME_LIBRARY_DEFAULT", "SHARED"),
+        ("CMAKE_CUDA_RUNTIME_LIBRARIES_SHARED", "rt"),
+    ] {
+        model.global.props.set(key.into(), value.into());
+    }
+    let mut runtime = target("rt", TargetKind::SharedLibrary, &[]);
+    runtime.origin = TargetOrigin::Imported(ImportedVisibility::Global);
+    runtime
+        .props
+        .set("IMPORTED_LOCATION".into(), "/opt/librt.so".into());
+    model.add_target(runtime)?;
+    let mut dep = target("dep", TargetKind::StaticLibrary, &[]);
+    dep.origin = TargetOrigin::Imported(ImportedVisibility::Global);
+    for (key, value) in [
+        ("IMPORTED_CONFIGURATIONS", "CUDA"),
+        ("IMPORTED_LOCATION_CUDA", "/opt/libdep.a"),
+        ("IMPORTED_LINK_INTERFACE_LANGUAGES_CUDA", "CUDA"),
+    ] {
+        dep.props.set(key.into(), value.into());
+    }
+    model.add_target(dep)?;
+    let mut app = target("app", TargetKind::Executable, &["main.c"]);
+    app.usage.link_libraries = Some(vec![link_item("dep")]);
+    model.add_target(app)?;
+    let host = PureHost::default();
+    host.seed_file(Path::new("/src/main.c"), b"")?;
+    let result = resolve(&model, &host, &[ConfigId("CUDA".into())])?;
+    let link = result
+        .targets
+        .iter()
+        .find(|target| target.metadata.name == "app")
+        .and_then(|target| target.link.as_ref())
+        .ok_or("Expected a link step.")?;
+    let fragments: Vec<_> = link
+        .fragments
+        .iter()
+        .map(|fragment| fragment.text.value.as_slice())
+        .collect();
+    assert_eq!(fragments, [b"/opt/libdep.a".as_slice()]);
+    Ok(())
+}

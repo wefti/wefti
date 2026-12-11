@@ -260,7 +260,8 @@ impl Evaluator<'_> {
             Some(if call.name == b"LIST" {
                 list_regex(call, pattern, "sub-command FILTER, failed")?
             } else {
-                self.regex(call, pattern)?
+                wefti_regex::Regex::new(pattern)
+                    .map_err(|_| call.error("$<FILTER:...> failed to compile regex"))?
             })
         } else {
             None

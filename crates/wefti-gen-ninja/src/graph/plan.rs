@@ -825,6 +825,9 @@ impl<'a> Graph<'a> {
                         .cloned()
                         .or_else(|| custom.comment.clone())
                         .unwrap_or_else(|| {
+                            if self.input.utility_steps.contains(&step_index) {
+                                return BString::default();
+                            }
                             if custom.outputs.is_empty() {
                                 return "Running custom command".into();
                             }
@@ -838,7 +841,9 @@ impl<'a> Graph<'a> {
                             description
                         })
                 };
-                plan.bind(b"DESC", description);
+                if !description.is_empty() {
+                    plan.bind(b"DESC", description);
+                }
                 if custom.uses_terminal {
                     plan.bind(b"pool", b"console".as_slice());
                 } else if let Some(pool) = custom.job_pool.as_ref().filter(|pool| !pool.is_empty())

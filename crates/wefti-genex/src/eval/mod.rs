@@ -814,23 +814,42 @@ fn boolean(value: bool) -> BString {
 }
 
 fn integer(value: &[u8]) -> Option<i64> {
-    let text = std::str::from_utf8(value)
-        .ok()?
-        .trim_start_matches(|c: char| c.is_ascii_whitespace());
+    let text = std::str::from_utf8(value).ok()?;
+    let (negative, unsigned) = match text.strip_prefix('-') {
+        Some(rest) => (true, rest),
+        None => (false, text.strip_prefix('+').unwrap_or(text)),
+    };
+    if let Some(bits) = unsigned
+        .strip_prefix("0b")
+        .or_else(|| unsigned.strip_prefix("0B"))
+    {
+        let value = long(bits, Some(2))?;
+        return Some(if negative && value > 0 { -value } else { value });
+    }
+    long(text, None)
+}
+
+fn long(text: &str, radix: Option<u32>) -> Option<i64> {
+    let text = text.trim_start_matches(|c: char| c.is_ascii_whitespace());
     let (negative, digits) = if let Some(rest) = text.strip_prefix('-') {
         (true, rest)
     } else {
         (false, text.strip_prefix('+').unwrap_or(text))
     };
-    let (radix, digits) = if let Some(rest) = digits
-        .strip_prefix("0x")
-        .or_else(|| digits.strip_prefix("0X"))
-    {
-        (16, rest)
-    } else if digits.starts_with('0') {
-        (8, digits)
-    } else {
-        (10, digits)
+    let (radix, digits) = match radix {
+        Some(radix) => (radix, digits),
+        None => {
+            if let Some(rest) = digits
+                .strip_prefix("0x")
+                .or_else(|| digits.strip_prefix("0X"))
+            {
+                (16, rest)
+            } else if digits.starts_with('0') {
+                (8, digits)
+            } else {
+                (10, digits)
+            }
+        }
     };
     if digits.starts_with(['+', '-']) {
         return None;
