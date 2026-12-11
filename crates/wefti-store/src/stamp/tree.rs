@@ -143,6 +143,75 @@ pub(super) fn root_link_target_digest(target: &Path) -> Digest {
     key.finish()
 }
 
+/// The maximum number of immediate entries in a [`TreePolicy::Flat`] listing.
+const MAX_FLAT_ENTRIES: usize = 65_536;
+
+/// Hash the immediate entries of the search directory `root`. This is the
+/// digest of a [`TreePolicy::Flat`] stamp.
+///
+/// The digest records the link target of `root` if `root` is a link, the
+/// canonical root, and the name and kind of each entry. For each link entry,
+/// it also records the link target and the canonical path and kind of the
+/// destination, or that the destination is missing. The listing does not go
+/// below child directories. All reads bypass host caches.
+///
+/// # Errors
+///
+/// Return an error if `root` is not a readable directory, if it has more than
+/// 65,536 entries, if an entry name is not one path component, or if a link
+/// destination cannot be read for a reason other than a missing path.
+pub fn flat_tree_listing_digest(host: &dyn Host, root: &Path) -> HostResult<Digest> {
+    let mut key = KeyHasher::new(Domain::BlobV1);
+    key.field(0, b"flat-tree-listing");
+    if host.metadata_fresh(root, Follow::No)?.kind == FileKind::Symlink {
+        key.field(1, host.read_link(root)?.as_os_str().as_encoded_bytes());
+    }
+    let canonical = host.canonicalize_fresh(root)?;
+    key.field(2, canonical.as_os_str().as_encoded_bytes());
+    let (mut entries, truncated) = host.read_dir_bounded(&canonical, MAX_FLAT_ENTRIES)?;
+    if truncated {
+        return Err(HostError::unsupported(
+            "Search directory exceeds the listing limit.",
+        ));
+    }
+    entries.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+    for entry in entries {
+        let name = wefti_host::path::to_native(&entry.name);
+        if !matches!(name.components().next(), Some(Component::Normal(_)))
+            || name.components().count() != 1
+        {
+            return Err(HostError::unsupported("Invalid search directory entry."));
+        }
+        key.field(3, &entry.name);
+        key.field(4, flat_kind(entry.kind).as_bytes());
+        if entry.kind != FileKind::Symlink {
+            continue;
+        }
+        let path = canonical.join(&name);
+        key.field(5, host.read_link(&path)?.as_os_str().as_encoded_bytes());
+        match host.metadata_fresh(&path, Follow::Yes) {
+            Ok(stat) => {
+                let resolved = host.canonicalize_fresh(&path)?;
+                key.field(6, resolved.as_os_str().as_encoded_bytes());
+                key.field(7, flat_kind(stat.kind).as_bytes());
+            }
+            Err(error) if error.kind == ErrorKind::NotFound => key.field(7, b"missing"),
+            Err(error) => return Err(error),
+        }
+    }
+    Ok(key.finish())
+}
+
+/// Name a file kind in a [`TreePolicy::Flat`] digest.
+fn flat_kind(kind: FileKind) -> &'static str {
+    match kind {
+        FileKind::File => "file",
+        FileKind::Dir => "dir",
+        FileKind::Symlink => "link",
+        FileKind::Other => "other",
+    }
+}
+
 /// Hash a bounded SDK search graph, including directory links and dangling links.
 ///
 /// Visit each canonical directory once. Reject inaccessible paths and graphs
@@ -1125,6 +1194,98 @@ mod exclusion_tests {
             TreePolicy::root_link_target_digest(Path::new("MacOSX26.5.sdk")),
             memo.root_link_digest(&host, &alias)?
         );
+        Ok(())
+    }
+
+    fn flat_stamp(host: &dyn Host, root: &Path) -> HostResult<InputStamp> {
+        Ok(InputStamp::TreeListing {
+            digest: flat_tree_listing_digest(host, root)?,
+            path: root.to_path_buf(),
+            policy: TreePolicy::Flat,
+        })
+    }
+
+    fn hits(host: &dyn Host, stamp: &InputStamp) -> bool {
+        let memo = TraceMemo::default();
+        let with_memo = memo.verify(host, std::slice::from_ref(stamp)) == VerifyOutcome::Hit;
+        let without_memo = verify_trace(host, std::slice::from_ref(stamp)) == VerifyOutcome::Hit;
+        assert_eq!(with_memo, without_memo);
+        with_memo
+    }
+
+    #[test]
+    fn flat_stamps_round_trip_and_follow_immediate_entries() -> TestResult {
+        let host = PureHost::default();
+        let root = Path::new("/lib");
+        host.create_dir_all(&root.join("x86_64-linux-gnu"))?;
+        host.seed_file(&root.join("libc.so"), b"")?;
+        host.symlink(Path::new("libfoo.so.1"), &root.join("libfoo.so"))?;
+        let stamp = flat_stamp(&host, root)?;
+        let encoded = stamp.to_json();
+        assert_eq!(InputStamp::from_json(&encoded)?, stamp);
+        assert_eq!(
+            TreePolicy::Flat.to_json(),
+            wefti_json::Value::string("Flat")
+        );
+        assert!(!TreePolicy::Flat.covers(root, &root.join("libc.so")));
+        assert_ne!(
+            flat_tree_listing_digest(&host, root)?,
+            tree_listing_digest(&host, root)?
+        );
+        assert!(hits(&host, &stamp));
+
+        // Changes below a child directory do not change the flat listing.
+        let child = root.join("x86_64-linux-gnu");
+        host.seed_file(&child.join("libm.so"), b"")?;
+        host.create_dir_all(&child.join("deeper/still"))?;
+        host.seed_file(&child.join("deeper/still/libz.a"), b"")?;
+        assert!(hits(&host, &stamp));
+
+        // A dangling link that becomes valid changes the listing.
+        host.seed_file(&root.join("libfoo.so.1"), b"")?;
+        assert!(!hits(&host, &stamp));
+        host.remove_file(&root.join("libfoo.so.1"))?;
+        assert!(hits(&host, &stamp));
+        host.create_dir_all(&root.join("libfoo.so.1"))?;
+        assert!(!hits(&host, &stamp));
+        host.remove_dir_all(&root.join("libfoo.so.1"))?;
+        assert!(hits(&host, &stamp));
+
+        // A new regular child changes the listing.
+        host.seed_file(&root.join("libnew.so"), b"")?;
+        assert!(!hits(&host, &stamp));
+        Ok(())
+    }
+
+    #[test]
+    fn flat_stamps_record_the_root_link_and_link_destinations() -> TestResult {
+        let host = PureHost::default();
+        host.create_dir_all(Path::new("/usr/lib/a"))?;
+        host.create_dir_all(Path::new("/usr/lib/b"))?;
+        host.seed_file(Path::new("/usr/lib/a/crt1.o"), b"")?;
+        host.seed_file(Path::new("/usr/lib/b/crt1.o"), b"")?;
+        let alias = Path::new("/lib");
+        host.symlink(Path::new("usr/lib/a"), alias)?;
+        let stamp = flat_stamp(&host, alias)?;
+        assert_ne!(
+            flat_tree_listing_digest(&host, alias)?,
+            flat_tree_listing_digest(&host, Path::new("/usr/lib/a"))?
+        );
+        assert!(hits(&host, &stamp));
+        host.remove_file(alias)?;
+        host.symlink(Path::new("usr/lib/b"), alias)?;
+        assert!(!hits(&host, &stamp));
+
+        // A link that points to another destination with the same kind
+        // changes the listing.
+        let root = Path::new("/usr/lib/a");
+        host.symlink(Path::new("/usr/lib/a/crt1.o"), &root.join("crt.o"))?;
+        let stamp = flat_stamp(&host, root)?;
+        host.remove_file(&root.join("crt.o"))?;
+        host.symlink(Path::new("/usr/lib/b/crt1.o"), &root.join("crt.o"))?;
+        assert!(!hits(&host, &stamp));
+        assert!(flat_tree_listing_digest(&host, Path::new("/missing")).is_err());
+        assert!(flat_tree_listing_digest(&host, Path::new("/usr/lib/a/crt1.o")).is_err());
         Ok(())
     }
 

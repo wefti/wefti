@@ -4,7 +4,7 @@ mod persistent_sdk;
 mod sdk_tests;
 mod tree;
 
-pub use tree::{sdk_tree_listing_digest, tree_listing_digest};
+pub use tree::{flat_tree_listing_digest, sdk_tree_listing_digest, tree_listing_digest};
 
 use std::cell::Cell;
 use std::collections::BTreeMap;
@@ -115,6 +115,11 @@ pub enum TreePolicy {
     /// Use it only for private subtrees that the computation key already binds,
     /// such as the scratch directory of a probe.
     Excluding(Vec<PathBuf>),
+    /// Hash only the immediate entries of the directory, from
+    /// [`flat_tree_listing_digest`]. Do not list below child directories.
+    ///
+    /// This stamp is a search stamp. It covers no file.
+    Flat,
 }
 
 impl TreePolicy {
@@ -124,8 +129,8 @@ impl TreePolicy {
 
     /// Return whether a listing with this policy covers `file` below `root`.
     ///
-    /// A [`Self::RootLink`] stamp covers no file. An [`Self::Excluding`] stamp
-    /// does not cover files in its excluded subtrees.
+    /// A [`Self::RootLink`] or [`Self::Flat`] stamp covers no file. An
+    /// [`Self::Excluding`] stamp does not cover files in its excluded subtrees.
     ///
     /// The test compares path components and does not touch the file system.
     /// Thus callers must pass canonical paths. A `..` component in `root`, in
@@ -140,7 +145,7 @@ impl TreePolicy {
             });
         match self {
             Self::Ordinary | Self::Sdk => below_root,
-            Self::RootLink => false,
+            Self::RootLink | Self::Flat => false,
             Self::Excluding(excluded) => {
                 below_root
                     && !excluded.iter().any(|path| has_parent_dir(path))
@@ -171,6 +176,7 @@ impl ToJson for TreePolicy {
             Self::Ordinary => Value::string("Ordinary"),
             Self::Sdk => Value::string("Sdk"),
             Self::RootLink => Value::string("RootLink"),
+            Self::Flat => Value::string("Flat"),
             Self::Excluding(paths) => Value::object_from([(
                 "Excluding",
                 Value::Array(paths.iter().map(|path| path_to_json(path)).collect()),
@@ -197,6 +203,7 @@ impl FromJson for TreePolicy {
             "Ordinary" => Ok(Self::Ordinary),
             "Sdk" => Ok(Self::Sdk),
             "RootLink" => Ok(Self::RootLink),
+            "Flat" => Ok(Self::Flat),
             other => Err(FieldError::invalid(format!(
                 "unknown tree policy '{other}'"
             ))),
@@ -1877,6 +1884,11 @@ fn matches_input(host: &dyn Host, input: &InputStamp, memo: Option<&TraceMemo>) 
                     |memo| memo.sdk_digest(host, path),
                 ),
                 TreePolicy::RootLink => tree::root_link_digest(host, path),
+                // Always read again. A memo keeps no flat listing.
+                TreePolicy::Flat => flat_tree_listing_digest(
+                    memo.and_then(|memo| memo.live.as_deref()).unwrap_or(host),
+                    path,
+                ),
                 TreePolicy::Excluding(exclude) => memo.map_or_else(
                     || tree::ordinary_tree(host, path, exclude).map(|(digest, _)| digest),
                     |memo| memo.tree_digest_excluding(host, path, exclude),
