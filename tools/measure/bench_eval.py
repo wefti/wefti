@@ -906,7 +906,6 @@ def main() -> int:
         rows = []
         for bench in benches:
             row = {"name": bench.name, "category": bench.category, "notes": bench.notes}
-            # Alternate the first tool from one benchmark to the next too.
             order = ("oracle", "wefti") if len(rows) % 2 == 0 else ("wefti", "oracle")
             results = run_bench(bench, contexts, order, args.runs, args.warmup, args.timeout, method)
             for tool, result in results.items():

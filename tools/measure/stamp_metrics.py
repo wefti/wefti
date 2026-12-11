@@ -78,7 +78,6 @@ EXPECTED_KEYS = frozenset({
     "known_parity_gaps",
 })
 
-# Keys of optional dashboard tracks. A document can leave them out.
 OPTIONAL_KEYS = frozenset({"unseen_holdout_v2"})
 
 MARKER_RE = re.compile(r"<!--\s*METRIC:([a-z0-9_]+)\s*-->(.*?)<!--\s*/METRIC\s*-->", re.DOTALL)

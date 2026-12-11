@@ -555,12 +555,11 @@ class VerifyReleaseReceiptsTests(unittest.TestCase):
         self.assertNotIn(secret_org, serialized)
         self.assertNotIn(secret_repo, serialized)
 
-    def holdout(self, passed: int, eligible: int, ineligible: int, **fields) -> dict:
-        """Return an unseen_eval.py receipt. Each ineligible repository is an oracle failure."""
+    def holdout(self, passed: int, eligible: int, oracle_red: int, **fields) -> dict:
         return {
             "release_commit": COMMIT_OK, "binary_sha256": BINARY_OK, **fields.pop("header", {}),
             "holdout": {"pass_rates": {"L1": {"passed": passed, "eligible": eligible}},
-                        "failure_categories": {"configure": eligible - passed, "oracle-red": ineligible},
+                        "failure_categories": {"configure": eligible - passed, "oracle-red": oracle_red},
                         **fields},
         }
 

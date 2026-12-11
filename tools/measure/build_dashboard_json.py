@@ -112,7 +112,6 @@ HOLDOUT_FAILURE_CATEGORIES = frozenset({
     "oracle-timeout", "oracle-unstable", "other", "policy", "source", "timeout",
     "unknown-command",
 })
-# The fixed labels of unseen_eval.py ORACLE_RED_REASONS.
 HOLDOUT_ORACLE_RED_REASONS = frozenset({
     "cmake-minimum-removed", "missing-compiler", "missing-package", "missing-source",
     "configure-error", "crash", "dry-run", "other",
@@ -1333,7 +1332,6 @@ def parse_holdout(report, gate):
         oracle_red_reasons = sanitize_labels(payload["oracle_red_reasons"], HOLDOUT_ORACLE_RED_REASONS,
                                              "oracle_red_reasons")
 
-    # Each repository either passes or has one failure category.
     if "projects_total" in payload:
         projects_total = count(payload["projects_total"])
     elif failure_categories is not None:
@@ -1371,7 +1369,6 @@ def holdout_track(tracks, name):
 
 
 def merge_holdout(tracks, name, path, identity=(None, None, False)):
-    # Publish only numeric metrics and fixed public labels so no repo names or URLs can leak.
     gate = HOLDOUT_GATES[name]
     report = read_report(path, identity)
     try:
@@ -1380,7 +1377,6 @@ def merge_holdout(tracks, name, path, identity=(None, None, False)):
         raise ValueError("The holdout report must contain valid aggregate and category counts.") from None
     track = holdout_track(tracks, name)
     for row in track["categories"]:
-        # The evaluator leaves out a category with too few repositories. Its row is pending.
         row.update(result.categories.get(row["category"], PENDING_HOLDOUT_ROW))
     for key, value in (("levelPassRates", result.level_rates), ("failureCategories", result.failure_categories),
                        ("oracleRedReasons", result.oracle_red_reasons)):

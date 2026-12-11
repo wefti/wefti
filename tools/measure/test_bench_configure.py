@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Test the timed and untimed environments of tools/measure/bench_configure.py."""
 
 from __future__ import annotations
 

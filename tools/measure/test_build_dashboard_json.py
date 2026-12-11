@@ -393,26 +393,24 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn(name, serialized)
         self.assertNotIn(url, serialized)
 
-    def holdout_report(self, name, passed, eligible, ineligible, **fields):
-        """Write an unseen_eval.py report. Each ineligible repository is an oracle failure."""
+    def holdout_report(self, name, passed, eligible, oracle_red, **fields):
         return self.report(name, {**fields.pop("header", {}), "holdout": {
             "pass_rates": {"L1": {"passed": eligible, "eligible": eligible},
                            "L2": {"passed": passed, "eligible": eligible}},
-            "failure_categories": {"generator": eligible - passed, "oracle-red": ineligible}, **fields}})
+            "failure_categories": {"generator": eligible - passed, "oracle-red": oracle_red}, **fields}})
 
     def test_holdout_gate_counts_repositories_and_eligible_repositories_separately(self):
         cases = (
-            # 77 of 240 repositories are eligible. The old gate needed 240 eligible repositories.
             (76, 77, 163, "pass"), (72, 77, 163, "fail"),
             (60, 60, 180, "pass"), (59, 59, 181, "fail"),
             (228, 240, 0, "pass"), (230, 230, 9, "fail"),
         )
-        for passed, eligible, ineligible, status in cases:
-            with self.subTest(passed=passed, eligible=eligible, ineligible=ineligible):
-                path = self.holdout_report("holdout.json", passed, eligible, ineligible)
+        for passed, eligible, oracle_red, status in cases:
+            with self.subTest(passed=passed, eligible=eligible, oracle_red=oracle_red):
+                path = self.holdout_report("holdout.json", passed, eligible, oracle_red)
                 track = self.build("--unseen-holdout", path)["tracks"]["unseenHoldout"]
                 self.assertEqual((track["projectsTotal"], track["reposTotal"], track["reposPassed"], track["status"]),
-                                 (eligible + ineligible, eligible, passed, status))
+                                 (eligible + oracle_red, eligible, passed, status))
 
     def test_holdout_v2_has_its_own_track_and_gate(self):
         labels = builder.HOLDOUT_CATEGORIES
@@ -780,7 +778,6 @@ class DashboardTests(unittest.TestCase):
         track = self.build("--holdout", path)["tracks"]["unseenHoldout"]
         self.assertTrue(track["sealed"])
         # 2 failed at L1 + 2 failed at L2 = 4 failed; 235 passed L2 -> 235 / 239 eligible across L1+L2.
-        # The 235 passes and the 9 failures make 244 repositories.
         self.assertEqual((track["reposPassed"], track["reposTotal"], track["projectsTotal"], track["status"]),
                          (235, 239, 244, "pass"))
         self.assertEqual(track["passRate"], round(100 * 235 / 239, 2))

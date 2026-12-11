@@ -82,7 +82,6 @@ HOLDOUT_FORBIDDEN_KEYS = frozenset({
     "repo_name", "repo_names", "repository_name", "repository_names",
     "url", "urls", "git_url", "clone_url", "github",
 })
-# The keys of these objects must be fixed public labels.
 HOLDOUT_LABEL_KEYS = {
     "failure_categories": builder.HOLDOUT_FAILURE_CATEGORIES,
     "failureCategories": builder.HOLDOUT_FAILURE_CATEGORIES,
@@ -1942,7 +1941,6 @@ REQUIRED_RECEIPTS: tuple[ReceiptSpec, ...] = (
     ReceiptSpec("dist", "track6-ux-packaging", check_dist),
     ReceiptSpec("ci_jobs", "track6-ux-packaging", check_ci_jobs),
 )
-# Each optional receipt gets its full check when the manifest contains it.
 OPTIONAL_RECEIPTS: tuple[ReceiptSpec, ...] = (
     ReceiptSpec("unseen_holdout_v2", "track2-ecosystem", check_unseen_holdout_v2),
 )
@@ -2318,7 +2316,6 @@ def _verify_receipt_entries(
         check_identity(record, expected_commit, expected_binary, findings)
         spec.validator(record, findings)
 
-    # Validate identity on every other receipt, and run the check of a known optional receipt.
     required_keys = {spec.key for spec in REQUIRED_RECEIPTS}
     optional = {spec.key: spec for spec in OPTIONAL_RECEIPTS}
     for extra_key in sorted(set(entries) - required_keys):

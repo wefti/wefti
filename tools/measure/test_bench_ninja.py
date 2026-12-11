@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Test the plan and build tree checks of tools/measure/bench_ninja.py."""
 
 from __future__ import annotations
 
