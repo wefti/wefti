@@ -404,6 +404,42 @@ fn path_tab_completion_uses_driver_list_dir() {
 }
 
 #[test]
+fn string_edit_replaces_the_value_unless_a_cancelled_edit_changed_it() {
+    // Each key script and the A_STR value that `ccmake` 4.5.1 stores for it.
+    let cases: [(&[&[u8]], &str); 4] = [
+        (&[b"\rxyz\rcq"], "xyz"),
+        (&[b"\rX\x1b", b"\rY\rcq"], "Yhello"),
+        (&[b"\r\x1b", b"\rY\rcq"], "Y"),
+        (&[b"\rX\x1b", b"jk\rY\rcq"], "Y"),
+    ];
+    for (chunks, expected) in cases {
+        let mut term = ScriptedTerminal::new(80, 24);
+        for chunk in chunks {
+            term.push_bytes(chunk);
+            term.push_tick();
+        }
+        let mut driver = FakeDriver::new(CacheSnapshot {
+            entries: vec![
+                snapshot_entry("A_STR", CacheType::String, "hello", "", false, vec![]),
+                snapshot_entry("B_STR", CacheType::String, "world", "", false, vec![]),
+            ],
+        });
+        let mut stderr = Vec::new();
+
+        assert_eq!(run(&mut term, &mut driver, &mut stderr), 0);
+        assert_eq!(
+            driver.configure_calls,
+            vec![vec![EntryEdit::Set {
+                name: BString::from("A_STR"),
+                ty: CacheType::String,
+                value: BString::from(expected),
+            }]],
+            "{chunks:?}"
+        );
+    }
+}
+
+#[test]
 fn edits_that_did_not_reach_the_cache_stay_queued() {
     let mut term = ScriptedTerminal::new(80, 24);
     term.push_bytes(b"\rcecq");

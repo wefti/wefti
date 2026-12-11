@@ -53,6 +53,10 @@ pub struct App {
     last_search: String,
     log_lines: Vec<LogLine>,
     mode: Mode,
+    /// Whether the user cancelled an edit of the selected entry after a change.
+    /// `ccmake` then inserts the first character of the next edit instead of
+    /// replacing the value with it.
+    cancelled_change: bool,
 }
 
 impl App {
@@ -66,6 +70,7 @@ impl App {
             last_search: String::new(),
             log_lines: Vec::new(),
             mode: Mode::Browse,
+            cancelled_change: false,
         }
     }
 
@@ -109,6 +114,7 @@ impl App {
         let failed = report.exit_code != 0;
         let explicit_new = report.new_entries;
         self.log_lines = report.lines;
+        self.cancelled_change = false;
         if !report.edits_pending {
             self.cache.clear_pending_edits();
         }
@@ -163,12 +169,22 @@ impl App {
             };
         }
 
-        match &mut self.mode {
-            Mode::Browse => self.handle_browse(key, rows),
+        let selected = self.selected;
+        let effect = match &mut self.mode {
+            Mode::Browse => {
+                if matches!(key, Key::Char('t' | 'd')) {
+                    self.cancelled_change = false;
+                }
+                self.handle_browse(key, rows)
+            }
             Mode::Edit(_) => self.handle_edit(key),
             Mode::Search { .. } => self.handle_search(key),
             Mode::Log { .. } => self.handle_log(key, cols, rows),
+        };
+        if self.selected != selected {
+            self.cancelled_change = false;
         }
+        effect
     }
 
     fn handle_browse(&mut self, key: Key, rows: u16) -> Effect {
@@ -341,8 +357,16 @@ impl App {
             self.ok_to_generate = false;
             return Effect::InvalidateAndRedraw;
         }
-        self.mode = Mode::Edit(TextEditWidget::new(entry.ty, entry.value.as_slice()));
+        self.start_edit(&entry);
         Effect::Redraw
+    }
+
+    fn start_edit(&mut self, entry: &crate::model::ViewEntry) {
+        self.mode = Mode::Edit(TextEditWidget::new(
+            entry.ty,
+            entry.value.as_slice(),
+            self.cancelled_change,
+        ));
     }
 
     fn activate_bool_only(&mut self) -> Effect {
@@ -364,7 +388,7 @@ impl App {
             return Effect::None;
         };
         if entry.strings.is_empty() && entry.ty != CacheType::Bool {
-            self.mode = Mode::Edit(TextEditWidget::new(entry.ty, entry.value.as_slice()));
+            self.start_edit(&entry);
             Effect::Redraw
         } else {
             Effect::None
@@ -386,8 +410,8 @@ impl App {
     }
 
     fn handle_edit(&mut self, key: Key) -> Effect {
-        let action = match &mut self.mode {
-            Mode::Edit(widget) => widget.handle_key(key),
+        let (action, changed) = match &mut self.mode {
+            Mode::Edit(widget) => (widget.handle_key(key), widget.changed()),
             _ => return Effect::None,
         };
         match action {
@@ -396,6 +420,7 @@ impl App {
             EditAction::RequestCompletion { dir } => Effect::CompletePath { dir },
             EditAction::Commit(value) => {
                 self.mode = Mode::Browse;
+                self.cancelled_change = false;
                 if self.cache.set_visible_value(self.selected, value) {
                     self.ok_to_generate = false;
                     Effect::InvalidateAndRedraw
@@ -405,6 +430,7 @@ impl App {
             }
             EditAction::Cancel => {
                 self.mode = Mode::Browse;
+                self.cancelled_change = changed;
                 Effect::Redraw
             }
             EditAction::Quit => Effect::Quit(0),

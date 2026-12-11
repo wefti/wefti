@@ -72,23 +72,35 @@ pub struct TextEditWidget {
     completion: Option<CompletionState>,
     pending_leaf: BString,
     pending_prefix: BString,
+    changed: bool,
 }
 
 impl TextEditWidget {
-    /// Construct an editor initialized with `initial` and cursor placed at the end.
+    /// Construct an editor for `initial` with the cursor at the start.
+    ///
+    /// Until the value changes, a character typed at the start replaces the
+    /// whole value, as in `ccmake`. Set `changed` when a cancelled edit of the
+    /// same entry already changed the value: `ccmake` then inserts the
+    /// character.
     #[must_use]
-    pub fn new(ty: CacheType, initial: &[u8]) -> Self {
+    pub fn new(ty: CacheType, initial: &[u8], changed: bool) -> Self {
         let len = initial.len().min(MAX_VALUE_BYTES);
         let buf = initial.get(..len).unwrap_or_default().to_vec();
-        let cursor = buf.len();
         Self {
             ty,
             buf,
-            cursor,
+            cursor: 0,
             completion: None,
             pending_leaf: BString::default(),
             pending_prefix: BString::default(),
+            changed,
         }
+    }
+
+    /// Whether the value changed in this edit or in the cancelled edit before it.
+    #[must_use]
+    pub const fn changed(&self) -> bool {
+        self.changed
     }
 
     /// Current edited buffer bytes.
@@ -142,6 +154,7 @@ impl TextEditWidget {
             Key::Backspace => {
                 self.completion = None;
                 if self.delete_prev() {
+                    self.changed = true;
                     EditAction::Redraw
                 } else {
                     EditAction::None
@@ -150,6 +163,7 @@ impl TextEditWidget {
             Key::Delete | Key::Ctrl(b'd') => {
                 self.completion = None;
                 if self.delete_at_cursor() {
+                    self.changed = true;
                     EditAction::Redraw
                 } else {
                     EditAction::None
@@ -159,6 +173,7 @@ impl TextEditWidget {
                 self.completion = None;
                 if self.cursor < self.buf.len() {
                     self.buf.truncate(self.cursor);
+                    self.changed = true;
                     EditAction::Redraw
                 } else {
                     EditAction::None
@@ -239,18 +254,23 @@ impl TextEditWidget {
         if next.len() <= MAX_VALUE_BYTES {
             self.buf = next;
             self.cursor = self.buf.len();
+            self.changed = true;
         }
     }
 
     fn insert_char(&mut self, ch: char) -> bool {
         let mut encoded = [0u8; 4];
         let bytes = ch.encode_utf8(&mut encoded).as_bytes();
+        if !self.changed && self.cursor == 0 {
+            self.buf.clear();
+        }
         if self.buf.len().saturating_add(bytes.len()) > MAX_VALUE_BYTES {
             return false;
         }
         let pos = self.cursor.min(self.buf.len());
         self.buf.splice(pos..pos, bytes.iter().copied());
         self.cursor = pos.saturating_add(bytes.len());
+        self.changed = true;
         true
     }
 
@@ -371,8 +391,48 @@ mod tests {
     }
 
     #[test]
+    fn first_character_at_the_start_replaces_an_unchanged_value() {
+        // Each key script and the value that `ccmake` 4.5.1 stores for it.
+        let cases: &[(&[Key], bool, &[u8])] = &[
+            (&[Key::Char('x'), Key::Char('y')], false, b"xy"),
+            (&[Key::Left, Key::Char('X')], false, b"X"),
+            (&[Key::End, Key::Home, Key::Char('X')], false, b"X"),
+            (&[Key::Ctrl(b'a'), Key::Char('X')], false, b"X"),
+            (&[Key::Backspace, Key::Char('X')], false, b"X"),
+            (&[Key::End, Key::Char('X')], false, b"helloX"),
+            (&[Key::Right, Key::Char('X')], false, b"hXello"),
+            (&[Key::Delete], false, b"ello"),
+            (
+                &[Key::Right, Key::Backspace, Key::Home, Key::Char('X')],
+                false,
+                b"Xello",
+            ),
+            (&[Key::Ctrl(b'k')], false, b""),
+            (
+                &[Key::Right, Key::Ctrl(b'k'), Key::Home, Key::Char('X')],
+                false,
+                b"Xh",
+            ),
+            (&[Key::Char('x'), Key::Left, Key::Char('y')], false, b"yx"),
+            (&[Key::Char('Y')], true, b"Yhello"),
+        ];
+        for &(keys, changed, expected) in cases {
+            let mut w = TextEditWidget::new(CacheType::String, b"hello", changed);
+            for &key in keys {
+                w.handle_key(key);
+            }
+            assert_eq!(
+                w.handle_key(Key::Enter),
+                EditAction::Commit(expected.into()),
+                "{keys:?}"
+            );
+        }
+    }
+
+    #[test]
     fn text_edit_supports_navigation_editing_and_64kib_cap() {
-        let mut w = TextEditWidget::new(CacheType::String, b"abc");
+        let mut w = TextEditWidget::new(CacheType::String, b"abc", true);
+        assert_eq!(w.handle_key(Key::End), EditAction::Redraw);
         assert_eq!(w.handle_key(Key::Left), EditAction::Redraw);
         assert_eq!(w.handle_key(Key::Char('X')), EditAction::Redraw);
         assert_eq!(w.buffer(), b"abXc");
@@ -385,15 +445,16 @@ mod tests {
         assert_eq!(w.handle_key(Key::Enter), EditAction::Commit("bX".into()));
 
         let big = vec![b'a'; MAX_VALUE_BYTES];
-        let mut capped = TextEditWidget::new(CacheType::String, &big);
+        let mut capped = TextEditWidget::new(CacheType::String, &big, false);
         assert_eq!(capped.buffer().len(), MAX_VALUE_BYTES);
+        assert_eq!(capped.handle_key(Key::End), EditAction::Redraw);
         assert_eq!(capped.handle_key(Key::Char('z')), EditAction::None);
         assert_eq!(capped.buffer().len(), MAX_VALUE_BYTES);
     }
 
     #[test]
     fn path_tab_completion_cycles_sorted_candidates() {
-        let mut w = TextEditWidget::new(CacheType::Filepath, b"/tmp/fo");
+        let mut w = TextEditWidget::new(CacheType::Filepath, b"/tmp/fo", false);
         assert_eq!(
             w.handle_key(Key::Tab),
             EditAction::RequestCompletion {
