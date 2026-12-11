@@ -202,6 +202,7 @@ struct Recorder {
     budget: DryRunBudget,
     max_value_bytes: usize,
     reenter: bool,
+    first_only: bool,
     events: Mutex<Vec<Event>>,
 }
 
@@ -213,6 +214,7 @@ impl Recorder {
             budget: DryRunBudget::default(),
             max_value_bytes: wefti_base::Limits::default().max_value_bytes,
             reenter: false,
+            first_only: false,
             events: Mutex::new(Vec::new()),
         }
     }
@@ -227,6 +229,9 @@ impl Recorder {
 
 impl ProbeCallReturnHook for Recorder {
     fn probe_call_returned(&self, cx: &mut Cx<'_>, frame: &CallSiteFrame) {
+        if self.first_only && self.events.lock().is_ok_and(|events| !events.is_empty()) {
+            return;
+        }
         let callee = frame
             .command()
             .map(|cmd| String::from_utf8_lossy(&cmd.name).into_owned())
@@ -759,7 +764,11 @@ fn zip_lists_with_many_unset_slots_use_the_iteration_byte_budget() -> TestResult
         items = vec!["i"; 2000].join(";")
     );
     host.seed_file(&PathBuf::from("/work/script.cmake"), script.as_bytes())?;
-    let recorder = Arc::new(Recorder::new(&host));
+    // Only the first continuation has all 1999 remaining iterations.
+    let recorder = Arc::new(Recorder {
+        first_only: true,
+        ..Recorder::new(&host)
+    });
     let mut interp = Interp::new(config(&host), register);
     interp.set_probe_call_return_hook(Some(recorder.clone()));
     let _ = interp.run_script(&PathBuf::from("/work/script.cmake"));
