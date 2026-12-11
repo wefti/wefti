@@ -39,7 +39,7 @@ pub(crate) struct ResultLine {
     pub(crate) exit_code: Option<i32>,
     pub(crate) timeout_signal: Option<wefti_host::TimeoutSignal>,
     pub(crate) skip_reason: Option<SkipReason>,
-    pub(crate) regex_reason: Option<String>,
+    pub(crate) regex_reason: Option<Box<str>>,
     pub(crate) snippet: Option<Box<std::path::PathBuf>>,
     /// The reason that the result line shows after `***Failed`.
     pub(crate) failure_reason: Option<FailureReason>,
@@ -544,7 +544,7 @@ fn exited(test: &PlannedTest, code: i32, output: &[u8]) -> ResultLine {
                 .map(|value| format!("{value}\n"))
                 .collect::<String>()
         };
-        format!("{message} Regex=[{patterns}]")
+        format!("{message} Regex=[{patterns}]").into_boxed_str()
     };
     let result = (|| {
         if let Some(index) = first_match(skip, output)? {
