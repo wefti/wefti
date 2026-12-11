@@ -869,7 +869,9 @@ impl<'a> ConfigureSession<'a> {
         let project = cx.project();
         project.generator = GeneratorKind::from_name(&generator);
         project.generator_spec = spec.clone();
-        cache_setup::initialize_cache_editor(cx, host);
+        if !project.generator.is_some_and(GeneratorKind::is_ninja) {
+            cache_setup::initialize_cache_editor(cx, host);
+        }
         Ok((generator, spec))
     }
 
@@ -1025,6 +1027,15 @@ impl<'a> ConfigureSession<'a> {
         } else {
             result.exit_code
         };
+        // Ninja first adds the editor to the cache after the listfiles run.
+        if interp
+            .cx()
+            .project()
+            .generator
+            .is_some_and(GeneratorKind::is_ninja)
+        {
+            cache_setup::initialize_cache_editor(&mut interp.cx(), host);
+        }
         let directories = interp.cx().project().dirs().count();
         cache::insert_internal(
             interp.cx().cache(),

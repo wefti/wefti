@@ -1332,7 +1332,10 @@ fn cmake_edit_command_and_ninja_edit_cache_use_sibling_ccmake() -> HostResult<()
     }
     host.seed_file(
         Path::new("/work/CMakeLists.txt"),
-        b"cmake_minimum_required(VERSION 4.5)\nproject(EditCmd NONE)\n",
+        br#"cmake_minimum_required(VERSION 4.5)
+project(EditCmd NONE)
+message(STATUS "editor=[${CMAKE_EDIT_COMMAND}]")
+"#,
     )?;
 
     let args = ["/pkg/bin/cmake", "-S", ".", "-B", "out", "-G", "Ninja"].map(BString::from);
@@ -1343,6 +1346,11 @@ fn cmake_edit_command_and_ninja_edit_cache_use_sibling_ccmake() -> HostResult<()
         host.stream_bytes(Stream::Stderr)
     );
 
+    assert!(
+        host.stream_bytes(Stream::Stdout)
+            .to_string()
+            .contains("editor=[]")
+    );
     let cache = BString::from(host.read(
         Path::new("/work/out/CMakeCache.txt"),
         ReadRange::All { limit: 1 << 20 },
@@ -1351,6 +1359,12 @@ fn cmake_edit_command_and_ninja_edit_cache_use_sibling_ccmake() -> HostResult<()
     assert!(
         cache_text.contains("CMAKE_EDIT_COMMAND:INTERNAL=/pkg/bin/ccmake\n"),
         "{cache_text}"
+    );
+    assert_eq!(crate::run(&args, host.clone()), 0);
+    assert!(
+        host.stream_bytes(Stream::Stdout)
+            .to_string()
+            .contains("editor=[/pkg/bin/ccmake]")
     );
 
     let ninja = BString::from(host.read(
