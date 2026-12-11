@@ -349,7 +349,10 @@ mod tests {
         for args in [&[][..], &["--failed"], &["--watch"], &["out"]] {
             assert_eq!(run(None, &argv(args), host.clone()), 1, "{args:?}");
         }
-        let stderr = host.stream_bytes(Stream::Stderr).to_string();
+        let stderr = host
+            .stream_bytes(Stream::Stderr)
+            .to_string()
+            .replace('\\', "/");
         assert!(
             stderr.contains("wefti test: /work has no CTestTestfile.cmake."),
             "{stderr}"

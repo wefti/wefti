@@ -397,10 +397,7 @@ fn build_directory_request_reports_the_discovered_directory() {
         object(&[("uri", Value::string(file_uri("CMakeLists.txt")))]),
     );
     let expected = Path::new(ROOT).join("out/build").join("debug");
-    assert_eq!(
-        text(get(&result, "buildDirectory")),
-        expected.to_string_lossy()
-    );
+    assert_eq!(Path::new(text(get(&result, "buildDirectory"))), expected);
 }
 
 #[test]

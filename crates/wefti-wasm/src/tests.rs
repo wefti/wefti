@@ -480,7 +480,12 @@ fn file_generate_outputs_are_written_and_returned() -> TestResult {
         "{}",
         diag_text(&response)
     );
-    assert_eq!(generated_file(&response, "info.txt"), Some("app Debug\n"));
+    let expected = if cfg!(windows) {
+        "app Debug\r\n"
+    } else {
+        "app Debug\n"
+    };
+    assert_eq!(generated_file(&response, "info.txt"), Some(expected));
     assert_eq!(generated_file(&response, "raw.bin"), Some("a\u{fffd}b"));
     Ok(())
 }
