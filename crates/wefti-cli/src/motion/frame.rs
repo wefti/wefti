@@ -361,6 +361,7 @@ impl Frame<'_> {
                     &PERCH.proud
                 };
                 canvas.sprite(bird, home.0, home.1);
+                hatchling(canvas, index);
                 canvas.put(14, 1, '✦', Role::Glow, Role::Clear);
                 canvas.put(
                     16,
@@ -403,6 +404,36 @@ impl Frame<'_> {
             }
         } else {
             at_home(canvas, home, tick);
+        }
+    }
+}
+
+fn hatchling(canvas: &mut Canvas, index: usize) {
+    let row = if index == 0 { 10 } else { 9 };
+    let tuft = if index == 1 {
+        "▗▄▟▄▖"
+    } else {
+        "▗▄▆▄▖"
+    };
+    for (x, glyph) in tuft.chars().enumerate() {
+        canvas.put(22 + x, row - 1, glyph, Role::Crown, Role::Hollow);
+    }
+    let eye = if index == 0 { '˘' } else { '•' };
+    for x in [23, 25] {
+        canvas.put(x, row, eye, Role::Mask, Role::Belly);
+    }
+    canvas.put(22, row, '▐', Role::Body, Role::Hollow);
+    canvas.put(26, row, '▌', Role::Body, Role::Hollow);
+    canvas.put(
+        24,
+        row,
+        if index == 1 { '▼' } else { '▾' },
+        Role::Wing,
+        Role::Belly,
+    );
+    if index > 0 {
+        for (x, glyph) in "▝▀▀▀▘".chars().enumerate() {
+            canvas.put(22 + x, row + 1, glyph, Role::Body, Role::Hollow);
         }
     }
 }
@@ -485,6 +516,24 @@ mod tests {
             }
         }
         assert_eq!(fit("RUN  混合", 8), "RUN  混");
+    }
+
+    #[test]
+    fn only_a_successful_build_or_test_hatches_the_chick() {
+        let style = Style {
+            color: false,
+            basic: false,
+            light: false,
+            ascii: false,
+            perch: false,
+        };
+        let mut scene = frame(80, 22, 12, 50);
+        let render = |scene: &Frame<'_>| scene.render(&style).join("\n");
+        assert!(!render(&scene).contains('▾'));
+        scene.ending = Some((true, 2));
+        assert!(!render(&scene).contains('▾'));
+        scene.ending = Some((false, 2));
+        assert!(render(&scene).contains("•▾•"));
     }
 
     #[test]
