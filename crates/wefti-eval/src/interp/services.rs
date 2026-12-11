@@ -66,10 +66,11 @@ impl Interp {
         let Some((scope_depth, scope_id, directory)) = self.vars.scope_identity(false) else {
             return;
         };
+        self.write_seq = self.write_seq.saturating_add(1);
+        let previous = self.vars.track_append(name, self.write_seq);
         let Some(new) = self.vars.get(name) else {
             return;
         };
-        self.write_seq = self.write_seq.saturating_add(1);
         ledger.record_at(
             name,
             VarWrite {
@@ -82,6 +83,7 @@ impl Interp {
                 backtrace: &self.bt,
             },
             directory,
+            previous,
         );
     }
 
@@ -121,6 +123,7 @@ impl Interp {
                 backtrace: &self.bt,
             },
             binding_dir,
+            None,
         );
     }
 }

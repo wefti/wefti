@@ -172,6 +172,8 @@ struct Scope {
     id: u64,
     directory: Option<DirId>,
     bindings: ScopeBindings,
+    /// Sequence of the last recorded in-place append. All replacements go through bind.
+    last_append: Option<Box<(BString, u64)>>,
     /// Sum of [`binding_cost`] over `bindings`.
     bytes: usize,
     parent_policy: Option<(usize, PolicyStatus)>,
@@ -188,6 +190,7 @@ impl Scope {
             id,
             directory,
             bindings: ScopeBindings::default(),
+            last_append: None,
             bytes: 0,
             parent_policy,
             recursion_limit: RecursionBinding::Inherit,
@@ -215,6 +218,13 @@ impl Scope {
             totals = (live, charge(bytes, removed, added).ok_or(BudgetExceeded)?);
             Ok(())
         })?;
+        if self
+            .last_append
+            .as_ref()
+            .is_some_and(|last| last.0.as_slice() == name)
+        {
+            self.last_append = None;
+        }
         self.bytes = totals.1;
         Ok(totals.0)
     }
@@ -336,6 +346,19 @@ impl VarStack {
         limit: usize,
     ) -> Result<(), BudgetExceeded> {
         self.insert_top(name, Binding::Set(value), limit)
+    }
+
+    /// Return the previous append sequence only for the same local binding.
+    pub(crate) fn track_append(&mut self, name: &[u8], seq: u64) -> Option<u64> {
+        let scope = self.scopes.last_mut()?;
+        if let Some(last) = &mut scope.last_append
+            && last.0.as_slice() == name
+        {
+            return Some(std::mem::replace(&mut last.1, seq));
+        }
+        // Bound the extra storage per scope, even for generated variable names.
+        scope.last_append = (name.len() <= 256).then(|| Box::new((name.into(), seq)));
+        None
     }
 
     /// Append `;`-separated `items` directly to `name` when it is already a `Binding::Set`
@@ -1250,6 +1273,26 @@ mod tests {
             s.visible_names(),
             vec![BString::from("b"), BString::from("c")]
         );
+    }
+
+    #[test]
+    fn append_history_tracks_a_binding_across_scopes_and_replacements() {
+        let mut vars = VarStack::default();
+        vars.put(b"list", "first".into());
+        assert_eq!(vars.track_append(b"list", 1), None);
+        vars.put(b"other", "value".into());
+        assert_eq!(vars.track_append(b"list", 3), Some(1));
+        vars.push();
+        vars.put(b"list", "child".into());
+        assert_eq!(vars.track_append(b"list", 5), None);
+        vars.pop();
+        assert_eq!(vars.track_append(b"list", 6), Some(3));
+        vars.put(b"list", "equal".into());
+        assert_eq!(vars.track_append(b"list", 8), None);
+        vars.push();
+        vars.raise(b"list", Some("third".into()));
+        vars.pop();
+        assert_eq!(vars.track_append(b"list", 10), None);
     }
 
     #[test]

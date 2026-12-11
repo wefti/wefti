@@ -208,7 +208,7 @@ impl VarLedger {
 
     /// Record one write. Pass the values observed at the mutation point.
     pub fn record(&mut self, name: &[u8], write: VarWrite<'_>) {
-        self.record_at(name, write, None);
+        self.record_at(name, write, None, None);
     }
 
     pub(crate) fn record_at(
@@ -216,6 +216,7 @@ impl VarLedger {
         name: &[u8],
         write: VarWrite<'_>,
         binding_dir: Option<DirId>,
+        previous_append: Option<u64>,
     ) {
         let cap = match &self.level {
             LedgerLevel::Off => return,
@@ -270,6 +271,16 @@ impl VarLedger {
             self.incomplete = true;
             return;
         }
+        // Read the hash before eviction, including when only one event fits.
+        let prior_hash = previous_append.and_then(|seq| {
+            let last = &history.events.back()?.0;
+            let preview = last.new_value.as_ref()?;
+            (last.seq == seq
+                && seq < write.seq
+                && last.scope_id == write.scope_id
+                && preview.len == write.old_value?.len())
+            .then_some(preview.hash)
+        });
         while history.events.len() >= cap
             || self.retained >= self.max_events
             || self.bytes.saturating_add(event_bytes) > MAX_BYTES
@@ -288,7 +299,13 @@ impl VarLedger {
         }
         self.retained += 1;
         self.bytes += event_bytes;
-        let (old_value, new_value) = self.previews(name, write.old_value, write.new_value);
+        let (old_value, new_value) = match (prior_hash, write.old_value, write.new_value) {
+            (Some(hash), Some(old), Some(new)) if let Some(suffix) = new.get(old.len()..) => (
+                Some(ValuePreview::with_hash(old, hash)),
+                Some(ValuePreview::with_hash(new, continue_hash(hash, suffix))),
+            ),
+            _ => self.previews(name, write.old_value, write.new_value),
+        };
         let Some(history) = self.events.get_mut(name) else {
             return;
         };
@@ -413,6 +430,37 @@ mod tests {
                 backtrace: &Backtrace::default(),
             },
         );
+    }
+
+    #[test]
+    fn appends_keep_full_hashes_at_a_one_event_limit_and_after_a_missed_write() {
+        let mut ledger = VarLedger::new(LedgerLevel::Full { per_name_cap: 1 });
+        let bt = Backtrace::default();
+        let mut value = vec![b'a'; PREVIEW_BYTES + 50];
+        for (seq, previous) in [(1, None), (2, Some(1)), (4, Some(3)), (5, Some(4))] {
+            if seq == 4 {
+                value[PREVIEW_BYTES + 10] = b'b';
+            }
+            let old_len = value.len();
+            value.extend_from_slice(b";append");
+            ledger.record_at(
+                b"L",
+                VarWrite {
+                    seq,
+                    op: VarOp::Set,
+                    scope_depth: 1,
+                    scope_id: 1,
+                    old_value: value.get(..old_len),
+                    new_value: Some(&value),
+                    backtrace: &bt,
+                },
+                None,
+                previous,
+            );
+            let entry = ledger.history(b"L").next_back().unwrap();
+            assert!(entry.old_value.as_ref().unwrap().matches(&value[..old_len]));
+            assert!(entry.new_value.as_ref().unwrap().matches(&value));
+        }
     }
 
     #[test]
