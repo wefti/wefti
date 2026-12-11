@@ -7,6 +7,13 @@ use wefti_resolve::{
 
 use crate::syntax::shell_word;
 
+const LINE_BREAK: &str =
+    "an argument or a working directory contains a carriage return, a line feed, or a NUL byte";
+const DIRECTORY_QUOTE: &str = "a working directory contains a double quote";
+const DIRECTORY_PERCENT: &str = "a working directory contains a percent sign";
+const BATCH_ARGUMENT: &str = "an argument of a batch file contains a double quote or a caret";
+const BATCH_PERCENT: &str = "an argument of a batch file contains a percent sign";
+
 #[derive(Clone)]
 pub(crate) struct Commands {
     comspec: Option<BString>,
@@ -138,9 +145,14 @@ impl Commands {
     pub(crate) fn in_directory(&self, command: &[u8], directory: &[u8]) -> Vec<u8> {
         if self.windows() {
             let mut script = Vec::new();
-            change_directory(&mut script, directory, false);
+            if let Err(reason) = change_directory(&mut script, directory, false) {
+                return self.rejection(reason);
+            }
             script.extend_from_slice(b" && ");
             script.extend_from_slice(command);
+            if directory.contains(&b'%') && expands(&script) {
+                return self.rejection(DIRECTORY_PERCENT);
+            }
             self.cmd(&script)
         } else {
             let mut out = b"cd -- ".to_vec();
@@ -155,8 +167,8 @@ impl Commands {
         if self.windows() {
             return self.in_directory(command, directory);
         }
-        let mut out = b"cd ".to_vec();
-        out.extend_from_slice(&cmake_posix_quote(directory));
+        let mut out = Vec::new();
+        posix_cd(&mut out, directory);
         out.extend_from_slice(b" && ");
         out.extend_from_slice(command);
         out
@@ -206,7 +218,10 @@ impl Commands {
                     return self.argv(&invocation.argv().as_slice());
                 }
             }
-            self.cmd(&self.windows_script(invocations, custom, build_dir, prefix, false))
+            match self.windows_script(invocations, custom, build_dir, prefix, false) {
+                Ok(script) => self.cmd(&script),
+                Err(reason) => self.rejection(reason),
+            }
         } else if custom {
             posix_custom_line(invocations, build_dir, prefix)
         } else {
@@ -255,8 +270,7 @@ impl Commands {
         }
         let mut out = Vec::new();
         if prefix {
-            out.extend_from_slice(b"cd ");
-            out.extend_from_slice(&cmake_posix_quote(build_dir));
+            posix_cd(&mut out, build_dir);
             out.extend_from_slice(b" && ");
         }
         if let Some((first, rest)) = invocations.split_first() {
@@ -306,8 +320,7 @@ impl Commands {
         }
         let mut out = Vec::new();
         if prefix {
-            out.extend_from_slice(b"cd ");
-            out.extend_from_slice(&cmake_posix_quote(build_dir));
+            posix_cd(&mut out, build_dir);
             out.extend_from_slice(b" && ");
         }
         if let Some((first, rest)) = invocations.split_first() {
@@ -356,8 +369,11 @@ impl Commands {
         if !shell || (unicode_length(&command) < 4096 && !literal_percent) {
             return None;
         }
+        let body = self
+            .windows_script(invocations, true, build_dir, prefix, true)
+            .ok()?;
         let mut script = b"@echo off\r\nsetlocal DisableDelayedExpansion\r\n".to_vec();
-        script.extend_from_slice(&self.windows_script(invocations, true, build_dir, prefix, true));
+        script.extend_from_slice(&body);
         script.extend_from_slice(b"exit /b 0\r\n:wefti_fail\r\nexit /b %errorlevel%\r\n");
         Some(script)
     }
@@ -374,6 +390,15 @@ impl Commands {
         out
     }
 
+    fn rejection(&self, reason: &str) -> Vec<u8> {
+        self.cmd(
+            format!(
+                "echo wefti: cmd.exe cannot run this command safely because {reason} 1>&2 && exit /b 1"
+            )
+            .as_bytes(),
+        )
+    }
+
     fn windows_script(
         &self,
         invocations: &[Invocation],
@@ -381,8 +406,9 @@ impl Commands {
         build_dir: &[u8],
         prefix: bool,
         batch: bool,
-    ) -> Vec<u8> {
+    ) -> Result<Vec<u8>, &'static str> {
         let mut out = Vec::new();
+        let mut percent = None;
         let base = self.path(build_dir);
         let mut current = (!prefix).then_some(base.clone());
         for invocation in invocations {
@@ -404,7 +430,10 @@ impl Commands {
                 .as_ref()
                 .is_none_or(|current| !current.eq_ignore_ascii_case(&dir))
             {
-                change_directory(&mut out, &dir, batch);
+                change_directory(&mut out, &dir, batch)?;
+                if dir.contains(&b'%') {
+                    percent = percent.or(Some(DIRECTORY_PERCENT));
+                }
                 finish_command(&mut out, batch);
                 current = Some(dir);
             }
@@ -421,14 +450,17 @@ impl Commands {
             } else if let Some((program, arguments)) = invocation.argv().split_first() {
                 if is_batch(program) {
                     out.extend_from_slice(b"call ");
+                    if invocation.argv().iter().any(|word| word.contains(&b'%')) {
+                        percent = percent.or(Some(BATCH_PERCENT));
+                    }
                 }
-                shell_argument(program, &mut out, batch, is_batch(program));
+                shell_argument(program, &mut out, batch, is_batch(program))?;
                 for arg in arguments {
                     out.push(b' ');
                     if custom && custom_shell_operator(arg) {
                         out.extend_from_slice(arg);
                     } else {
-                        shell_argument(arg, &mut out, batch, is_batch(program));
+                        shell_argument(arg, &mut out, batch, is_batch(program))?;
                     }
                 }
                 if builtin(program) {
@@ -450,7 +482,10 @@ impl Commands {
         if out.is_empty() {
             out.extend_from_slice(b"ver >NUL");
         }
-        out
+        if let Some(reason) = percent.filter(|_| !batch && expands(&out)) {
+            return Err(reason);
+        }
+        Ok(out)
     }
 }
 
@@ -552,7 +587,13 @@ fn finish_command(out: &mut Vec<u8>, batch: bool) {
     }
 }
 
-fn change_directory(out: &mut Vec<u8>, dir: &[u8], batch: bool) {
+fn change_directory(out: &mut Vec<u8>, dir: &[u8], batch: bool) -> Result<(), &'static str> {
+    if dir.iter().any(|&byte| line_break(byte)) {
+        return Err(LINE_BREAK);
+    }
+    if dir.contains(&b'"') {
+        return Err(DIRECTORY_QUOTE);
+    }
     if dir.starts_with(b"//") || dir.starts_with(br"\\") {
         out.extend_from_slice(b"pushd \"");
     } else {
@@ -565,9 +606,29 @@ fn change_directory(out: &mut Vec<u8>, dir: &[u8], batch: bool) {
         out.push(if byte == b'/' { b'\\' } else { byte });
     }
     out.push(b'"');
+    Ok(())
 }
 
-fn shell_argument(word: &[u8], out: &mut Vec<u8>, batch: bool, called: bool) {
+fn expands(script: &[u8]) -> bool {
+    script.iter().filter(|&&byte| byte == b'%').count() > 1
+}
+
+fn line_break(byte: u8) -> bool {
+    matches!(byte, b'\r' | b'\n' | 0)
+}
+
+fn shell_argument(
+    word: &[u8],
+    out: &mut Vec<u8>,
+    batch: bool,
+    called: bool,
+) -> Result<(), &'static str> {
+    if word.iter().any(|&byte| line_break(byte)) {
+        return Err(LINE_BREAK);
+    }
+    if called && word.iter().any(|&byte| matches!(byte, b'"' | b'^')) {
+        return Err(BATCH_ARGUMENT);
+    }
     let mut arg = Vec::new();
     windows_argument(word, &mut arg, word.iter().any(|b| b"&|<>()^".contains(b)));
     let mut quoted = false;
@@ -586,6 +647,7 @@ fn shell_argument(word: &[u8], out: &mut Vec<u8>, batch: bool, called: bool) {
         }
         out.push(byte);
     }
+    Ok(())
 }
 
 pub(crate) use wefti_gen_common::link_response::windows_argument;
@@ -614,8 +676,7 @@ fn posix_link_line(invocations: &[Invocation], build_dir: &[u8], prefix: bool) -
             line.extend(posix_commands(before, build_dir, prefix, true));
             line.extend_from_slice(b" && ");
         }
-        line.extend_from_slice(b"cd ");
-        line.extend_from_slice(&cmake_posix_quote(build_dir));
+        posix_cd(&mut line, build_dir);
     }
     for invocation in link.iter().filter(|cmd| cmd.shell().as_ref() != b":") {
         line.extend_from_slice(b" && ");
@@ -650,8 +711,7 @@ fn posix_commands(
         if current != Some(directory)
             || ((index == 0 || reset_directory) && invocation.working_dir.is_some())
         {
-            result.extend_from_slice(b"cd ");
-            result.extend_from_slice(&cmake_posix_quote(directory));
+            posix_cd(&mut result, directory);
             result.extend_from_slice(b" && ");
             current = Some(directory);
         }
@@ -678,6 +738,14 @@ fn posix_commands(
         result.push(b':');
     }
     result
+}
+
+fn posix_cd(out: &mut Vec<u8>, directory: &[u8]) {
+    out.extend_from_slice(b"cd ");
+    if directory.starts_with(b"-") {
+        out.extend_from_slice(b"./");
+    }
+    out.extend_from_slice(&cmake_posix_quote(directory));
 }
 
 /// Trim trailing unescaped ASCII spaces on the combined POSIX shell line
@@ -812,5 +880,159 @@ mod tests {
         let escaped =
             Commands::default().line(&[command(r"echo keep\ ")], true, b"/work/build", false);
         assert_eq!(escaped, br"echo keep\ ");
+    }
+
+    #[test]
+    fn posix_relative_working_directories_never_start_with_a_dash() {
+        let command = |dir: &str| Invocation::from_shell("touch stamp").in_dir(Some(dir.into()));
+        let line = Commands::default().line(&[command("-rf")], true, b"/work/build", false);
+        assert_eq!(line, b"cd ./-rf && touch stamp");
+        let line = Commands::default().line(&[command("/work/-rf")], true, b"/work/build", false);
+        assert_eq!(line, b"cd /work/-rf && touch stamp");
+    }
+
+    fn windows() -> Commands {
+        Commands::for_windows(br"C:\Windows\System32\cmd.exe")
+    }
+
+    fn argv(args: &[&str]) -> Invocation {
+        Invocation::from_argv(args.iter().copied().map(BString::from).collect())
+    }
+
+    fn rejected(line: &[u8], reason: &str) -> bool {
+        let expected = format!(
+            "C:\\Windows\\System32\\cmd.exe /D /S /V:OFF /C \"echo wefti: cmd.exe cannot run this command safely because {reason} 1>&2 && exit /b 1\""
+        );
+        line == expected.as_bytes()
+    }
+
+    #[test]
+    fn windows_batch_arguments_keep_one_argument_through_call() {
+        let commands = windows();
+        let line = commands.line(
+            &[argv(&["tool.bat", "a & b", "(c)|<d>", "plain"])],
+            true,
+            b"C:/build",
+            false,
+        );
+        assert_eq!(
+            line,
+            br#"C:\Windows\System32\cmd.exe /D /S /V:OFF /C "call tool.bat "a & b" "(c)|<d>" plain""#
+        );
+        let script = commands
+            .custom_script(&[argv(&["tool.bat", "100%PATH%"])], b"C:/build", false)
+            .unwrap_or_default();
+        assert!(
+            script
+                .windows(b"call tool.bat 100%%%%PATH%%%%".len())
+                .any(|part| part == b"call tool.bat 100%%%%PATH%%%%"),
+            "{}",
+            String::from_utf8_lossy(&script)
+        );
+    }
+
+    #[test]
+    fn windows_rejects_batch_arguments_that_call_would_change() {
+        let commands = windows();
+        for (arg, reason) in [
+            (r#"x" & calc & "y"#, BATCH_ARGUMENT),
+            ("a^b", BATCH_ARGUMENT),
+            ("a\nb", LINE_BREAK),
+            ("a\rb", LINE_BREAK),
+            ("a\0b", LINE_BREAK),
+        ] {
+            let invocation = [argv(&["tool.cmd", arg])];
+            let line = commands.line(&invocation, true, b"C:/build", false);
+            assert!(
+                rejected(&line, reason),
+                "{}",
+                String::from_utf8_lossy(&line)
+            );
+            assert_eq!(
+                commands.custom_script(&invocation, b"C:/build", false),
+                None
+            );
+        }
+        let line = commands.line(
+            &[argv(&["tool.cmd", "%CMDCMDLINE%"])],
+            false,
+            b"C:/build",
+            false,
+        );
+        assert!(
+            rejected(&line, BATCH_PERCENT),
+            "{}",
+            String::from_utf8_lossy(&line)
+        );
+        assert_eq!(
+            commands.line(&[argv(&["tool.cmd", "100%"])], false, b"C:/build", false),
+            br#"C:\Windows\System32\cmd.exe /D /S /V:OFF /C "call tool.cmd 100%""#
+        );
+        let line = commands.line(
+            &[argv(&["tool.exe", "a\nb", "x"])],
+            false,
+            b"C:/build",
+            true,
+        );
+        assert!(
+            rejected(&line, LINE_BREAK),
+            "{}",
+            String::from_utf8_lossy(&line)
+        );
+    }
+
+    #[test]
+    fn windows_rejects_working_directories_that_cmd_would_change() {
+        let commands = windows();
+        for (dir, reason) in [
+            (r#"C:/a" & calc & "b"#, DIRECTORY_QUOTE),
+            ("C:/a\r\ncalc", LINE_BREAK),
+            ("C:/a\0b", LINE_BREAK),
+        ] {
+            let invocation = [argv(&["tool.exe", "x"]).in_dir(Some(dir.into()))];
+            let line = commands.line(&invocation, true, b"C:/build", false);
+            assert!(
+                rejected(&line, reason),
+                "{}",
+                String::from_utf8_lossy(&line)
+            );
+            assert_eq!(
+                commands.custom_script(&invocation, b"C:/build", false),
+                None
+            );
+            let line = commands.in_directory(b"tool.exe", dir.as_bytes());
+            assert!(
+                rejected(&line, reason),
+                "{}",
+                String::from_utf8_lossy(&line)
+            );
+        }
+        let line = commands.in_directory(b"tool.exe", b"C:/%PATH%");
+        assert!(
+            rejected(&line, DIRECTORY_PERCENT),
+            "{}",
+            String::from_utf8_lossy(&line)
+        );
+        let line = commands.in_directory(b"tool.exe 50%", b"C:/100%");
+        assert!(
+            rejected(&line, DIRECTORY_PERCENT),
+            "{}",
+            String::from_utf8_lossy(&line)
+        );
+        assert_eq!(
+            commands.in_directory(b"tool.exe", b"C:/100%/b"),
+            br#"C:\Windows\System32\cmd.exe /D /S /V:OFF /C "cd /D "C:\100%\b" && tool.exe""#
+        );
+        let invocation = [argv(&["tool.exe", "x"]).in_dir(Some("C:/100%/dir".into()))];
+        let script = commands
+            .custom_script(&invocation, b"C:/build", false)
+            .unwrap_or_default();
+        assert!(
+            script.starts_with(
+                b"@echo off\r\nsetlocal DisableDelayedExpansion\r\ncd /D \"C:\\100%%\\dir\""
+            ),
+            "{}",
+            String::from_utf8_lossy(&script)
+        );
     }
 }
