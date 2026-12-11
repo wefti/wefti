@@ -42,7 +42,10 @@ fn simple_linker_script(mut input: &[u8]) -> bool {
         match word {
             b"INPUT" | b"GROUP" => group = true,
             b"" | b"OUTPUT_FORMAT" | b"AS_NEEDED" => {}
-            name if name.starts_with(b"elf") && flags::library_name(name) => {}
+            name if [b"elf".as_slice(), b"lib", b"-l"]
+                .iter()
+                .any(|prefix| name.starts_with(prefix))
+                && flags::library_name(name) => {}
             path if path.starts_with(b"/")
                 && path
                     .iter()
@@ -56,9 +59,11 @@ fn simple_linker_script(mut input: &[u8]) -> bool {
 #[cfg(test)]
 #[test]
 fn a_gnu_library_script_must_not_add_a_search_path() {
+    assert!(simple_linker_script(b"GROUP ( libgcc_s.so.1 -lgcc )"));
     assert!(simple_linker_script(b"/* GNU ld script */\nOUTPUT_FORMAT(elf64-x86-64)\nGROUP ( /lib/libc.so.6 AS_NEEDED ( /lib64/ld.so ) )"));
     for input in [
         "INPUT(sub/library.a)",
+        "GROUP(lib/sub/other.so -lgcc)",
         "GROUP(-l:sub/library.a)",
         "SEARCH_DIR(/other) GROUP(/lib/libx.a)",
         "INCLUDE /tmp/script",
