@@ -5,6 +5,9 @@ set -eo pipefail
 cd "$(dirname "${BASH_SOURCE[0]}")/.."
 source env/env.sh
 set -u
+if [[ -x "$WEFTI_ORACLE_DIR/binaryen/bin/wasm-opt" ]]; then
+    export PATH="$WEFTI_ORACLE_DIR/binaryen/bin:$PATH"
+fi
 export CARGO_INCREMENTAL=0
 export CARGO_BUILD_JOBS=2
 export RUST_TEST_THREADS=3
