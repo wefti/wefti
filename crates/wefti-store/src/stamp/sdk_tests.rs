@@ -321,6 +321,21 @@ mod native {
     }
 
     #[test]
+    fn a_writable_parent_link_tracks_changes_outside_the_include_directory() -> HostResult<()> {
+        let fixture = Fixture::new(false)?;
+        let include = sdk(fixture.native.as_ref(), &fixture.root)?;
+        fixture
+            .native
+            .symlink(Path::new(".."), &include.join("up"))?;
+        let original = fixture.digest(&include)?;
+        fixture
+            .host
+            .write(&fixture.root.join("usr/new.h"), b"c", WriteMode::CreateNew)?;
+        assert_ne!(fixture.digest(&include)?, original);
+        Ok(())
+    }
+
+    #[test]
     fn stamped_sdk_listings_survive_process_calls_and_detect_every_change() -> HostResult<()> {
         let fixture = Fixture::new(true)?;
         let native = fixture.native.as_ref();

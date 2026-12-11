@@ -703,11 +703,10 @@ fn sdk_link(
     child: PathBuf,
 ) -> HostResult<SdkEntry> {
     if let Some((resolved, kind, inside)) = walk.resolve(canonical, directory, &target) {
-        // A stamped walk resolves only through directories that this user
-        // cannot change, and keeps their stamps. Without stamps, the generation
-        // of the root covers only the directories below the root.
+        // The generation of the root cannot cover an external target.
+        // A stamped walk can also discard its stamps for writable directories.
         return Ok(SdkEntry::SymlinkResolved {
-            observe: !inside && walk.store.is_none(),
+            observe: !inside,
             name,
             target,
             child,
