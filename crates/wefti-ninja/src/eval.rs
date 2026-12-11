@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use std::borrow::Cow;
 use std::collections::BTreeMap;
 
 use crate::graph::{Edge, Manifest};
@@ -82,6 +83,17 @@ impl EvalString {
 
     pub(crate) fn in_file(&self, graph: &Manifest, scope: usize) -> Result<String, NinjaError> {
         self.in_scope(graph, scope, None)
+    }
+
+    pub(crate) fn into_file(
+        mut self,
+        graph: &Manifest,
+        scope: usize,
+    ) -> Result<String, NinjaError> {
+        if let [Part::Literal(value)] = self.0.as_mut_slice() {
+            return Ok(std::mem::take(value));
+        }
+        self.in_file(graph, scope)
     }
 
     pub(crate) fn in_edge(&self, graph: &Manifest, edge: &Edge) -> Result<String, NinjaError> {
@@ -196,19 +208,18 @@ impl Manifest {
     }
 }
 
-pub(crate) fn shell_quote(path: &str, windows: bool) -> String {
+pub(crate) fn shell_quote(path: &str, windows: bool) -> Cow<'_, str> {
     if windows {
         let mut output = Vec::new();
         wefti_base::shell::windows_argument(path.as_bytes(), &mut output, false);
-        String::from_utf8_lossy(&output).into_owned()
-    } else if path
-        .bytes()
-        .all(|byte| byte.is_ascii_alphanumeric() || b"_+-./".contains(&byte))
-    {
-        path.into()
+        Cow::Owned(String::from_utf8_lossy(&output).into_owned())
+    } else if path.bytes().all(|byte| {
+        matches!(byte, b'a'..=b'z' | b'A'..=b'Z' | b'0'..=b'9' | b'_' | b'+' | b'-' | b'.' | b'/')
+    }) {
+        Cow::Borrowed(path)
     } else {
         let output = wefti_base::shell::quote_always(path.as_bytes());
-        String::from_utf8_lossy(output.as_slice()).into_owned()
+        Cow::Owned(String::from_utf8_lossy(output.as_slice()).into_owned())
     }
 }
 

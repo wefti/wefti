@@ -276,7 +276,7 @@ impl Parser<'_> {
             ..Edge::default()
         };
         for (key, value) in vars {
-            let value = value.in_file(&self.graph, scope)?;
+            let value = value.into_file(&self.graph, scope)?;
             self.graph.account_bytes(value.len())?;
             edge.vars.insert(key, value);
         }
@@ -441,6 +441,19 @@ mod tests {
         host.seed_file(Path::new("/b/build.ninja"), &manifest)?;
         let graph = parse_manifest(Path::new("/b"), None, &host)?;
         assert_eq!(graph.edge_count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn loads_graph_text_larger_than_64_mib() -> Result<(), NinjaError> {
+        let host = PureHost::new("/b".into(), "/wefti".into());
+        let mut manifest = format!("value = {}\nrule r\n  command = r\n", "x".repeat(1_000_000));
+        for index in 0..70 {
+            manifest.push_str(&format!("build out{index}: r\n  text = $value\n"));
+        }
+        host.seed_file(Path::new("/b/build.ninja"), manifest.as_bytes())?;
+        let graph = parse_manifest(Path::new("/b"), None, &host)?;
+        assert_eq!(graph.edge_count(), 70);
         Ok(())
     }
 
