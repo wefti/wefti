@@ -330,6 +330,11 @@ fn toolchains_come_from_the_enabled_compiler_variables() -> TestResult {
 fn source_compile_options_keep_shell_prefix_and_file_sets_expand_it() -> TestResult {
     let mut model = project();
     model.generator = Some(wefti_model::GeneratorKind::Ninja);
+    // The expected text uses POSIX shell quoting, so the host is not Windows.
+    model
+        .global
+        .props
+        .set("CMAKE_HOST_SYSTEM_NAME".into(), "Darwin".into());
     let host = PureHost::default();
     for path in ["/src/a.c", "/src/b.c"] {
         host.seed_file(Path::new(path), b"")?;
