@@ -274,8 +274,15 @@ impl Normalizer {
 
     fn normalize(&self, text: &str) -> String {
         let mut output = String::with_capacity(text.len());
+        let mut previous = "";
         for line in text.split_inclusive('\n') {
-            if line.starts_with("CMake suite maintained and supported by Kitware")
+            if let Some(eol) = wefti_banner_attribution(previous, line) {
+                // ADR-047 prints one `wefti <version>` line where the oracle prints
+                // an empty line and the attribution line.
+                output.push_str(eol);
+                output.push_str("<VERSION_ATTRIBUTION>");
+                output.push_str(eol);
+            } else if line.starts_with("CMake suite maintained and supported by Kitware")
                 || line.starts_with("Wefti native Rust drop-in replacement for CMake")
             {
                 output.push_str("<VERSION_ATTRIBUTION>");
@@ -291,9 +298,29 @@ impl Normalizer {
                 }
                 output.push_str(&normalized);
             }
+            previous = line;
         }
         output
     }
+}
+
+/// Returns the line ending when `line` is the ADR-047 `wefti <version>` line
+/// directly after a `<tool> version <CMake version>` line with the same ending.
+fn wefti_banner_attribution(previous: &str, line: &str) -> Option<&'static str> {
+    let eol = if line.ends_with("\r\n") {
+        "\r\n"
+    } else if line.ends_with('\n') {
+        "\n"
+    } else {
+        return None;
+    };
+    let header = previous.strip_suffix(eol)?;
+    let (tool, version) = header.split_once(" version ")?;
+    let banner_line = line.strip_suffix(eol)?;
+    (["cmake", "ccmake", "ctest", "cpack", "wefti"].contains(&tool)
+        && version == wefti_base::CMAKE_VERSION_STR
+        && banner_line.strip_prefix("wefti ") == Some(env!("CARGO_PKG_VERSION")))
+    .then_some(eol)
 }
 
 fn add_paths(paths: &mut Vec<(String, &'static str)>, path: &Path, token: &'static str) {
@@ -398,6 +425,45 @@ mod tests {
             normalizer.normalize("/private/var/folders/test\n"),
             "<TMP>\n"
         );
+    }
+
+    #[test]
+    fn normalizes_only_the_exact_wefti_version_banner() {
+        let normalizer = Normalizer::new(
+            Path::new("/private/tmp/sandbox"),
+            Path::new("/tmp/install/bin/cmake"),
+        );
+        let package = env!("CARGO_PKG_VERSION");
+        for tool in ["cmake", "ccmake", "ctest", "cpack", "wefti"] {
+            assert_eq!(
+                normalizer.normalize(&format!("{tool} version 4.5.1\nwefti {package}\n")),
+                format!("{tool} version 4.5.1\n\n<VERSION_ATTRIBUTION>\n")
+            );
+        }
+        assert_eq!(
+            normalizer.normalize(&format!(
+                "ctest version 4.5.1\r\nwefti {package}\r\n\nset text\n"
+            )),
+            "ctest version 4.5.1\r\n\r\n<VERSION_ATTRIBUTION>\r\n\nset text\n"
+        );
+        for unchanged in [
+            "cmake version 4.5.1\nwefti 0.0.0-wrong\n".to_owned(),
+            format!("cmake version 4.5.1\nwefti {package}.1\n"),
+            format!("cmake version 4.5.1\nwefti {package} \n"),
+            format!("cmake version 4.5.1\nwefti  {package}\n"),
+            format!("cmake version 4.5.1\nwefti {package}"),
+            format!("cmake version 4.5.1\r\nwefti {package}\n"),
+            format!("cmake version 4.5.1\nwefti {package}\r\n"),
+            format!("cmake version 4.5.0\nwefti {package}\n"),
+            format!("cmake  version 4.5.1\nwefti {package}\n"),
+            format!("cmake version 4.5.1 \nwefti {package}\n"),
+            format!("make version 4.5.1\nwefti {package}\n"),
+            format!("cmake version 4.5.1\n\nwefti {package}\n"),
+            format!("wefti {package}\n"),
+            format!("note\nwefti {package}\n"),
+        ] {
+            assert_eq!(normalizer.normalize(&unchanged), unchanged);
+        }
     }
 
     #[test]
