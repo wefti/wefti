@@ -1060,6 +1060,18 @@ def check_holdout(record: ReceiptRecord, findings: list[Finding], gate: builder.
         ))
         return
 
+    environment = payload.get("environment")
+    other_environment = isinstance(environment, dict) and environment.get("matches_manifest") is False
+    if other_environment:
+        findings.append(Finding(
+            track=record.track,
+            receipt=record.key,
+            kind="failed",
+            expected="environment.matches_manifest == true",
+            actual="false",
+            detail="Unseen holdout run used a tool environment other than the qualification environment.",
+        ))
+
     eligible, passed = result.aggregate["reposTotal"], result.aggregate["reposPassed"]
     if result.projects_total < gate.min_projects:
         findings.append(Finding(
@@ -1080,7 +1092,8 @@ def check_holdout(record: ReceiptRecord, findings: list[Finding], gate: builder.
             detail="Too few holdout repositories configured with CMake 4.5.1 to measure parity.",
         ))
     pass_rate = 100.0 * passed / eligible if eligible else 0.0
-    if payload.get("status") in {"fail", "pending"} or result.failed or pass_rate < gate.min_pass_rate:
+    if (payload.get("status") in {"fail", "pending"} or (result.failed and not other_environment)
+            or pass_rate < gate.min_pass_rate):
         findings.append(Finding(
             track=record.track,
             receipt=record.key,

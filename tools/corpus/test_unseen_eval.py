@@ -204,6 +204,13 @@ sys.exit(plan.get(step + "_exit", 0))
 """
 
 
+def _fake_tool_paths(directory: Path, content: bytes = b"synthetic wefti") -> list:
+    """Return setup_paths tool paths whose Wefti cmake is a synthetic file."""
+    binary = directory / "wefti"
+    binary.write_bytes(content)
+    return [{}, {"cmake": binary}]
+
+
 def _options(*extra: str):
     return unseen_eval.parse_args(
         ["--stage", "stage", "--oracle", "cmake", "--out-json", "a.json", "--out-md", "a.md", *extra]
@@ -540,7 +547,7 @@ class UnseenEvalOptionsAndReportTest(unittest.TestCase):
             output = io.StringIO()
             with mock.patch.object(sys, "argv", argv), redirect_stdout(output), \
                     mock.patch.object(unseen_eval, "select_projects", return_value=[project]), \
-                    mock.patch.object(unseen_eval, "setup_paths", return_value=([], [])), \
+                    mock.patch.object(unseen_eval, "setup_paths", return_value=([], _fake_tool_paths(Path(tmp)))), \
                     mock.patch.object(unseen_eval, "evaluate", return_value=result):
                 unseen_eval.main()
             written = out_json.read_text(encoding="utf-8") + out_md.read_text(encoding="utf-8")
@@ -672,12 +679,14 @@ class UnseenEvalSchema2Test(unittest.TestCase):
         self.projects = ([_v2_project(index, "dev") for index in range(1, 6)]
                          + [_v2_project(index) for index in range(1, 25)])
         self.manifest = _write_v2_manifest(self.root / "v2.toml", self.projects)
+        self.tool_paths = _fake_tool_paths(self.root)
+        self.digest = hashlib.sha256(b"synthetic wefti").hexdigest()
 
     def _main(self, name: str, *argv: str) -> tuple[dict, str]:
         out_json, out_md = self.root / f"{name}.json", self.root / f"{name}.md"
         output = io.StringIO()
         with redirect_stdout(output), \
-                mock.patch.object(unseen_eval, "setup_paths", return_value=([{}], [])), \
+                mock.patch.object(unseen_eval, "setup_paths", return_value=([{}], self.tool_paths)), \
                 mock.patch.object(unseen_eval, "environment_fingerprint", return_value=dict(self.ENVIRONMENT)), \
                 mock.patch.object(unseen_eval, "evaluate", _fake_v2_evaluate):
             unseen_eval.main(["--out-json", str(out_json), "--out-md", str(out_md), *argv])
@@ -768,7 +777,7 @@ class UnseenEvalSchema2Test(unittest.TestCase):
 
         v1 = unseen_eval.Manifest([{"name": "dev-org/repo1", "split": "dev"}])
         v2 = unseen_eval.load_manifest(self.manifest)
-        with mock.patch.object(unseen_eval, "setup_paths", return_value=([{}], [])), \
+        with mock.patch.object(unseen_eval, "setup_paths", return_value=([{}], self.tool_paths)), \
                 mock.patch.object(unseen_eval, "environment_fingerprint", return_value=dict(self.ENVIRONMENT)), \
                 mock.patch.object(unseen_eval, "evaluate", evaluate):
             unseen_eval.evaluate_manifest(_options("--level", "L2", "--limit", "1"), v2)
@@ -793,6 +802,55 @@ class UnseenEvalSchema2Test(unittest.TestCase):
         self.assertEqual({key: value for key, value in merged["dev"].items() if key != "projects"},
                          {key: value for key, value in whole["dev"].items() if key != "projects"})
         self.assertCountEqual(merged["dev"]["projects"], whole["dev"]["projects"])
+
+    def test_report_records_the_identity_of_the_evaluated_binary(self) -> None:
+        import build_dashboard_json as builder
+        import verify_release_receipts
+        commit = "c" * 40
+        report, _ = self._run("identity", "--split", "holdout", "--release-commit", commit.upper(),
+                              "--binary-sha256", self.digest)
+        self.assertEqual((report["release_commit"], report["binary_sha256"]), (commit, self.digest))
+        self.assertEqual(verify_release_receipts.extract_identity_fields(report), (commit, self.digest))
+        builder.verify_report_identity(report, commit, self.digest, True, "report")
+        with mock.patch.dict(os.environ, {"GITHUB_SHA": "d" * 40}):
+            report, _ = self._run("ci", "--split", "holdout")
+        self.assertEqual((report["release_commit"], report["binary_sha256"]), ("d" * 40, self.digest))
+
+    def test_a_different_binary_digest_stops_the_run(self) -> None:
+        for argv, message in ((("--binary-sha256", "f" * 64), "does not match --binary-sha256"),
+                              (("--release-commit", "main"), "--release-commit must be")):
+            with self.subTest(argv=argv), redirect_stderr(io.StringIO()) as error, \
+                    self.assertRaises(SystemExit) as exit_code:
+                self._run("other", "--split", "holdout", *argv)
+            self.assertNotEqual(exit_code.exception.code, 0)
+            self.assertIn(message, error.getvalue())
+            self.assertFalse((self.root / "other.json").exists())
+
+    def test_merge_accepts_only_shards_of_one_binary_and_commit(self) -> None:
+        commit = "c" * 40
+        paths = []
+        for index in (1, 2):
+            self._run(f"part{index}", "--split", "all", "--shard", f"{index}/2", "--release-commit", commit)
+            paths.append(self.root / f"part{index}.json")
+        merged, _ = self._main("merged", "--merge", *map(str, paths))
+        self.assertEqual((merged["release_commit"], merged["binary_sha256"]), (commit, self.digest))
+        second = json.loads(paths[1].read_text(encoding="utf-8"))
+        changes = (("binary_sha256", "f" * 64), ("release_commit", "d" * 40), ("release_commit", None),
+                   ("environment", {**second["environment"], "matches_manifest": False}))
+        for key, value in changes:
+            with self.subTest(key=key, value=value):
+                other = {**second, key: value} if value is not None else {
+                    field: data for field, data in second.items() if field != key}
+                (self.root / "other.json").write_text(json.dumps(other), encoding="utf-8")
+                with self.assertRaises(ValueError):
+                    unseen_eval.merge_reports([paths[0], self.root / "other.json"])
+        unrecorded = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+        for index, report in enumerate(unrecorded):
+            report.pop("binary_sha256")
+            (self.root / f"old{index}.json").write_text(json.dumps(report), encoding="utf-8")
+        with self.assertRaises(ValueError) as error:
+            unseen_eval.merge_reports([self.root / "old0.json", self.root / "old1.json"])
+        self.assertIn("binary_sha256", str(error.exception))
 
     def test_merge_rejects_missing_or_mixed_shards(self) -> None:
         paths = []

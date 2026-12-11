@@ -11,7 +11,11 @@ A schema 2 manifest (holdout v2) fixes the protocol: L1 and L2 with Ninja. It
 also separates an oracle timeout from an oracle failure, names each oracle
 failure with a fixed label, counts each public category, and records the tool
 environment. Run --shard K/M on several machines, then combine the shard
-reports with --merge.
+reports with --merge. A merge accepts only shards of one binary and commit.
+
+Each report records binary_sha256, the digest of the staged binary that the run
+executes, and release_commit from --release-commit or GITHUB_SHA. The release
+receipt verifier reads these two fields.
 """
 
 import argparse
@@ -39,7 +43,9 @@ from unseen_select import validate_pin
 sys.path.insert(0, str(Path(__file__).resolve().parents[1] / "measure"))
 from corpus_eval import install_tree  # noqa: E402
 from ninja_canon import Normalizer, canonicalize  # noqa: E402
-from oracle_prop_test import clean_environment, executable, run_command, write_json  # noqa: E402
+from oracle_prop_test import (  # noqa: E402
+    clean_environment, executable, resolve_identity, run_command, validate_sha, validate_sha256, write_json,
+)
 from path_swap_eval import EXE_SUFFIX, TOOLS, succeeded, support_path, verify_path  # noqa: E402
 
 LEVELS = ("L1", "L2", "L3")
@@ -77,6 +83,7 @@ SAMPLE_NINJA_EDGES = 8
 SAMPLE_CHARS = 160
 SAMPLE_STDERR_CHARS = 300
 _MISSING = object()
+IDENTITY_KEYS = ("release_commit", "binary_sha256")
 
 
 def cache_entries(build):
@@ -786,9 +793,15 @@ def summary(results, level, schema_version=1):
     return data
 
 
-def build_report(rows, level, manifest, environment=None, shard_index=(1, 1), details=False):
+def run_identity(tool_paths, args):
+    """Return the release_commit and binary_sha256 of the Wefti binary that the run executes."""
+    identity = resolve_identity(tool_paths[1]["cmake"].resolve(), args.release_commit, args.binary_sha256)
+    return {key: identity[key] for key in IDENTITY_KEYS if key in identity}
+
+
+def build_report(rows, level, manifest, environment=None, shard_index=(1, 1), details=False, identity=None):
     """Summarize each split. Keep project details for the dev split, or for all with details."""
-    report = {}
+    report = dict(identity or {})
     if manifest.schema_version >= 2:
         report.update(schema_version=2, suite=manifest.suite, protocol=manifest.protocol,
                       pool_sha256=manifest.pool_sha256, environment=environment)
@@ -804,15 +817,21 @@ def build_report(rows, level, manifest, environment=None, shard_index=(1, 1), de
 
 
 def merge_reports(paths):
-    """Combine the shard reports of one schema 2 run. Return the manifest data, rows, and environment."""
+    """Combine the shard reports of one schema 2 run.
+
+    Return the manifest data, rows, environment, and identity.
+    """
     reports = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
     first = reports[0]
-    same = ("schema_version", "suite", "protocol", "pool_sha256")
+    same = ("schema_version", "suite", "protocol", "pool_sha256", "environment")
     if any(report.get("schema_version") != 2 or "shard" not in report for report in reports):
         raise ValueError("--merge reads only schema 2 shard reports.")
-    if any([report.get(key) for key in same] != [first.get(key) for key in same]
-           or report["environment"]["sha256"] != first["environment"]["sha256"] for report in reports):
+    if any([report.get(key) for key in same] != [first.get(key) for key in same] for report in reports):
         raise ValueError("The shard reports come from different manifests or tool environments.")
+    if not first.get("binary_sha256") or any(
+            [report.get(key) for key in IDENTITY_KEYS] != [first.get(key) for key in IDENTITY_KEYS]
+            for report in reports):
+        raise ValueError("The shard reports must record the same release_commit and binary_sha256.")
     try:
         shards = sorted(shard(report["shard"]) for report in reports)
     except argparse.ArgumentTypeError as error:
@@ -825,7 +844,7 @@ def merge_reports(paths):
         if parts:
             rows[split] = [row for part in parts for row in part.get("projects") or part["records"]]
     manifest = Manifest([], 2, first["suite"], first["protocol"], first["pool_sha256"])
-    return manifest, rows, first["environment"]
+    return manifest, rows, first["environment"], {key: first[key] for key in IDENTITY_KEYS if key in first}
 
 
 def percent(rate):
@@ -895,6 +914,8 @@ def parse_args(argv=None):
                              "for a schema 2 manifest.")
     parser.add_argument("--clone-timeout", type=int,
                         help="Set the time limit per Git command. Default: max(--timeout, 240).")
+    parser.add_argument("--release-commit", help="Record this Wefti commit as release_commit. Default: GITHUB_SHA.")
+    parser.add_argument("--binary-sha256", help="Require this SHA-256 digest of the staged Wefti binary.")
     parser.add_argument("--out-json", type=Path, required=True)
     parser.add_argument("--out-md", type=Path, required=True)
     parser.add_argument("--show-holdout-details", action="store_true", help="Include holdout project details.")
@@ -913,11 +934,18 @@ def parse_args(argv=None):
         parser.error("L2 requires the Ninja generator.")
     if args.out_json.resolve() == args.out_md.resolve():
         parser.error("Specify separate JSON and Markdown output files.")
+    try:
+        if args.release_commit is not None:
+            args.release_commit = validate_sha(args.release_commit, "--release-commit")
+        if args.binary_sha256 is not None:
+            args.binary_sha256 = validate_sha256(args.binary_sha256, "--binary-sha256")
+    except ValueError as error:
+        parser.error(str(error))
     return parser, args
 
 
 def evaluate_manifest(args, manifest):
-    """Evaluate the selected projects. Return the rows of each split and the tool environment."""
+    """Evaluate the selected projects. Return the rows of each split, the tool environment, and the identity."""
     args.schema_version = manifest.schema_version
     if manifest.schema_version >= 2 and (args.level, args.generator) != ("L2", "Ninja"):
         raise ValueError(f"The {PROTOCOL_V2} protocol requires --level L2 and the Ninja generator.")
@@ -931,6 +959,7 @@ def evaluate_manifest(args, manifest):
     environment = None
     with tempfile.TemporaryDirectory(prefix="wefti-unseen-tools-", dir=SCRATCH) as directory:
         envs, tool_paths = setup_paths(Path(directory).resolve(), args)
+        identity = run_identity(tool_paths, args)
         if manifest.schema_version >= 2:
             environment = environment_fingerprint(envs[0], Path(directory))
             environment["matches_manifest"] = environment["sha256"] == manifest.environment_sha256
@@ -946,21 +975,21 @@ def evaluate_manifest(args, manifest):
                     result = {"name": project["name"], "levels": {},
                               "failure_category": "evaluation", "error": str(error)}
             rows[split].append(result if details else public_record(result, manifest.schema_version))
-    return rows, environment
+    return rows, environment, identity
 
 
 def main(argv=None):
     parser, args = parse_args(argv)
     try:
         if args.merge:
-            manifest, rows, environment = merge_reports(args.merge)
+            manifest, rows, environment, identity = merge_reports(args.merge)
             level = "L2"
         else:
             manifest = load_manifest(args.manifest)
-            rows, environment = evaluate_manifest(args, manifest)
+            rows, environment, identity = evaluate_manifest(args, manifest)
             level = args.level
         report = build_report(rows, level, manifest, environment,
-                              (1, 1) if args.merge else args.shard, args.show_holdout_details)
+                              (1, 1) if args.merge else args.shard, args.show_holdout_details, identity)
         write_json(args.out_json, report)
         args.out_md.parent.mkdir(parents=True, exist_ok=True)
         args.out_md.write_text(markdown(report), encoding="utf-8")

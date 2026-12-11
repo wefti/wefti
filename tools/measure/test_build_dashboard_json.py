@@ -433,6 +433,13 @@ class DashboardTests(unittest.TestCase):
         self.assertEqual(snapshot["tracks"]["unseenHoldout"], self.base["tracks"]["unseenHoldout"])
         short = self.holdout_report("short.json", 299, 299, 61, header=header, projects_total=360)
         self.assertEqual(self.build("--unseen-holdout-v2", short)["tracks"]["unseenHoldoutV2"]["status"], "fail")
+        for matches, status in ((True, "pass"), (False, "fail")):
+            with self.subTest(matches_manifest=matches):
+                environment = {"sha256": "e" * 64, "matches_manifest": matches}
+                report = self.holdout_report(f"env-{matches}.json", 300, 300, 60, projects_total=360,
+                                             header={**header, "environment": environment})
+                track = self.build("--unseen-holdout-v2", report)["tracks"]["unseenHoldoutV2"]
+                self.assertEqual(track["status"], status)
         v1 = self.holdout_report("v1.json", 240, 240, 0)
         for flag, report in (("--unseen-holdout", path), ("--unseen-holdout-v2", v1)):
             with self.subTest(flag=flag), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exit_code:

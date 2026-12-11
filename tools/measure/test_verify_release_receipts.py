@@ -579,6 +579,11 @@ class VerifyReleaseReceiptsTests(unittest.TestCase):
              [("unseen_holdout_v2", "leak")]),
             ({"unseen_holdout_v2": self.holdout(300, 300, 60, projects_total=360)},
              [("unseen_holdout_v2", "invalid")]),
+            ({"unseen_holdout_v2": self.holdout(300, 300, 60, projects_total=360, header={
+                **v2, "environment": {**v2["environment"], "matches_manifest": True}})}, []),
+            ({"unseen_holdout_v2": self.holdout(300, 300, 60, projects_total=360, header={
+                **v2, "environment": {**v2["environment"], "matches_manifest": False}})},
+             [("unseen_holdout_v2", "failed")]),
         )
         for index, (receipts, expected) in enumerate(cases):
             with self.subTest(index=index):

@@ -168,6 +168,18 @@ class MainTest(unittest.TestCase):
             self.assertIn(f"pool_sha256={sha256(data).hexdigest()}", output.getvalue())
             self.assertTrue(any("language:C " in query for query in fake.queries))
 
+    def test_refuses_a_pool_path_that_git_can_track(self):
+        out = unseen_pool.ROOT / "conformance/corpus/pool-test-output.json"
+        fake = FakeSearch([node("org/a")])
+        with mock.patch.object(unseen_pool, "search_page", fake), \
+                mock.patch("sys.stderr", io.StringIO()) as error, self.assertRaises(SystemExit):
+            unseen_pool.main(["--vcpkg-upstreams", os.devnull, "--out", str(out),
+                              "--since", "2026-05-01", "--until", "2026-06-30"])
+        self.assertIn("Git can track", error.getvalue())
+        self.assertEqual(fake.queries, [])
+        self.assertFalse(out.exists())
+        self.assertFalse(unseen_pool.tracked_by_git(unseen_pool.ROOT / "env/corpus/pool.json"))
+
     def test_rejects_a_reversed_date_range(self):
         with self.assertRaises(SystemExit), mock.patch("sys.stderr", io.StringIO()):
             unseen_pool.main(["--vcpkg-upstreams", os.devnull, "--out", os.devnull,

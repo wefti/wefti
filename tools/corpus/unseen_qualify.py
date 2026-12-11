@@ -37,7 +37,6 @@ import json
 import os
 from pathlib import Path
 import shutil
-import subprocess
 import sys
 import tempfile
 import time
@@ -49,7 +48,7 @@ from unseen_eval import (
     environment_fingerprint, git_environment, lane_environments, oracle_red_reason, oracle_tools,
     restore_commands, run_command, run_lane_command, succeeded,
 )
-from unseen_pool import CORPUS, MIN_STARS, ROOT
+from unseen_pool import CORPUS, MIN_STARS, ROOT, tracked_by_git
 from unseen_select import validate_pin
 
 STRATA = tuple((category, tier) for category in CATEGORIES for tier in TIERS)
@@ -306,12 +305,6 @@ def oracle_environment(root, oracle):
     if not shutil.which("ninja", path=env["PATH"]):
         raise ValueError("Ninja is required on PATH.")
     return env, tools
-
-
-def tracked_by_git(path):
-    """Return whether Git could track the path: it is in the repository and no ignore rule covers it."""
-    return path.is_relative_to(ROOT) and subprocess.run(
-        ["git", "-C", ROOT, "check-ignore", "--quiet", path], capture_output=True).returncode != 0
 
 
 def parse_args(argv=None):

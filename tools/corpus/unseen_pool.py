@@ -12,7 +12,9 @@ corpus manifests, all holdout v1 entries, the vcpkg upstreams, each
 github.com/<owner>/<repo> in a tracked file, and Kitware/CMake.
 
     python3 tools/corpus/vcpkg_upstreams.py --vcpkg-repo <path> --fetch --out vcpkg.json
-    python3 tools/corpus/unseen_pool.py --vcpkg-upstreams vcpkg.json --out pool.json
+    python3 tools/corpus/unseen_pool.py --vcpkg-upstreams vcpkg.json --out env/corpus/pool.json
+
+The pool is private. The tool refuses an output path that Git can track.
 """
 
 import argparse
@@ -256,6 +258,12 @@ def pool_entry(node, language, cutoff, excluded_names, excluded_repos):
     }
 
 
+def tracked_by_git(path):
+    """Return whether Git could track the path: it is in the repository and no ignore rule covers it."""
+    return path.is_relative_to(ROOT) and subprocess.run(
+        ["git", "-C", ROOT, "check-ignore", "--quiet", path], capture_output=True, timeout=60).returncode != 0
+
+
 def source_commit():
     result = subprocess.run(["git", "-C", str(ROOT), "rev-parse", "HEAD"], capture_output=True,
                             text=True, check=False, timeout=60)
@@ -306,6 +314,9 @@ def main(argv=None):
     since = args.since or until.replace(year=until.year - 2, day=day)
     if since > until:
         parser.error("--since must not be after --until.")
+    if tracked_by_git(args.out.resolve()):
+        parser.error(f"Git can track {args.out}. Write the pool outside the repository or to an "
+                     "ignored path, for example env/corpus/.")
     try:
         document = build_pool(since, until, load_upstreams(args.vcpkg_upstreams), args.exclude)
         data = (json.dumps(document, indent=2, ensure_ascii=False) + "\n").encode()

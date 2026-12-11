@@ -1354,7 +1354,10 @@ def parse_holdout(report, gate):
     categories = {label: holdout_counts(row, gate.min_pass_rate)
                   for label, row in categories.items() if label in HOLDOUT_CATEGORIES}
 
-    failed = payload.get("status", report.get("status")) == "fail" or report.get("sealed") is False
+    # A run in a tool environment other than the qualification environment does not count.
+    environment = report.get("environment")
+    failed = (payload.get("status", report.get("status")) == "fail" or report.get("sealed") is False
+              or (isinstance(environment, dict) and environment.get("matches_manifest") is False))
     return HoldoutResult(aggregate, projects_total, level_rates, failure_categories, oracle_red_reasons,
                          categories, failed)
 
