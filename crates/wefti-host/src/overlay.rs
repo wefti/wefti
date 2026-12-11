@@ -1021,6 +1021,7 @@ impl<H: Host + ?Sized> Host for OverlayHost<H> {
         view: crate::RegistryView,
     ) -> HostResult<Option<Vec<BString>>>);
     crate::forward_host!(@method base, is_terminal(stream: Stream) -> bool);
+    crate::forward_host!(@method base, terminal_size(stream: Stream) -> Option<(usize, usize)>);
     crate::forward_host!(@method base, terminal_width(stream: Stream) -> Option<usize>);
     crate::forward_host!(@method base, now() -> FileTime);
     crate::forward_host!(@method base, note_clock_content());

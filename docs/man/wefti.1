@@ -433,6 +433,9 @@ for Ninja Multi-Config,
 to write a build trace and summary, and
 .BI \-t " tool"
 to run a Ninja tool.
+Use
+.B \-\-no\-motion
+to disable the progress animation for this build.
 .SS New and init subcommands
 .BI "wefti new " name
 creates a project in a new or empty directory with that name.
@@ -604,6 +607,9 @@ subdirectory if it contains
 or
 .IR CMakeCache.txt .
 Otherwise, it uses the current directory.
+Use
+.B \-\-no\-motion
+to disable the progress animation for this test run.
 Use
 .B \-\-failed
 to rerun tests from the previous failure log,
@@ -2198,6 +2204,15 @@ is non-empty.
 .B CLICOLOR_FORCE=1
 forces ANSI color in rich mode and overrides
 .BR NO_COLOR .
+.TP
+.B WEFTI_NO_MOTION
+Set to 1 to disable the build and test animations.
+.TP
+.B WEFTI_PROGRESS
+Set to perch for compact output, ascii for ASCII art, or off for plain output.
+.TP
+.B WEFTI_THEME
+Set to light or dark to select the progress colors.
 .TP
 .B WEFTI_PROFILE
 Set the native configure profile output directory.

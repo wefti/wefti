@@ -45,6 +45,12 @@ wefti build build --config Release
 
 Use `-j N` to limit parallel jobs and `-k N` to stop after N failures. Use `0` with `-j` for the maximum job count or with `-k` to continue all jobs that can run. Use `-n` to preview the build and `-v` to print full command lines. For Ninja Multi-Config, use `--config <config>` to select a configuration. Use `--profile[=<dir>]` to save a build trace and summary, or `-t <tool> [args...]` to run a Ninja tool.
 
+### Terminal progress
+
+During `wefti build` and `wefti test`, a weaver bird adds strands to a nest as commands or tests finish. In a small terminal, the bird follows a progress bar. The bird can move while a single job runs. The build total can change if Ninja calculates a new plan.
+
+The animation uses standard error. It starts after 150 ms and stops for interactive build commands. A dry run, a redirected standard error stream, `CI`, or `TERM=dumb` disables it. Use `--no-motion` for one run or set `WEFTI_NO_MOTION=1` for all runs. To keep the bird and remove the colors, set `NO_COLOR=1`.
+
 For Ninja and Ninja Multi-Config, native `wefti --build` uses the built-in executor if the configured Ninja executable is unset or unavailable. `cmake --build` keeps the CMake 4.5.1 behavior. To call the built-in executor through `ninja`, install the optional [Ninja shim](#run-cmake-through-shims-with-wefti-shim).
 
 ## Create a project with `wefti new` or `wefti init`
@@ -128,6 +134,7 @@ wefti test build -R smoke --repeat-until-fail 10 --slow
 | `-j N`, `--parallel N` | Run up to N jobs. Use `0` for the maximum. |
 | `-C <config>`, `--config <config>` | Select a build configuration. |
 | `--failed` | Rerun tests from the previous failure log. |
+| `--no-motion` | Print test results without the animation. |
 | `--watch` | Rebuild and test when source files change. |
 | `--repeat-until-fail N` | Run each test up to N times or until it fails. |
 | `-R <regex>`, `-E <regex>` | Include or exclude tests by name. |

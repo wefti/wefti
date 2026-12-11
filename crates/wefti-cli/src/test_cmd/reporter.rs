@@ -10,8 +10,8 @@ use wefti_ctest::{TestEventInfo, TestEventResult, TestEventStatus, TestEvents};
 use wefti_host::{Host, Stream};
 use wefti_instrument::interrupt::is_interrupted;
 
-const CLEAR_LINE: &str = "\r\x1b[2K";
-const UP: &str = "\x1b[1A";
+use crate::motion::{Scene, TICK};
+
 const SLOWEST: usize = 10;
 const MAX_FAILURE_OUTPUT: usize = 256 * 1024;
 const TOTAL_FAILURE_OUTPUT: usize = 16 * 1024 * 1024;
@@ -37,22 +37,35 @@ struct State {
     failures: Vec<Failure>,
     failure_bytes: usize,
     omitted_output: bool,
-    rows: usize,
+    scene: Option<Scene>,
+    partial: bool,
 }
 
 pub(super) struct Reporter {
     host: Arc<dyn Host>,
     stream: Stream,
     terminal: bool,
-    width: Option<usize>,
     slow: bool,
     verbose: bool,
     start: Duration,
     state: Mutex<State>,
 }
 
+impl Host for Reporter {
+    wefti_host::forward_host!(host, fs, env, process, services_except_output);
+
+    fn write_out(&self, stream: Stream, bytes: &[u8]) {
+        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+        self.clear(&mut state);
+        self.host.write_out(stream, bytes);
+        if !bytes.is_empty() && self.host.is_terminal(stream) {
+            state.partial = !bytes.ends_with(b"\n");
+        }
+    }
+}
+
 impl Reporter {
-    pub(super) fn new(host: Arc<dyn Host>, slow: bool, verbose: bool) -> Self {
+    pub(super) fn new(host: Arc<dyn Host>, slow: bool, verbose: bool, no_motion: bool) -> Self {
         let stream = if host.is_terminal(Stream::Stderr) {
             Stream::Stderr
         } else {
@@ -61,16 +74,15 @@ impl Reporter {
         let terminal = host.is_terminal(stream);
         Self {
             terminal,
-            width: terminal
-                .then(|| host.terminal_width(stream))
-                .flatten()
-                .filter(|width| *width > 1),
+            state: Mutex::new(State {
+                scene: Scene::new(host.as_ref(), no_motion, "Test"),
+                ..State::default()
+            }),
             start: host.monotonic(),
             host,
             stream,
             slow,
             verbose,
-            state: Mutex::default(),
         }
     }
 
@@ -78,6 +90,7 @@ impl Reporter {
         let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
         self.clear(&mut state);
         let total = state.total?;
+        let elapsed = self.host.monotonic().saturating_sub(self.start);
         for failure in &state.failures {
             if let Some(test) = state.tests.get(&failure.index) {
                 self.output_block(
@@ -101,7 +114,10 @@ impl Reporter {
             }
         }
         let skipped = total.saturating_sub(passed + failed);
-        let elapsed = self.host.monotonic().saturating_sub(self.start);
+        let done = state.results.len();
+        if let Some(scene) = &mut state.scene {
+            scene.complete(self.host.as_ref(), done, total, failed > 0);
+        }
         self.write(&format!(
             "\n{passed} passed, {failed} failed, {skipped} skipped in {:.2}s\n",
             elapsed.as_secs_f64()
@@ -134,49 +150,60 @@ impl Reporter {
     }
 
     fn clear(&self, state: &mut State) {
-        if state.rows == 0 {
-            return;
+        if let Some(scene) = &mut state.scene {
+            scene.clear(self.host.as_ref());
         }
-        let mut text = String::new();
-        for _ in 1..state.rows {
-            text.push_str(CLEAR_LINE);
-            text.push_str(UP);
-        }
-        text.push_str(CLEAR_LINE);
-        self.write(&text);
-        state.rows = 0;
     }
 
-    fn draw(&self, state: &mut State) {
-        let Some(width) = self.width else {
-            return;
-        };
-        if is_interrupted() || state.active.is_empty() {
-            return;
+    pub(super) fn with_progress<T>(&self, run: impl FnOnce() -> T) -> T {
+        if self
+            .state
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .scene
+            .is_none()
+        {
+            return run();
         }
-        let width = width.saturating_sub(1).max(1);
-        let height = self
-            .host
-            .env_get(b"LINES")
-            .as_ref()
-            .and_then(|lines| super::parse_number::<usize>(lines))
-            .unwrap_or(24);
-        // Keep space for the command output above the live rows.
-        let limit = height.saturating_sub(2).clamp(1, 8);
-        let hidden = state.active.len().saturating_sub(limit.saturating_sub(1));
-        let overflow = state.active.len() > limit;
-        let lines = if overflow { limit - 1 } else { limit };
-        let mut display = state
-            .active
-            .values()
-            .take(lines)
-            .map(|name| fit(&format!("RUN  {name}"), width))
-            .collect::<Vec<_>>();
-        if overflow {
-            display.push(fit(&format!("RUN  +{hidden} tests"), width));
-        }
-        self.write(&display.join("\n"));
-        state.rows = display.len();
+        std::thread::scope(|scope| {
+            let (stop, cancel) = std::sync::mpsc::channel::<()>();
+            let _timer = std::thread::Builder::new()
+                .name("wefti-test-progress".into())
+                .spawn_scoped(scope, move || {
+                    while let Err(std::sync::mpsc::RecvTimeoutError::Timeout) =
+                        cancel.recv_timeout(TICK)
+                    {
+                        if is_interrupted() {
+                            break;
+                        }
+                        let mut state = self.state.lock().unwrap_or_else(PoisonError::into_inner);
+                        let State {
+                            scene,
+                            active,
+                            total,
+                            results,
+                            partial,
+                            ..
+                        } = &mut *state;
+                        if !*partial
+                            && let Some(scene) = scene
+                            && let Some(label) = active.values().next()
+                        {
+                            scene.tick(
+                                self.host.as_ref(),
+                                results.len(),
+                                total.unwrap_or_default(),
+                                active.len(),
+                                label,
+                            );
+                        }
+                    }
+                    self.clear(&mut self.state.lock().unwrap_or_else(PoisonError::into_inner));
+                });
+            let result = run();
+            drop(stop);
+            result
+        })
     }
 
     fn slow_report(&self, state: &State) {
@@ -227,10 +254,10 @@ impl TestEvents for Reporter {
             .tests
             .entry(test.index)
             .or_insert_with(|| test.clone());
-        if self.width.is_some() {
-            self.clear(&mut state);
+        if let Some(scene) = &mut state.scene {
+            scene.start(self.host.as_ref());
             state.active.insert(test.index, display_name(&test.name));
-            self.draw(&mut state);
+            state.results.remove(&test.index);
         }
     }
 
@@ -246,8 +273,10 @@ impl TestEvents for Reporter {
             TestEventStatus::Skipped => "SKIP",
         };
         let mut line = format!("{tag} {} {name}", time(result.duration));
-        if result.status == TestEventStatus::NotRun
-            && let Some(detail) = &result.detail
+        if matches!(
+            result.status,
+            TestEventStatus::NotRun | TestEventStatus::Failed | TestEventStatus::Timeout
+        ) && let Some(detail) = &result.detail
         {
             let _ = write!(line, " - {}", clean_text(detail, false));
         }
@@ -281,7 +310,7 @@ impl TestEvents for Reporter {
                 duration: result.duration,
             },
         );
-        self.draw(&mut state);
+        state.partial = false;
     }
 }
 
@@ -302,16 +331,6 @@ fn clean_text(bytes: &[u8], multiline: bool) -> String {
             } else {
                 c
             }
-        })
-        .collect()
-}
-
-fn fit(text: &str, width: usize) -> String {
-    let mut columns = 0;
-    text.chars()
-        .take_while(|c| {
-            columns += if c.is_ascii() { 1 } else { 2 };
-            columns <= width
         })
         .collect()
 }
@@ -362,7 +381,7 @@ mod tests {
     #[test]
     fn pipe_prints_completion_lines_and_defers_failure_output() -> Result<(), std::str::Utf8Error> {
         let host = Arc::new(PureHost::default());
-        let reporter = Reporter::new(host.clone(), true, false);
+        let reporter = Reporter::new(host.clone(), true, false, false);
         let fast = test(1, "fast");
         let slow = test(2, "slow");
         reporter.plan(2);
@@ -396,31 +415,39 @@ mod tests {
     }
 
     #[test]
-    fn live_rows_fit_and_clear_in_a_small_terminal() {
+    fn a_failed_test_keeps_the_exception_on_the_result_line() {
+        let host = Arc::new(PureHost::default());
+        let reporter = Reporter::new(host.clone(), false, false, false);
+        let case = test(1, "example");
+        let mut failure = result(TestEventStatus::Failed, 4, b"");
+        failure.detail = Some("Exception: SegFault".into());
+        reporter.finished(&case, &failure);
+        assert_eq!(
+            host.stream_bytes(Stream::Stdout),
+            b"FAIL 4.00ms example - Exception: SegFault\n"
+        );
+    }
+
+    #[test]
+    fn a_short_run_keeps_plain_result_lines_in_a_small_terminal() {
         let host = Arc::new(PureHost::default());
         host.env_set(b"LINES", Some(b"3"));
-        let mut reporter = Reporter::new(host.clone(), false, true);
+        let mut reporter = Reporter::new(host.clone(), false, true, false);
         reporter.terminal = true;
         reporter.stream = Stream::Stderr;
-        reporter.width = Some(80);
         reporter.plan(2);
         let first = test(1, "first");
         let second = test(2, "second");
         reporter.started(&first);
         reporter.started(&second);
-        assert_eq!(
-            host.stream_bytes(Stream::Stderr),
-            b"RUN  first\r\x1b[2KRUN  +2 tests"
-        );
+        assert!(host.stream_bytes(Stream::Stderr).is_empty());
         reporter.finished(&second, &result(TestEventStatus::Skipped, 0, b""));
         reporter.finished(&first, &result(TestEventStatus::Passed, 11, b"one line\n"));
         assert_eq!(reporter.complete(), Some(vec![first, second]));
         assert_eq!(
             host.stream_bytes(Stream::Stderr),
-            b"RUN  first\r\x1b[2KRUN  +2 tests\r\x1b[2KSKIP 0.00ms second\nRUN  first\r\x1b[2KPASS 11.00ms first\n\n--- Output for first ---\none line\n--- End of output ---\n\n1 passed, 0 failed, 1 skipped in 0.00s\n"
+            b"SKIP 0.00ms second\nPASS 11.00ms first\n\n--- Output for first ---\none line\n--- End of output ---\n\n1 passed, 0 failed, 1 skipped in 0.00s\n"
         );
-        assert_eq!(fit("RUN  Long test", 8), "RUN  Lon");
-        assert_eq!(fit("RUN  混合", 8), "RUN  混");
         assert!(host.stream_bytes(Stream::Stdout).is_empty());
     }
 
@@ -428,7 +455,7 @@ mod tests {
     fn a_terminal_without_width_prints_clean_lines_and_decodes_test_output()
     -> Result<(), std::str::Utf8Error> {
         let host = Arc::new(PureHost::default());
-        let mut reporter = Reporter::new(host.clone(), false, true);
+        let mut reporter = Reporter::new(host.clone(), false, true, false);
         reporter.terminal = true;
         let entry = test(1, "malformed");
         reporter.plan(1);
@@ -450,7 +477,7 @@ mod tests {
     #[test]
     fn a_test_that_cannot_start_reports_the_execution_diagnostic() {
         let host = Arc::new(PureHost::default());
-        let reporter = Reporter::new(host.clone(), false, false);
+        let reporter = Reporter::new(host.clone(), false, false, false);
         let entry = test(1, "missing");
         reporter.plan(1);
         reporter.started(&entry);
@@ -470,7 +497,7 @@ mod tests {
     #[test]
     fn noisy_failures_respect_both_output_limits() {
         let host = Arc::new(PureHost::default());
-        let reporter = Reporter::new(host.clone(), false, false);
+        let reporter = Reporter::new(host.clone(), false, false, false);
         let entry = test(1, "noisy");
         reporter.plan(1);
         reporter.started(&entry);

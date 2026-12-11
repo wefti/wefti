@@ -114,6 +114,7 @@ Register-ArgumentCompleter -Native -CommandName wefti -ScriptBlock {
             @{ Name = '-v'; Tip = 'Print full command lines' }
             @{ Name = '--verbose'; Tip = 'Print full command lines' }
             @{ Name = '--config'; Tip = 'Select a build configuration' }
+            @{ Name = '--no-motion'; Tip = 'Disable the progress animation' }
             @{ Name = '--profile'; Tip = 'Write a build trace and summary' }
             @{ Name = '-t'; Tip = 'Run a Ninja tool' }
             @{ Name = '--'; Tip = 'End option parsing' }
@@ -137,6 +138,7 @@ Register-ArgumentCompleter -Native -CommandName wefti -ScriptBlock {
             @{ Name = '-C'; Tip = 'Select a build configuration' }
             @{ Name = '--config'; Tip = 'Select a build configuration' }
             @{ Name = '--failed'; Tip = 'Run tests from the previous failure log' }
+            @{ Name = '--no-motion'; Tip = 'Disable the progress animation' }
             @{ Name = '--watch'; Tip = 'Rebuild and test when source files change' }
             @{ Name = '--repeat-until-fail'; Tip = 'Run each test up to this many times or until it fails' }
             @{ Name = '-R'; Tip = 'Include tests by name' }

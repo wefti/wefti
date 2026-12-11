@@ -97,6 +97,9 @@ Wefti ignores an invalid hermetic allow entry and prints a warning.
 | `WEFTI_ORACLE_MODE` | Set to `1` to force compatibility mode even when invoked as `wefti`. |
 | `WEFTI_DIAGNOSTICS` | In native mode, select `cmake` or `rich`. Defaults to `rich` on a terminal stderr and `cmake` otherwise. |
 | `NO_COLOR`, `CLICOLOR_FORCE` | Non-empty `NO_COLOR` disables ANSI color. `CLICOLOR_FORCE=1` forces color in rich mode and overrides `NO_COLOR`. |
+| `WEFTI_NO_MOTION` | Set to `1` to disable the animation for `wefti build` and `wefti test`. |
+| `WEFTI_PROGRESS` | The default uses the terminal size. Set `perch` for a small bird, `ascii` for ASCII art, or `off` for plain results. |
+| `WEFTI_THEME` | Set `light` or `dark` for the bird colors. The default uses the background from `COLORFGBG` if available. |
 | `WEFTI_NO_HINTS` | Set to `1` to suppress trailing native `find_package()` hint lines on stderr after failed lookups, and the spelling hint for an unused `-D` variable. The `help:` line of a rich error does not depend on this variable. |
 | `WEFTI_PROFILE` | Set the native configure profile output directory (writes `flamegraph.html`, `trace.json`, `stacks.folded`, `run-*`, and `current`). |
 | `WEFTI_PROFILE_KEEP_CACHE` | Set to `1` to keep the probe cache active during a profiled configure. The value has the same effect as `--profile=<dir>,keep-cache`. |

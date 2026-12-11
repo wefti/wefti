@@ -909,9 +909,14 @@ pub trait Host: Send + Sync {
     /// Return `true` if `stream` is attached to an interactive terminal.
     fn is_terminal(&self, stream: Stream) -> bool;
 
-    /// Return the column width of `stream` when attached to a terminal.
-    fn terminal_width(&self, _stream: Stream) -> Option<usize> {
+    /// Return the visible columns and rows of the terminal, if known.
+    fn terminal_size(&self, _stream: Stream) -> Option<(usize, usize)> {
         None
+    }
+
+    /// Return the column width of `stream` when attached to a terminal.
+    fn terminal_width(&self, stream: Stream) -> Option<usize> {
+        self.terminal_size(stream).map(|(cols, _)| cols)
     }
 
     /// Current wall-clock timestamp.

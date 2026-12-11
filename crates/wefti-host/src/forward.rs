@@ -90,6 +90,10 @@ macro_rules! forward_host {
         $crate::forward_host!(@method $base, run_windows_raw_bounded(req: &$crate::RunRequest, raw_args: &[u8], limit: usize) -> $crate::HostResult<$crate::RunOutput>);
     };
     (@ $base:ident, services) => {
+        $crate::forward_host!(@ $base, services_except_output);
+        $crate::forward_host!(@method $base, write_out(stream: $crate::Stream, bytes: &[u8]));
+    };
+    (@ $base:ident, services_except_output) => {
         $crate::forward_host!(@method $base, registry_host_view() -> Option<$crate::RegistryView>);
         $crate::forward_host!(@method $base, registry_value(root: $crate::RegistryRoot,
             subkey: &[u8],
@@ -110,9 +114,9 @@ macro_rules! forward_host {
             subkey: &[u8],
             view: $crate::RegistryView,
         ) -> $crate::HostResult<Option<Vec<$crate::BString>>>);
-        $crate::forward_host!(@method $base, write_out(stream: $crate::Stream, bytes: &[u8]));
         $crate::forward_host!(@method $base, read_stdin(limit: u64) -> $crate::HostResult<Vec<u8>>);
         $crate::forward_host!(@method $base, is_terminal(stream: $crate::Stream) -> bool);
+        $crate::forward_host!(@method $base, terminal_size(stream: $crate::Stream) -> Option<(usize, usize)>);
         $crate::forward_host!(@method $base, terminal_width(stream: $crate::Stream) -> Option<usize>);
         $crate::forward_host!(@method $base, now() -> $crate::FileTime);
         $crate::forward_host!(@method $base, now_for_cache() -> $crate::FileTime);

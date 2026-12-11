@@ -79,8 +79,8 @@ _wefti_completions() {
     if [[ $COMP_CWORD -ge 2 ]]; then
         local workflow_opts=""
         case "$first" in
-            build) workflow_opts="-j -k -n -v --verbose --config --profile -t --" ;;
-            test) workflow_opts="-j --parallel -C --config --failed --watch --repeat-until-fail -R -E -L -LE --slow --output-on-failure -V --verbose --stop-on-failure --timeout" ;;
+            build) workflow_opts="-j -k -n -v --verbose --config --no-motion --profile -t --" ;;
+            test) workflow_opts="-j --parallel -C --config --failed --no-motion --watch --repeat-until-fail -R -E -L -LE --slow --output-on-failure -V --verbose --stop-on-failure --timeout" ;;
             new) workflow_opts="--exe --lib --lang --std --test --preset --no-preset" ;;
             init) workflow_opts="--name --exe --lib --lang --std --test --preset --no-preset" ;;
             env) workflow_opts="--arch --vs --json --shell --" ;;

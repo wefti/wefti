@@ -1,9 +1,9 @@
 
 wefti extensions
-  wefti build [<dir>] [<targets>...] [-j N] [-k N] [-n] [-v]
+  wefti build [<dir>] [<targets>...] [-j N] [-k N] [-n] [-v] [--no-motion]
               [--config <cfg>] [--profile[=<dir>]] [-t <tool> [args...]]
                                Build with the built-in Ninja executor.
-  wefti test [<dir>] [-j N] [-C <cfg>] [--failed] [--watch]
+  wefti test [<dir>] [-j N] [-C <cfg>] [--failed] [--watch] [--no-motion]
              [-R|-E <regex>] [-L|-LE <label>] [--slow] [--timeout <secs>]
                                Run CTest tests and show their results.
   wefti new <name> [--exe|--lib] [--lang c|cxx] [--std <N>] [--test]

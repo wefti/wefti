@@ -11,6 +11,23 @@ use std::path::PathBuf;
 /// Ninja tool version advertised by Wefti's built-in executor.
 pub const NINJA_COMPAT_VERSION: &str = "1.13.2";
 
+/// An optional live display for a native build.
+pub trait BuildProgress: Send + Sync {
+    /// Refresh the display and return the delay until the next refresh.
+    /// `total` can change when Ninja reloads the build plan.
+    fn tick(
+        &self,
+        host: &dyn wefti_host::Host,
+        finished: usize,
+        total: usize,
+        running: usize,
+        label: &str,
+    ) -> Option<std::time::Duration>;
+
+    /// Remove the display before command output or an interactive command.
+    fn clear(&self, host: &dyn wefti_host::Host);
+}
+
 /// Execution options for a Ninja build invocation.
 #[derive(Clone)]
 pub struct BuildOptions {
@@ -32,6 +49,10 @@ pub struct BuildOptions {
     pub profile_dir: Option<PathBuf>,
     /// Optional check that returns true when the build must stop dispatching work.
     pub cancel: Option<std::sync::Arc<dyn Fn() -> bool + Send + Sync>>,
+    /// Use one line per completed job even when stdout is a terminal.
+    pub plain_status: bool,
+    /// Replace Ninja's terminal redraws. Keep the plain output on stdout.
+    pub progress: Option<std::sync::Arc<dyn BuildProgress>>,
     /// Optional process environment. By default, commands inherit the host environment.
     pub env: Option<Vec<(wefti_base::BString, wefti_base::BString)>>,
 }
@@ -48,6 +69,8 @@ impl Default for BuildOptions {
             verbose: false,
             profile_dir: None,
             cancel: None,
+            plain_status: false,
+            progress: None,
             env: None,
         }
     }

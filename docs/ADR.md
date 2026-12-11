@@ -1337,3 +1337,10 @@ protected root during the same run. Each probe still checks the files it read.
 
 The [listing cache](../crates/wefti-store/src/stamp/persistent_sdk.rs) stores
 the data next to the file digests. Verification mode ignores the saved listings.
+
+## ADR-074 Read terminal dimensions through the host
+
+Native progress output must fit the visible rows and columns after a resize.
+The host returns both dimensions from one terminal query. A host without
+this information can return `None`. Callers that need only the width can
+still use `terminal_width`. The CMake front end does not use the animation.

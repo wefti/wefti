@@ -9,6 +9,9 @@ pub(crate) const BUFFER_LIMIT: usize = 32 * 1024 * 1024;
 
 pub(crate) struct Status<'a> {
     host: &'a dyn Host,
+    progress: Option<&'a dyn crate::BuildProgress>,
+    label: String,
+    partial: bool,
     template: String,
     terminal: bool,
     width: usize,
@@ -24,8 +27,15 @@ pub(crate) struct Status<'a> {
 }
 
 impl<'a> Status<'a> {
-    pub(crate) fn new(host: &'a dyn Host, origin: Duration) -> Self {
-        let terminal = host.is_terminal(Stream::Stdout)
+    pub(crate) fn new(
+        host: &'a dyn Host,
+        origin: Duration,
+        plain: bool,
+        progress: Option<&'a dyn crate::BuildProgress>,
+    ) -> Self {
+        let terminal = !plain
+            && progress.is_none()
+            && host.is_terminal(Stream::Stdout)
             && !host
                 .env_get(b"TERM")
                 .is_some_and(|term| term.as_slice() == b"dumb");
@@ -35,6 +45,9 @@ impl<'a> Status<'a> {
         );
         Self {
             host,
+            progress,
+            label: String::new(),
+            partial: false,
             template,
             terminal,
             width: host.terminal_width(Stream::Stdout).unwrap_or(80),
@@ -48,6 +61,29 @@ impl<'a> Status<'a> {
             buffered: Vec::new(),
             overflow: false,
         }
+    }
+
+    pub(crate) fn wait<T>(&self, receive: &std::sync::mpsc::Receiver<T>) -> Option<T> {
+        use std::sync::mpsc::RecvTimeoutError;
+        if !self.console
+            && !self.partial
+            && let Some(progress) = self.progress
+        {
+            while let Some(delay) = progress.tick(
+                self.host,
+                self.finished,
+                self.total,
+                self.running,
+                &self.label,
+            ) {
+                match receive.recv_timeout(delay) {
+                    Ok(result) => return Some(result),
+                    Err(RecvTimeoutError::Timeout) => {}
+                    Err(RecvTimeoutError::Disconnected) => return None,
+                }
+            }
+        }
+        receive.recv().ok()
     }
 
     fn prefix(&self) -> String {
@@ -97,6 +133,9 @@ impl<'a> Status<'a> {
     pub(crate) fn start(&mut self, label: &str, console: bool) {
         self.started += 1;
         self.running += 1;
+        if self.progress.is_some() && !console {
+            label.clone_into(&mut self.label);
+        }
         self.total = self.total.max(self.started);
         if console {
             self.line(label, false);
@@ -109,6 +148,9 @@ impl<'a> Status<'a> {
     pub(crate) fn finish(&mut self, label: &str, console: bool, output: &[u8]) {
         self.running -= 1;
         self.finished += 1;
+        if self.label == label {
+            self.label.clear();
+        }
         if console {
             self.console = false;
             self.flush_buffered();
@@ -160,6 +202,10 @@ impl<'a> Status<'a> {
                 self.host.write_out(Stream::Stdout, b"\r\x1b[K");
                 self.live = false;
             }
+            if let Some(progress) = self.progress {
+                progress.clear(self.host);
+                self.partial = !bytes.ends_with(b"\n");
+            }
             self.host.write_out(Stream::Stdout, bytes);
         }
     }
@@ -175,6 +221,9 @@ impl<'a> Status<'a> {
     }
 
     pub(crate) fn end(&mut self) {
+        if let Some(progress) = self.progress {
+            progress.clear(self.host);
+        }
         if self.live {
             self.host.write_out(Stream::Stdout, b"\n");
             self.live = false;
@@ -191,7 +240,7 @@ mod tests {
     fn expands_status_variables_in_plain_output() {
         let host = PureHost::new("/b".into(), "/wefti".into());
         host.env_set(b"NINJA_STATUS", Some(b"%f/%t %r %u %e %p %% "));
-        let mut status = Status::new(&host, Duration::ZERO);
+        let mut status = Status::new(&host, Duration::ZERO, false, None);
         status.total = 2;
         status.start("Compile a", false);
         status.finish("Compile a", false, b"");

@@ -73,6 +73,7 @@ _wefti_native_build() {
     '-n[Print commands without running them]' \
     '(-v --verbose)'{-v,--verbose}'[Print full command lines]' \
     '--config[Select a build configuration]:configuration:_wefti_configs' \
+    '--no-motion[Disable the progress animation]' \
     '--profile=-[Write a build trace and summary]::directory:_directories' \
     '-t[Run a Ninja tool]:tool:' \
     '--[End option parsing]' \
@@ -85,6 +86,7 @@ _wefti_native_test() {
     '(-j --parallel)'{-j+,--parallel=}'[Limit the number of parallel jobs]:jobs:' \
     '(-C --config)'{-C,--config=}'[Select a build configuration]:configuration:_wefti_configs' \
     '--failed[Run tests from the previous failure log]' \
+    '--no-motion[Disable the progress animation]' \
     '--watch[Rebuild and test when source files change]' \
     '--repeat-until-fail=[Run each test up to this many times or until it fails]:count:' \
     '-R[Include tests by name]:regular expression:' \

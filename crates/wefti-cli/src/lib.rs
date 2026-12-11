@@ -28,6 +28,7 @@ mod instrumentation;
 mod lint_cmd;
 mod make_depends;
 mod modernize_cmd;
+mod motion;
 mod msvc_compile_depends;
 mod new_cmd;
 mod open;

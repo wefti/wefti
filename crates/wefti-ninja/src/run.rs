@@ -78,7 +78,12 @@ pub fn run_build(options: &BuildOptions, host: &dyn Host) -> Result<BuildOutcome
         jobs,
         lock_dir: lock_dir.as_deref(),
         origin: host.monotonic(),
-        status: Status::new(host, host.monotonic()),
+        status: Status::new(
+            host,
+            host.monotonic(),
+            options.plain_status,
+            options.progress.as_deref(),
+        ),
         outcome: BuildOutcome::default(),
         trace: Trace::default(),
     };
@@ -444,7 +449,7 @@ impl<'a> Phase<'a> {
                 if jobs.running.is_empty() {
                     break;
                 }
-                let Ok((id, result)) = receive.recv() else {
+                let Some((id, result)) = session.status.wait(&receive) else {
                     error = Some(invalid("A Ninja worker stopped without returning a result"));
                     break;
                 };

@@ -23,6 +23,7 @@ Usage: wefti test [<dir>] [options]
   -j, --parallel N        Run up to N jobs at a time. Use 0 for the maximum.
   -C, --config CONFIG     Select a build configuration.
   --failed                Run the tests from the previous failure log.
+  --no-motion             Print test results without the animation.
   --watch                 Rebuild and test when source files change.
   --repeat-until-fail N   Run each test up to N times or until it fails.
   -R REGEX, -E REGEX      Include or exclude tests by name.
@@ -44,6 +45,7 @@ struct Options {
     forwarded: Vec<BString>,
     failed: bool,
     watch: bool,
+    no_motion: bool,
     slow: bool,
     verbose: bool,
 }
@@ -65,6 +67,7 @@ impl Options {
             match flag {
                 b"-h" | b"--help" if inline.is_none() => return Ok(None),
                 b"--failed" if inline.is_none() => options.failed = true,
+                b"--no-motion" if inline.is_none() => options.no_motion = true,
                 b"--watch" if inline.is_none() => options.watch = true,
                 b"--slow" if inline.is_none() => options.slow = true,
                 b"-V" | b"--verbose" if inline.is_none() => options.verbose = true,
@@ -230,23 +233,26 @@ fn run_tests(
         Arc::clone(host),
         options.slow,
         options.verbose,
+        options.no_motion,
     ));
     // The interrupt thread must stay independent of reporter writes.
-    let run = guard_and_flush(
-        options.watch,
-        |_| {},
-        || {
-            if options.watch && is_interrupted() {
-                return 130;
-            }
-            run_ctest_with_events(
-                &options.ctest_args(dir, include),
-                Arc::clone(host),
-                Some(reporter.clone()),
-                true,
-            )
-        },
-    );
+    let run = reporter.with_progress(|| {
+        guard_and_flush(
+            options.watch,
+            |_| {},
+            || {
+                if options.watch && is_interrupted() {
+                    return 130;
+                }
+                run_ctest_with_events(
+                    &options.ctest_args(dir, include),
+                    reporter.clone(),
+                    Some(reporter.clone()),
+                    true,
+                )
+            },
+        )
+    });
     if run.signal.is_some() || (options.watch && is_interrupted()) {
         return (130, None);
     }

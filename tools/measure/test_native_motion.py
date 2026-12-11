@@ -52,7 +52,7 @@ VOLATILE_ENV = (
     "CI", "CONTINUOUS_INTEGRATION", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "CIRCLECI",
     "TRAVIS", "TF_BUILD", "APPVEYOR", "JENKINS_URL", "TEAMCITY_VERSION", "BUILD_NUMBER",
     "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "FORCE_COLOR", "COLUMNS", "LINES",
-    "WEFTI_NO_MOTION", "CMAKE_GENERATOR", "CMAKE_BUILD_PARALLEL_LEVEL",
+    "WEFTI_NO_MOTION", "WEFTI_PROGRESS", "WEFTI_THEME", "CMAKE_GENERATOR", "CMAKE_BUILD_PARALLEL_LEVEL",
     "CTEST_PARALLEL_LEVEL", "CTEST_OUTPUT_ON_FAILURE", "CTEST_PROGRESS_OUTPUT",
     "CMAKE_COLOR_DIAGNOSTICS", "NINJA_STATUS",
 )
@@ -270,6 +270,61 @@ class NativeMotionTest(unittest.TestCase):
     def assert_no_redraw(self, run: Run) -> None:
         self.assertIsNone(REDRAW.search(run.stderr), f"unexpected redraw\n{run.describe()}")
         self.assert_clean_stdout(run)
+
+    def test_terminal_stdout_stays_plain_when_stderr_is_redirected(self) -> None:
+        self.fresh_build_dir()
+        (self.bld / "build.ninja").write_text(
+            "rule fast\n  command = true\n  description = First step\nbuild first: fast\n",
+            encoding="utf-8",
+        )
+        master, slave = pty.openpty()
+        try:
+            run = subprocess.run(
+                [str(WEFTI), "build", str(self.bld)], cwd=self.root, env=self.env(),
+                stdout=slave, stderr=subprocess.PIPE, timeout=TIMEOUT_SECONDS,
+            )
+            self.assertEqual(run.returncode, 0, run.stderr)
+            self.assertFalse(run.stderr)
+            self.assertTrue(select.select([master], [], [], 1)[0])
+            output = os.read(master, 4096)
+            self.assertIn(b"First step", output)
+            self.assertNotIn(b"\x1b", output)
+        finally:
+            os.close(slave)
+            os.close(master)
+
+    def test_console_command_owns_the_terminal_and_motion_resumes(self) -> None:
+        self.fresh_build_dir()
+        (self.bld / "build.ninja").write_text(
+            "rule interactive\n"
+            "  command = printf 'prompt:' >&2 && sleep 1 && printf 'answer\\n' >&2\n"
+            "  description = Interactive step\n"
+            "  pool = console\n"
+            "rule slow\n"
+            "  command = sleep 1\n"
+            "  description = Background step\n"
+            "build before: slow\n"
+            "build console: interactive before\n"
+            "build after: slow console\n"
+            "default after\n",
+            encoding="utf-8",
+        )
+        argv = [str(WEFTI), "build", str(self.bld), "-j", "1"]
+        run = run_on_tty(argv, self.env(), self.root)
+        self.assertEqual(run.returncode, 0, run.describe())
+        before, prompt, after = run.stderr.partition(b"prompt:answer\n")
+        self.assertTrue(prompt, run.describe())
+        self.assertIsNotNone(REDRAW.search(before), run.describe())
+        self.assertIsNotNone(REDRAW.search(after), run.describe())
+        self.assertIn(b"0/3", before)
+        self.assertIn(b"2/3", after)
+        self.assertIn(b"3/3", after)
+        self.assert_clean_stdout(run)
+
+    def test_dry_run_does_not_draw(self) -> None:
+        run = self.build("-n")
+        self.assertEqual(run.returncode, 0, run.describe())
+        self.assert_no_redraw(run)
 
     def test_build_animates_on_stderr_only(self) -> None:
         run = self.build()

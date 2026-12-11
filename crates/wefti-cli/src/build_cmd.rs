@@ -18,6 +18,7 @@ Usage: wefti build [<dir>] [<targets>...] [options]
   -n                  Print commands without running them.
   -v                  Print full command lines.
   --config <config>    Select a configuration in a Ninja Multi-Config build.
+  --no-motion          Print build results without the animation.
   --profile[=<dir>]    Write a build trace and summary to the build or given directory.
   -t <tool> [args...]  Run a Ninja tool.
   -h, --help           Show this help.
@@ -37,7 +38,7 @@ usage: ninja [options] [targets...]
 ";
 
 enum Action<'a> {
-    Build,
+    Build { no_motion: bool },
     Tool(&'a str, Vec<String>),
     Help,
     Version,
@@ -118,13 +119,22 @@ fn invoke(args: &[BString], host: &dyn Host, mode: Frontend, mut options: BuildO
             return 0;
         }
         Action::Tool(name, args) => tool(name, &args),
-        Action::Build if mode == Frontend::Fallback && options.targets == ["clean"] => {
+        Action::Build { .. } if mode == Frontend::Fallback && options.targets == ["clean"] => {
             if options.dry_run {
                 return 0;
             }
             tool("clean", &[])
         }
-        Action::Build => {
+        Action::Build { no_motion } => {
+            options.plain_status = mode == Frontend::Native;
+            let progress = crate::motion::Build::new(
+                host,
+                mode != Frontend::Native || no_motion || options.dry_run,
+            )
+            .map(Arc::new);
+            if let Some(progress) = &progress {
+                options.progress = Some(progress.clone());
+            }
             options.cancel = Some(Arc::new(wefti_instrument::interrupt::is_interrupted));
             let guarded = wefti_instrument::interrupt::guard(true, || run_build(&options, host));
             if guarded.signal.is_some() {
@@ -134,6 +144,9 @@ fn invoke(args: &[BString], host: &dyn Host, mode: Frontend, mut options: BuildO
                 if outcome.interrupted {
                     130
                 } else {
+                    if let Some(progress) = progress {
+                        progress.complete(host, outcome.edges_built, outcome.failed);
+                    }
                     i32::from(outcome.failed != 0)
                 }
             })
@@ -155,13 +168,16 @@ fn parse<'a>(
     let mut config = None;
     let mut operands = false;
     let mut args = args.iter();
-    let mut action = Action::Build;
+    let mut action = Action::Build { no_motion: false };
     while let Some(arg) = args.next() {
         let raw = arg.as_slice();
         match raw {
             b"--" if !operands => operands = true,
             b"-h" | b"--help" if !operands => return Ok(Action::Help),
             b"--version" if !operands && mode == Frontend::Ninja => return Ok(Action::Version),
+            b"--no-motion" if !operands && mode == Frontend::Native => {
+                action = Action::Build { no_motion: true }
+            }
             b"-n" if !operands => options.dry_run = true,
             b"-v" | b"--verbose" if !operands => options.verbose = true,
             raw if !operands

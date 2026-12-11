@@ -841,7 +841,7 @@ impl Host for NativeHost {
         }
     }
 
-    fn terminal_width(&self, stream: Stream) -> Option<usize> {
+    fn terminal_size(&self, stream: Stream) -> Option<(usize, usize)> {
         #[cfg(unix)]
         {
             let size = match stream {
@@ -849,7 +849,7 @@ impl Host for NativeHost {
                 Stream::Stderr => rustix::termios::tcgetwinsize(std::io::stderr()).ok(),
             }?;
             let cols = usize::from(size.ws_col);
-            (cols > 0).then_some(cols)
+            (cols > 0).then_some((cols, usize::from(size.ws_row)))
         }
         #[cfg(not(unix))]
         {
