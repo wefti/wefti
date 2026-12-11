@@ -133,14 +133,12 @@ is_wefti_link() {
 wire_begin='# >>> wefti >>>'
 wire_end='# <<< wefti <<<'
 
-# Quote a value so that a POSIX shell or zsh reads it as one literal word.
-shell_quote() {
+posix_quote() {
   printf "'"
   printf '%s' "$1" | sed "s/'/'\\\\''/g"
   printf "'"
 }
 
-# Quote a value so that fish reads it as one literal word.
 # In fish, a backslash in single quotes escapes a backslash or a quote.
 fish_quote() {
   printf "'"
@@ -195,11 +193,11 @@ wire_zsh() {
     printf '%s\n' "$wire_begin"
     printf '# prefix: %s\n' "$root"
     printf 'case ":$PATH:" in\n'
-    printf '  *:%s:*) ;;\n' "$(shell_quote "$root/bin")"
-    printf '  *) export PATH=%s:"$PATH" ;;\n' "$(shell_quote "$root/bin")"
+    printf '  *:%s:*) ;;\n' "$(posix_quote "$root/bin")"
+    printf '  *) export PATH=%s:"$PATH" ;;\n' "$(posix_quote "$root/bin")"
     printf 'esac\n'
     if [[ -f "$root/share/zsh/site-functions/_wefti" ]]; then
-      printf 'fpath=(%s $fpath)\n' "$(shell_quote "$root/share/zsh/site-functions")"
+      printf 'fpath=(%s $fpath)\n' "$(posix_quote "$root/share/zsh/site-functions")"
       printf 'if (( $+functions[compdef] )); then\n'
       printf '  autoload -Uz _wefti && compdef _wefti wefti\n'
       printf 'else\n'
@@ -219,10 +217,10 @@ wire_current_shell() {
       ;;
     */bash|bash)
       printf '\nAdd these lines to ~/.bashrc:\n'
-      printf '  export PATH=%s:"$PATH"\n' "$(shell_quote "$root/bin")"
+      printf '  export PATH=%s:"$PATH"\n' "$(posix_quote "$root/bin")"
       file="$root/share/bash-completion/completions/wefti"
       if [[ -f "$file" ]]; then
-        printf '  source %s\n' "$(shell_quote "$file")"
+        printf '  source %s\n' "$(posix_quote "$file")"
       fi
       ;;
     */fish|fish)
@@ -999,7 +997,7 @@ fi
 if ! "$on_path"; then
   if ! "$wire_shell"; then
     printf '\n%s is not on PATH. Add this line to your shell profile (for example ~/.bashrc or ~/.zshrc):\n' "$bin_dir"
-    printf '  export PATH=%s:"$PATH"\n' "$(shell_quote "$bin_dir")"
+    printf '  export PATH=%s:"$PATH"\n' "$(posix_quote "$bin_dir")"
   fi
 elif "$alias_cmake"; then
   first="$(command -v cmake || true)"

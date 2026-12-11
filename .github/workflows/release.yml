@@ -532,7 +532,6 @@ jobs:
             -t "$IMAGE:$version" -t "$IMAGE:latest" \
             --label "org.opencontainers.image.version=$version" \
             -f packaging/Dockerfile context
-      # The documentation tells users to pull the image without a login.
       - name: Check that anonymous users can pull the image
         shell: bash
         run: |

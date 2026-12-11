@@ -1,9 +1,4 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Check that the help, completions, man page, and guides list each native command.
-
-The dispatch in crates/wefti-cli is the source of truth. The test also checks the
-environment variables that the code reads against docs/ENV_VARS.md.
-"""
 
 from __future__ import annotations
 
@@ -32,8 +27,12 @@ def dispatched_subcommands() -> set[str]:
 
 
 def usage_actions(usage: str) -> set[str]:
-    """Return the words next to a `|` in a usage line, such as `enable` in `<enable|disable>`."""
-    return set(re.findall(r"(?<![a-z-])[a-z][a-z-]*(?=\|)|(?<=\|)[a-z][a-z-]*", usage))
+    pieces = usage.split("|")
+    actions = set()
+    for left, right in zip(pieces, pieces[1:]):
+        actions.update(re.findall(r"[a-z][a-z-]*$", left))
+        actions.update(re.findall(r"^[a-z][a-z-]*", right))
+    return actions
 
 
 def sub_actions() -> dict[str, set[str]]:
@@ -46,7 +45,6 @@ def sub_actions() -> dict[str, set[str]]:
 
 
 def help_blocks(text: str, command: str) -> str:
-    """Return the help lines of `wefti <command>`, with their continuation lines."""
     blocks, keep = [], False
     for line in text.splitlines():
         if line.startswith("  wefti "):
