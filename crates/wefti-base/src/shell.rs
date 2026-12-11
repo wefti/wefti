@@ -73,10 +73,40 @@ pub fn windows_argument(word: &[u8], out: &mut Vec<u8>, force_quote: bool) {
     out.push(b'"');
 }
 
+const CMD_SPECIAL: &[u8] = b"<>&|^()";
+
 /// Append an argument for an external command in `cmd.exe`.
+///
+/// `cmd.exe` does not read `\"` as an escaped quote, so each `"` opens or closes
+/// its quoted region. A caret escapes each special byte outside that region, and
+/// the argument ends outside it, so an argument cannot start a new command. A
+/// carriage return, line feed, or NUL cannot reach the program through `cmd.exe`,
+/// so each one becomes a space.
 pub fn cmd_argument(word: &[u8], out: &mut Vec<u8>) {
-    let quote = word.iter().any(|byte| b"<>&|^()".contains(byte));
-    windows_argument(word, out, quote);
+    let word: Vec<u8> = word
+        .iter()
+        .map(|&byte| {
+            if matches!(byte, b'\r' | b'\n' | 0) {
+                b' '
+            } else {
+                byte
+            }
+        })
+        .collect();
+    let mut argument = Vec::new();
+    let quote = word.iter().any(|byte| CMD_SPECIAL.contains(byte));
+    windows_argument(&word, &mut argument, quote);
+    let last = argument.len().saturating_sub(1);
+    let mut quoted = false;
+    for (index, byte) in argument.into_iter().enumerate() {
+        let closes_outside = byte == b'"' && index == last && !quoted;
+        if !quoted && (CMD_SPECIAL.contains(&byte) || closes_outside) {
+            out.push(b'^');
+        } else if byte == b'"' {
+            quoted = !quoted;
+        }
+        out.push(byte);
+    }
 }
 
 #[cfg(test)]
@@ -108,6 +138,81 @@ mod tests {
             let mut out = b" ".to_vec();
             windows_argument(word, &mut out, forced);
             assert_eq!(out.strip_prefix(b" "), Some(expected));
+        }
+    }
+
+    fn after_cmd_exe(line: &[u8]) -> Result<Vec<u8>, &'static str> {
+        let mut text = Vec::new();
+        let mut quoted = false;
+        let mut bytes = line.iter();
+        while let Some(&byte) = bytes.next() {
+            match byte {
+                b'\r' | b'\n' | 0 => return Err("line end"),
+                b'"' => quoted = !quoted,
+                b'^' if !quoted => {
+                    text.push(*bytes.next().ok_or("caret at the end")?);
+                    continue;
+                }
+                b'<' | b'>' | b'&' | b'|' if !quoted => return Err("command operator"),
+                _ => {}
+            }
+            text.push(byte);
+        }
+        if quoted { Err("open quote") } else { Ok(text) }
+    }
+
+    #[test]
+    fn cmd_arguments_reach_the_program_unchanged() {
+        let words: [&[u8]; 14] = [
+            b"plain",
+            b"a b",
+            b"a&b",
+            b"",
+            br#"a"&calc"#,
+            br#"a"b"#,
+            br#"a"b"c"#,
+            br#"x"|y"z&w"#,
+            br#"a"b\"#,
+            br#"say "hi" > out & del *"#,
+            b"^caret(x)",
+            br#""&"#,
+            br#"C:\Program Files\"#,
+            br#"\"&calc"#,
+        ];
+        let mut line = b"tool.exe".to_vec();
+        for word in words {
+            line.push(b' ');
+            cmd_argument(word, &mut line);
+        }
+        let view = after_cmd_exe(&line)
+            .unwrap_or_else(|problem| panic!("{problem}: {}", line.escape_ascii()));
+        let mut expected = vec![BString::from("tool.exe")];
+        expected.extend(words.iter().map(|word| BString::from(*word)));
+        assert_eq!(crate::cmdline::split_windows(&view), expected);
+    }
+
+    #[test]
+    fn cmd_arguments_replace_line_ends() {
+        let mut line = b"tool.exe ".to_vec();
+        cmd_argument(b"a\r\n&calc\0b", &mut line);
+        let view = after_cmd_exe(&line)
+            .unwrap_or_else(|problem| panic!("{problem}: {}", line.escape_ascii()));
+        let expected: Vec<BString> = ["tool.exe", "a  &calc b"].map(BString::from).into();
+        assert_eq!(crate::cmdline::split_windows(&view), expected);
+    }
+
+    #[test]
+    fn cmd_arguments_without_quotes_keep_cmake_quoting() {
+        for (word, expected) in [
+            (b"plain".as_slice(), b"plain".as_slice()),
+            (b"a b", br#""a b""#),
+            (b"a&b", br#""a&b""#),
+            (b"(x)|y", br#""(x)|y""#),
+            (b"", br#""""#),
+        ] {
+            let mut out = Vec::new();
+            cmd_argument(word, &mut out);
+            assert_eq!(out, expected);
         }
     }
 

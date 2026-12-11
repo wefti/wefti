@@ -393,6 +393,7 @@ impl<'a> ArchiveCache<'a> {
         config
             .push(wefti_base::curl::CurlOption::Url, &[url.as_bytes()])
             .map_err(|error| invalid(format!("Invalid archive URL: {error}")))?;
+        let protocols = url_protocols(url);
         let result = run(
             self.host,
             "curl",
@@ -402,6 +403,10 @@ impl<'a> ArchiveCache<'a> {
                 "--silent".into(),
                 "--show-error".into(),
                 "--location".into(),
+                "--proto".into(),
+                protocols.clone().into(),
+                "--proto-redir".into(),
+                protocols.into(),
                 "--globoff".into(),
                 "--max-filesize".into(),
                 self.byte_limit.to_string().into(),
@@ -425,6 +430,25 @@ impl<'a> ArchiveCache<'a> {
             )));
         }
         Ok(())
+    }
+}
+
+const HTTP_OR_HTTPS: &str = "=http,https";
+
+fn url_protocols(url: &str) -> String {
+    let scheme = url
+        .split_once("://")
+        .map(|(scheme, _)| scheme.to_ascii_lowercase())
+        .filter(|scheme| {
+            scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+                && scheme
+                    .bytes()
+                    .all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte))
+        })
+        .unwrap_or_default();
+    match scheme.as_str() {
+        "" | "http" => HTTP_OR_HTTPS.into(),
+        scheme => format!("={scheme}"),
     }
 }
 

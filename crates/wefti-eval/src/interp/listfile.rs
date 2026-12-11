@@ -233,6 +233,19 @@ impl Interp {
         let bin_native = wefti_host::path::to_native(&bin_abs);
 
         self.init_policy_minimum();
+        // In a project, CMake keeps these paths only as cache entries.
+        for name in [
+            b"CMAKE_ROOT".as_slice(),
+            b"CMAKE_COMMAND",
+            b"CMAKE_CTEST_COMMAND",
+            b"CMAKE_CPACK_COMMAND",
+        ] {
+            if self.project.cache.get(name).is_some()
+                && self.vars.unset(name, self.live_limit()).is_err()
+            {
+                self.report_variable_budget();
+            }
+        }
         self.project.set_root_dirs(src_abs.clone(), bin_abs.clone());
         let probe = self
             .project

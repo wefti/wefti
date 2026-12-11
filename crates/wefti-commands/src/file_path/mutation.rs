@@ -1,5 +1,6 @@
+use std::borrow::Cow;
 use std::io::ErrorKind;
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 
 use wefti_base::BString;
@@ -7,7 +8,7 @@ use wefti_diag::{PolicyId, PolicyStatus};
 use wefti_eval::args::{KeywordParser, Slot};
 use wefti_eval::{Cx, Flow};
 use wefti_host::{
-    CopyOptions, FileKind, Follow, HostError, ReadRange, WriteMode,
+    CopyOptions, FileKind, Follow, Host, HostError, ReadRange, WriteMode,
     path::{from_native, from_native_cmake, to_native},
 };
 
@@ -53,6 +54,9 @@ fn write(cx: &Cx<'_>, append: bool, args: &[&[u8]]) -> Result {
         }));
     };
     let path = cx.resolve_path(input);
+    // CMake makes the parent directory from the path with forward slashes, but
+    // opens the file at the path as given.
+    let parent = cx.resolve_path(&posix_forward_slashes(input));
     let windows_crlf = cx.host().system().sysname.starts_with(b"Windows");
     let Some(bytes) = encode_text_write(content, windows_crlf, cx.limits().max_value_bytes) else {
         return Err(error("write content exceeds the size limit"));
@@ -63,7 +67,7 @@ fn write(cx: &Cx<'_>, append: bool, args: &[&[u8]]) -> Result {
         WriteMode::Truncate
     };
     let operation = || {
-        if let Some(parent) = path.parent() {
+        if let Some(parent) = parent.parent() {
             cx.host().create_dir_all(parent)?;
         }
         cx.host().write(&path, &bytes, mode)
@@ -108,6 +112,13 @@ fn encode_text_write(content: &[&[u8]], windows_crlf: bool, limit: usize) -> Opt
         }
     }
     Some(out)
+}
+
+fn posix_forward_slashes(path: &[u8]) -> Cow<'_, [u8]> {
+    if cfg!(windows) || !path.contains(&b'\\') {
+        return Cow::Borrowed(path);
+    }
+    Cow::Owned(super::file::forward_slashes(path).into())
 }
 
 fn touch(cx: &mut Cx<'_>, create: bool, args: &[&[u8]]) -> Result {
@@ -170,7 +181,7 @@ fn make_directory(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
             .map(|name| name.as_slice());
     }
     for input in paths {
-        let path = cx.resolve_path(input);
+        let path = cx.resolve_path(&posix_forward_slashes(input));
         let name = from_native_cmake(&path);
         if !crate::compat::can_write_project_file(cx, &path) {
             if variable.is_none() {
@@ -229,14 +240,71 @@ fn remove(cx: &mut Cx<'_>, command: &[u8], args: &[&[u8]]) -> Result {
             .map_or(input.len(), |index| index + 1);
         let path = cx.resolve_path(input.get(..end).unwrap_or(input));
         if let Ok(meta) = cx.host().metadata(&path, Follow::No) {
+            // CMake ignores a failed removal.
             if meta.kind != FileKind::Dir {
-                let _ = cx.host().remove_file(&path);
+                let _ = remove_entry(cx.host(), &path);
             } else if command == b"REMOVE_RECURSE" {
-                let _ = cx.host().remove_dir_all(&path);
+                let _ = remove_tree(cx.host(), &path);
             }
         }
     }
     Ok(Flow::Normal)
+}
+
+/// Remove a file. Make a read-only file writable and try again, as Windows needs.
+fn remove_entry(host: &dyn Host, path: &Path) -> bool {
+    if host.remove_file(path).is_ok() {
+        return true;
+    }
+    match host.metadata(path, Follow::No) {
+        Ok(meta) if meta.mode & 0o200 == 0 => {
+            host.set_permissions(path, meta.mode | 0o200).is_ok() && host.remove_file(path).is_ok()
+        }
+        _ => false,
+    }
+}
+
+/// One step of [`remove_tree`].
+enum Removal {
+    /// Remove the entries of the directory.
+    Entries(PathBuf),
+    /// Remove the directory after its entries.
+    Directory(PathBuf),
+}
+
+/// Remove a directory tree, and stop at the first failure. Like CMake, give each
+/// directory owner read and write permission before its entries are removed.
+fn remove_tree(host: &dyn Host, root: &Path) -> bool {
+    let mut stack = vec![Removal::Entries(root.to_path_buf())];
+    while let Some(step) = stack.pop() {
+        let dir = match step {
+            Removal::Directory(dir) => {
+                if host.remove_dir(&dir).is_err() {
+                    return false;
+                }
+                continue;
+            }
+            Removal::Entries(dir) => dir,
+        };
+        if let Ok(meta) = host.metadata(&dir, Follow::No)
+            && meta.mode & 0o600 != 0o600
+        {
+            let _ = host.set_permissions(&dir, meta.mode | 0o600);
+        }
+        let Ok(entries) = host.read_dir(&dir) else {
+            return false;
+        };
+        stack.push(Removal::Directory(dir.clone()));
+        for entry in entries {
+            let path = dir.join(to_native(&entry.name));
+            if entry.kind == FileKind::Dir {
+                stack.push(Removal::Entries(path));
+            } else if !remove_entry(host, &path) {
+                return false;
+            }
+        }
+    }
+    true
 }
 
 fn pair(cx: &mut Cx<'_>, command: &[u8], args: &[&[u8]]) -> Result {
@@ -693,7 +761,7 @@ mod tests {
     use std::sync::Arc;
 
     use wefti_eval::{Interp, InterpConfig, RunMode};
-    use wefti_host::{Host, PureHost, ReadRange};
+    use wefti_host::{FileKind, Follow, Host, PureHost, ReadRange};
 
     use super::encode_text_write;
 
@@ -748,6 +816,41 @@ mod tests {
 
         assert_eq!(run_case("Windows")?, b"line1\r\nline2\r\nline3\r\n");
         assert_eq!(run_case("Linux")?, b"line1\nline2\nline3\n");
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn make_directory_and_write_parent_read_backslashes_as_separators()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let host = Arc::new(PureHost::new("/work".into(), "/cmake/bin/cmake".into()));
+        let script = Path::new("/work/write.cmake");
+        host.seed_file(
+            script,
+            b"file(MAKE_DIRECTORY \"/work/m\\\\n\")\nfile(WRITE \"/work/g/a\\\\b.txt\" x)\n",
+        )?;
+        let mut interp = Interp::new(
+            InterpConfig::new(
+                host.clone(),
+                RunMode::Script,
+                "/cmake",
+                "/cmake/bin/cmake",
+                "/work",
+            ),
+            crate::register_all,
+        );
+        assert_eq!(interp.run_script(script).exit_code, 0);
+        for directory in ["/work/m/n", "/work/g/a"] {
+            assert_eq!(
+                host.metadata(Path::new(directory), Follow::No)?.kind,
+                FileKind::Dir,
+                "{directory}"
+            );
+        }
+        assert_eq!(
+            host.read(Path::new("/work/g/a\\b.txt"), ReadRange::All { limit: 8 })?,
+            b"x"
+        );
         Ok(())
     }
 }

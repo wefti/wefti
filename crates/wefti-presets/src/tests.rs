@@ -1133,3 +1133,41 @@ fn explicit_file_uses_the_working_directory_and_its_own_includes() {
 }
 
 mod resolution;
+
+#[test]
+fn presets_files_have_a_value_and_nesting_budget() {
+    let host = PureHost::default();
+    let project = Path::new("/project");
+    host.create_dir_all(project).expect("create project");
+    let load = |document: &str| {
+        host.write(
+            &project.join("CMakePresets.json"),
+            document.as_bytes(),
+            WriteMode::Truncate,
+        )
+        .expect("write presets");
+        load(project, &host)
+    };
+    let vendor = |item: &str, count: usize| {
+        let items = vec![item; count].join(",");
+        format!(r#"{{"version":6,"vendor":{{"example.com/list":[{items}]}}}}"#)
+    };
+    load(&vendor(r#""Release""#, 100_000)).expect("one value for each 10 bytes fits");
+    let error = load(&vendor("0", 100_000)).expect_err("one value for each 2 bytes is too dense");
+    assert!(
+        error.message.contains("Exceeded the JSON value limit"),
+        "{}",
+        error.message
+    );
+    let nested = format!(
+        r#"{{"version":6,"vendor":{}0{}}}"#,
+        r#"{"example.com/level":"#.repeat(100),
+        "}".repeat(100)
+    );
+    let error = load(&nested).expect_err("100 nested objects exceed the presets depth limit");
+    assert!(
+        error.message.contains("nesting limit of 64"),
+        "{}",
+        error.message
+    );
+}

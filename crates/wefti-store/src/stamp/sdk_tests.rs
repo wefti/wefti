@@ -55,7 +55,7 @@ fn verification_memos_keep_no_answers() -> HostResult<()> {
 mod native {
     use std::path::{Path, PathBuf};
     use std::sync::Arc;
-    use std::sync::atomic::AtomicBool;
+    use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
 
     use wefti_host::{
         Follow, Host, HostError, HostResult, MemoHost, Metadata, NativeHost, WriteMode,
@@ -71,6 +71,8 @@ mod native {
         writable: Option<PathBuf>,
         redirect: std::sync::Mutex<Option<RootRedirect>>,
         after_dir_read: std::sync::Mutex<Option<DirReadAction>>,
+        reads: AtomicUsize,
+        fresh_stats: AtomicUsize,
     }
 
     type DirReadAction = Box<dyn FnOnce() -> HostResult<()> + Send>;
@@ -88,7 +90,17 @@ mod native {
                 writable: None,
                 redirect: Default::default(),
                 after_dir_read: Default::default(),
+                reads: AtomicUsize::new(0),
+                fresh_stats: AtomicUsize::new(0),
             }
+        }
+
+        fn reads(&self) -> usize {
+            self.reads.load(Ordering::Relaxed)
+        }
+
+        fn fresh_stats(&self) -> usize {
+            self.fresh_stats.load(Ordering::Relaxed)
         }
     }
 
@@ -104,6 +116,7 @@ mod native {
         }
 
         fn metadata_fresh(&self, p: &Path, follow: Follow) -> HostResult<Metadata> {
+            self.fresh_stats.fetch_add(1, Ordering::Relaxed);
             let metadata = self.base.metadata_fresh(p, follow)?;
             let redirect = {
                 let mut slot = self
@@ -134,6 +147,7 @@ mod native {
         }
 
         fn read_dir(&self, p: &Path) -> HostResult<Vec<wefti_host::DirEntry>> {
+            self.reads.fetch_add(1, Ordering::Relaxed);
             let entries = self.base.read_dir(p)?;
             let action = self
                 .after_dir_read
@@ -346,12 +360,14 @@ mod native {
             .cloned()
             .ok_or_else(|| HostError::unsupported("The SDK listing was not cached."))?;
         let listing = super::super::SdkListing {
-            digest: cached.digest,
             generation: cached.generation,
-            protected_generation: None,
-            links: Vec::new(),
-            target_generations: Default::default(),
-            dirs: cached.dirs.clone(),
+            ..super::super::SdkListing::new(
+                &include,
+                cached.digest,
+                Vec::new(),
+                cached.dirs.clone(),
+                false,
+            )
         };
         assert!(listing.generation.is_some());
         fixture.run_process();
@@ -555,7 +571,6 @@ mod native {
     fn single_flight_file_hash_shares_inflight_work_and_resists_cancel_while_waited()
     -> HostResult<()> {
         use std::io::{Read, Seek, SeekFrom};
-        use std::sync::atomic::{AtomicUsize, Ordering};
         use std::sync::mpsc;
 
         type ReadGate = (mpsc::Sender<()>, Arc<std::sync::Mutex<mpsc::Receiver<()>>>);
@@ -753,7 +768,6 @@ mod native {
     #[test]
     fn single_flight_file_hash_waiter_rehashes_when_symlink_retargets() -> HostResult<()> {
         use std::io::{Read, Seek, SeekFrom};
-        use std::sync::atomic::Ordering;
         use std::sync::mpsc;
 
         type ReadGate = (mpsc::Sender<()>, Arc<std::sync::Mutex<mpsc::Receiver<()>>>);
@@ -925,6 +939,239 @@ mod native {
             Digest::hash(&payload_b),
             "waiter must re-check its symlink target after waiting and hash the new target"
         );
+        Ok(())
+    }
+
+    struct Session {
+        host: Arc<MemoHost<dyn Host>>,
+        memo: TraceMemo,
+    }
+
+    impl Session {
+        fn new(system: &Arc<SystemOwned>, cache: &Path) -> Self {
+            let base: Arc<dyn Host> = system.clone();
+            let host = Arc::new(MemoHost::from_shared(base));
+            let memo = TraceMemo::with_generation(Arc::clone(&host));
+            memo.attach_persistent_digests(host.as_ref(), cache.join("file-digests-v1.bin"));
+            Self { host, memo }
+        }
+
+        fn digests(&self, system: &SystemOwned, sdks: &[PathBuf]) -> HostResult<Vec<Digest>> {
+            for sdk in sdks {
+                self.memo
+                    .prefetch_sdk_digest(system, sdk, &AtomicBool::new(false));
+            }
+            let digests = sdks
+                .iter()
+                .map(|sdk| self.memo.sdk_digest(self.host.as_ref(), sdk))
+                .collect::<HostResult<Vec<_>>>()?;
+            self.memo.save_persistent_digests(self.host.as_ref());
+            Ok(digests)
+        }
+
+        fn global_change(&self, lock: &Path) -> HostResult<()> {
+            self.host.lock_file(lock, None).map(drop)
+        }
+    }
+
+    fn system() -> HostResult<(tempfile::TempDir, Arc<SystemOwned>, PathBuf)> {
+        let temp = tempfile::tempdir().map_err(io)?;
+        let system = Arc::new(SystemOwned::new(NativeHost::new()?));
+        let root = system.canonicalize(temp.path())?;
+        system.create_dir_all(&root.join("cache"))?;
+        Ok((temp, system, root))
+    }
+
+    fn kept(memo: &TraceMemo, canonical: &Path) -> HostResult<Arc<super::super::SdkListing>> {
+        memo.sdk
+            .lock()
+            .unwrap_or_else(std::sync::PoisonError::into_inner)
+            .done
+            .get(canonical)
+            .cloned()
+            .ok_or_else(|| HostError::unsupported("The SDK listing was not kept."))
+    }
+
+    #[test]
+    fn protected_listings_check_directories_that_a_parent_can_replace() -> HostResult<()> {
+        let (_temp, system, root) = system()?;
+        let include = sdk(system.as_ref(), &root.join("sdk"))?;
+        for dir in 0..20 {
+            system.create_dir_all(&include.join(format!("dir{dir}")))?;
+        }
+        let exterior = root.join("exterior/headers");
+        system.create_dir_all(&exterior)?;
+        system.write(&exterior.join("e.h"), b"e", WriteMode::CreateNew)?;
+        system.symlink(&exterior, &include.join("ext"))?;
+        age();
+        let session = Session::new(&system, &root.join("cache"));
+        let first = session.digests(&system, std::slice::from_ref(&include))?;
+        let listing = kept(&session.memo, &include)?;
+        assert!(listing.protected_generation.is_some());
+        assert!(listing.anchors.iter().any(|stamp| stamp.path() == exterior));
+
+        let lock = root.join("lock");
+        session.global_change(&lock)?;
+        let (hits, stats) = (session.memo.sdk_graph_hits(), system.fresh_stats());
+        assert_eq!(
+            session.memo.sdk_digest(session.host.as_ref(), &include)?,
+            first[0]
+        );
+        assert_eq!(session.memo.sdk_graph_hits(), hits + 1);
+        assert!(system.fresh_stats() - stats < listing.dirs.len() / 2);
+
+        system.rename(&exterior, &root.join("exterior/old"))?;
+        system.create_dir_all(&exterior)?;
+        system.write(&exterior.join("x.h"), b"x", WriteMode::CreateNew)?;
+        session.global_change(&lock)?;
+        let digest = session.memo.sdk_digest(session.host.as_ref(), &include)?;
+        assert_ne!(digest, first[0]);
+        assert_eq!(digest, sdk_tree_listing_digest(system.as_ref(), &include)?);
+        Ok(())
+    }
+
+    #[test]
+    fn links_inside_the_sdk_need_no_recheck() -> HostResult<()> {
+        let (_temp, system, root) = system()?;
+        let include = sdk(system.as_ref(), &root.join("sdk"))?;
+        system.symlink(Path::new("../include/sub/b.h"), &include.join("up"))?;
+        let framework = include.join("X.framework");
+        system.create_dir_all(&framework.join("Versions/A/Headers"))?;
+        system.symlink(Path::new("A"), &framework.join("Versions/Current"))?;
+        system.symlink(
+            Path::new("Versions/Current/Headers"),
+            &framework.join("Headers"),
+        )?;
+        age();
+        let session = Session::new(&system, &root.join("cache"));
+        session.digests(&system, std::slice::from_ref(&include))?;
+        let listing = kept(&session.memo, &include)?;
+        assert!(listing.links.is_empty());
+        assert!(listing.protected_generation.is_some());
+        Ok(())
+    }
+
+    #[test]
+    fn saved_sdk_listings_spare_the_walk_and_detect_changes() -> HostResult<()> {
+        let (_temp, system, root) = system()?;
+        let cache = root.join("cache");
+        let names = ["same", "add", "retarget", "remove"];
+        let sdks = names
+            .iter()
+            .map(|name| sdk(system.as_ref(), &root.join(name)))
+            .collect::<HostResult<Vec<_>>>()?;
+        let outside = root.join("outside");
+        for (choice, header) in [("A", "a.h"), ("B", "b.h")] {
+            system.create_dir_all(&outside.join(choice))?;
+            system.write(
+                &outside.join(choice).join(header),
+                b"",
+                WriteMode::CreateNew,
+            )?;
+        }
+        system.symlink(Path::new("A"), &outside.join("choice"))?;
+        system.symlink(&outside.join("choice"), &sdks[2].join("ext"))?;
+        age();
+        let first = Session::new(&system, &cache).digests(&system, &sdks)?;
+
+        let reads = system.reads();
+        let session = Session::new(&system, &cache);
+        assert_eq!(session.digests(&system, &sdks)?, first);
+        assert_eq!(system.reads(), reads);
+        let hits = session.memo.sdk_graph_hits();
+        session.global_change(&root.join("lock"))?;
+        assert_eq!(session.digests(&system, &sdks)?, first);
+        assert_eq!(session.memo.sdk_graph_hits(), hits + sdks.len() as u64);
+
+        system.write(&sdks[1].join("sub/new.h"), b"n", WriteMode::CreateNew)?;
+        system.remove_file(&outside.join("choice"))?;
+        system.symlink(Path::new("B"), &outside.join("choice"))?;
+        system.remove_dir(&sdks[3].join("other"))?;
+        let digests = Session::new(&system, &cache).digests(&system, &sdks)?;
+        for (index, sdk) in sdks.iter().enumerate() {
+            assert_eq!(
+                digests[index],
+                sdk_tree_listing_digest(system.as_ref(), sdk)?
+            );
+            assert_eq!(
+                digests[index] == first[index],
+                index == 0,
+                "{}",
+                names[index]
+            );
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn damaged_sdk_listing_files_give_a_walk() -> HostResult<()> {
+        let (_temp, system, root) = system()?;
+        let cache = root.join("cache");
+        let sdks = [sdk(system.as_ref(), &root.join("sdk"))?];
+        age();
+        let first = Session::new(&system, &cache).digests(&system, &sdks)?;
+        let file = cache.join("sdk-listings-v1.bin");
+        let saved = system.read(&file, wefti_host::ReadRange::All { limit: 1 << 20 })?;
+        let mut other_user = saved.clone();
+        if let Some(byte) = other_user.get_mut(b"wefti-sdk-listings.v1\n".len()) {
+            *byte ^= 1;
+        }
+        let truncated = saved.get(..saved.len() - 1).unwrap_or_default().to_vec();
+        for damaged in [b"garbage".to_vec(), truncated, other_user] {
+            system.write(&file, &damaged, WriteMode::Truncate)?;
+            let reads = system.reads();
+            assert_eq!(
+                Session::new(&system, &cache).digests(&system, &sdks)?,
+                first
+            );
+            assert!(system.reads() > reads);
+            let reads = system.reads();
+            assert_eq!(
+                Session::new(&system, &cache).digests(&system, &sdks)?,
+                first
+            );
+            assert_eq!(system.reads(), reads);
+        }
+        Ok(())
+    }
+
+    #[cfg(target_os = "macos")]
+    #[test]
+    fn an_acl_change_discards_a_saved_listing() -> HostResult<()> {
+        use wefti_host::{CommandSpec, Input, Output, ProcessResult, RunRequest};
+
+        let (_temp, system, root) = system()?;
+        let cache = root.join("cache");
+        let sdks = [sdk(system.as_ref(), &root.join("sdk"))?];
+        age();
+        let first = Session::new(&system, &cache).digests(&system, &sdks)?;
+        let sub = sdks[0].join("sub");
+        let request = RunRequest {
+            pipeline: vec![CommandSpec {
+                program: "/bin/chmod".into(),
+                args: vec![
+                    "+a".into(),
+                    "everyone allow add_file".into(),
+                    wefti_host::path::from_native(&sub),
+                ],
+            }],
+            cwd: root.clone(),
+            env: Vec::new(),
+            stdin: Input::Null,
+            stdout: Output::Null,
+            stderr: Output::Null,
+            timeout: None,
+            tee: false,
+            default_error_mode: false,
+        };
+        let output = system.base.run(&request, &mut |_, _| {})?;
+        assert_eq!(output.results, [ProcessResult::Exited(0)]);
+        let reads = system.reads();
+        assert_eq!(
+            Session::new(&system, &cache).digests(&system, &sdks)?,
+            first
+        );
+        assert!(system.reads() > reads);
         Ok(())
     }
 }

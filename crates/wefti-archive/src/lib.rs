@@ -222,10 +222,11 @@ pub struct ExtractOptions {
     pub verbose: bool,
 }
 
-/// Extraction options with an explicit link policy.
+/// Extraction options with an explicit link and filter policy.
 pub struct ExtractRequest<'a> {
     options: &'a ExtractOptions,
     confined_links: bool,
+    external_filters: bool,
     mac_extensions: bool,
     collect_names: bool,
 }
@@ -264,6 +265,7 @@ impl ExtractOptions {
         ExtractRequest {
             options: self,
             confined_links: true,
+            external_filters: true,
             mac_extensions: MAC_EXTENSIONS,
             collect_names: true,
         }
@@ -280,6 +282,16 @@ impl ExtractRequest<'_> {
         self
     }
 
+    /// Reject an archive that needs an external decompression program, such as `grzip`.
+    ///
+    /// By default, extraction runs the program from `PATH`, as CMake does. Use this
+    /// option for untrusted archives.
+    #[must_use]
+    pub fn without_external_filters(mut self) -> Self {
+        self.external_filters = false;
+        self
+    }
+
     /// Select the macOS metadata rules on every platform for in-memory tests.
     #[cfg(test)]
     pub(crate) fn with_mac_extensions(mut self, enabled: bool) -> Self {
@@ -293,6 +305,7 @@ impl<'a> From<&'a ExtractOptions> for ExtractRequest<'a> {
         Self {
             options,
             confined_links: false,
+            external_filters: true,
             mac_extensions: MAC_EXTENSIONS,
             collect_names: true,
         }

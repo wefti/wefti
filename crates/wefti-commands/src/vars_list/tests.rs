@@ -973,3 +973,54 @@ list(PREPEND missing)
     );
     assert!(script.stderr().is_empty(), "{}", script.stderr());
 }
+
+#[test]
+fn variable_history_adds_a_small_factor_to_list_appends() {
+    let clock = wefti_host::NativeHost::new().expect("native host");
+    let script = "foreach(i RANGE 1 20000)\n  list(APPEND L item_${i})\nendforeach()\n";
+    let run = |history: bool| {
+        let host = Arc::new(PureHost::default());
+        let mut config = InterpConfig::new(
+            host.clone(),
+            RunMode::Script,
+            "/opt/cmake/share/cmake-4.5",
+            "/usr/local/bin/cmake",
+            "/work",
+        );
+        if history {
+            config.services = Arc::new(wefti_eval::Services {
+                provenance: wefti_eval::LedgerLevel::Full { per_name_cap: 16 },
+                ..wefti_eval::Services::default()
+            });
+        }
+        let mut interp = Interp::new(config, crate::register_all);
+        let seed = host.seed_file(Path::new("/work/test.cmake"), script.as_bytes());
+        assert!(seed.is_ok(), "{seed:?}");
+        let start = clock.monotonic();
+        let exit = interp.run_script(Path::new("/work/test.cmake")).exit_code;
+        let elapsed = clock.monotonic().saturating_sub(start);
+        assert_eq!(exit, 0);
+        if history {
+            let value = interp.cx().var(b"L").unwrap_or_default();
+            let ledger = interp.take_var_ledger().unwrap_or_default();
+            let last = ledger
+                .history(b"L")
+                .last()
+                .and_then(|event| event.new_value.clone());
+            assert!(last.is_some_and(|preview| preview.matches(&value)));
+        }
+        elapsed
+    };
+    // Other load on the machine only makes a run slower, so the fastest run of each
+    // kind counts. Before each hash continued over the appended bytes only, the
+    // history made these appends more than 100 times slower.
+    let (mut plain, mut history) = (std::time::Duration::MAX, std::time::Duration::MAX);
+    for _ in 0..3 {
+        plain = plain.min(run(false));
+        history = history.min(run(true));
+    }
+    assert!(
+        history < plain * 5,
+        "{history:?} with history, {plain:?} without"
+    );
+}

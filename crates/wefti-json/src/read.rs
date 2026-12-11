@@ -48,7 +48,7 @@ impl ParseBudget {
     /// Limits for one untrusted build-tree artifact of at most `max_input_bytes` bytes.
     ///
     /// The value limit is one value for each 8 input bytes, and at most
-    /// [`ParseBudget::MAX_ARTIFACT_NODES`].
+    /// [`ParseBudget::MAX_ARTIFACT_NODES`]. The nesting limit is 64 containers.
     #[must_use]
     pub const fn artifact(max_input_bytes: usize) -> Self {
         let nodes = max_input_bytes / 8 + 16;

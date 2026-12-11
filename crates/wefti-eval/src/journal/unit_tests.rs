@@ -2239,3 +2239,42 @@ fn rewritten_path_replays_after_an_aliased_write() -> TestResult {
     );
     Ok(())
 }
+
+#[test]
+fn an_outer_unit_misses_when_a_nested_unit_read_changes() -> TestResult {
+    let lists = "set(C one CACHE STRING doc FORCE)\ninclude(/work/src/outer.cmake)\nprobe(A)\n";
+    let fixture = Fixture::new(lists)?;
+    fixture.file("src/outer.cmake", "include(/work/src/inner.cmake)\n")?;
+    fixture.file("src/inner.cmake", "set(A \"$CACHE{C}\")\n")?;
+    let cold = fixture.run(None);
+    assert_eq!(cold.probes(), ["P:A=one"]);
+    let warm = fixture.run(Some(&cold));
+    assert_eq!(warm.stats.hits, 1, "the outer unit replays");
+    same_output(&cold, &warm);
+    fixture.file("src/CMakeLists.txt", &lists.replace("one", "two"))?;
+    let changed = fixture.run(Some(&warm));
+    assert_eq!(changed.stats.hits, 0);
+    assert_eq!(changed.probes(), ["P:A=two"]);
+    Ok(())
+}
+
+#[test]
+fn an_outer_unit_keeps_a_nested_read_before_a_nested_write() -> TestResult {
+    let lists = "set(C one CACHE STRING doc FORCE)\ninclude(/work/src/outer.cmake)\nprobe(A)\n";
+    let fixture = Fixture::new(lists)?;
+    fixture.file("src/outer.cmake", "include(/work/src/inner.cmake)\n")?;
+    fixture.file(
+        "src/inner.cmake",
+        "set(A \"$CACHE{C}\")\nset(C new CACHE STRING doc FORCE)\n",
+    )?;
+    let cold = fixture.run(None);
+    assert_eq!(cold.probes(), ["P:A=one"]);
+    let warm = fixture.run(Some(&cold));
+    assert_eq!(warm.stats.hits, 1);
+    same_output(&cold, &warm);
+    fixture.file("src/CMakeLists.txt", &lists.replace("one", "two"))?;
+    let changed = fixture.run(Some(&warm));
+    assert_eq!(changed.stats.hits, 0);
+    assert_eq!(changed.probes(), ["P:A=two"]);
+    Ok(())
+}

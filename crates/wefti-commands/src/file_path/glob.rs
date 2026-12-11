@@ -253,11 +253,14 @@ impl<'a> Expression<'a> {
                 .count();
         }
         for &component in expression {
-            let component = if CASE_INSENSITIVE {
+            let mut component = if CASE_INSENSITIVE {
                 component.to_ascii_lowercase()
             } else {
                 component.to_vec()
             };
+            if !cfg!(windows) {
+                component = literal_backslashes(&component);
+            }
             glob.patterns.push(
                 cx.regex(&wefti_regex::glob::to_regex(&component))
                     .map_err(|e| error(e.to_string()))?,
@@ -662,6 +665,19 @@ impl<'a, 'cx> Glob<'a, 'cx> {
     }
 }
 
+/// Escape each backslash of a glob pattern. On a POSIX host, CMake matches a
+/// backslash in a pattern as a literal character, not as an escape.
+fn literal_backslashes(pattern: &[u8]) -> Vec<u8> {
+    let mut escaped = Vec::with_capacity(pattern.len());
+    for &byte in pattern {
+        if byte == b'\\' {
+            escaped.push(b'\\');
+        }
+        escaped.push(byte);
+    }
+    escaped
+}
+
 #[cfg(test)]
 mod tests {
     use std::sync::Arc;
@@ -839,6 +855,40 @@ mod tests {
         assert!(checks.iter().any(
             |(key, check)| key.expression == single && check.files == format!("{cwd}/dir/a.h")
         ));
+        Ok(())
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn a_posix_glob_reads_a_backslash_as_a_literal_character() -> TestResult {
+        let host = Arc::new(PureHost::new("/work".into(), "/cmake/bin/cmake".into()));
+        for file in ["a*b.txt", "a\\b.txt", "c[1].txt", "c1.txt"] {
+            host.seed_file(&Path::new("/work/g").join(file), b"")?;
+        }
+        let mut interp = Interp::new(
+            InterpConfig::new(
+                host.clone(),
+                RunMode::Script,
+                "/cmake",
+                "/cmake/bin/cmake",
+                "/work",
+            ),
+            crate::register_all,
+        );
+        let mut cx = interp.cx();
+        for (args, expected) in [
+            (["out", "/work/g/a\\*b.txt"].as_slice(), "/work/g/a\\b.txt"),
+            (&["out", "/work/g/c\\[1].txt"], ""),
+            (&["out", "/work/g/a\\\\b.txt"], ""),
+            (
+                &["out", "RELATIVE", "/work/g", "/work/g/a\\b.txt"],
+                "a/b.txt",
+            ),
+        ] {
+            let args: Vec<_> = args.iter().map(|arg| arg.as_bytes()).collect();
+            run(&mut cx, false, &args).map_err(|error| format!("{error:?}"))?;
+            assert_eq!(cx.var(b"out"), Some(expected.into()), "{args:?}");
+        }
         Ok(())
     }
 

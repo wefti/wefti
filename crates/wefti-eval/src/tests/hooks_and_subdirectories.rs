@@ -1,5 +1,5 @@
 use super::{Out, new_interp, run, run_configure, run_configure_interp};
-use crate::RunMode;
+use crate::{Frontend, RunMode};
 use std::path::PathBuf;
 use wefti_base::BString;
 use wefti_diag::{PolicyId, PolicyStatus};
@@ -31,6 +31,41 @@ fn variable_watch_reports_each_access_kind() {
             "v REMOVED_ACCESS []\n",
             "v UNKNOWN_READ_ACCESS []\n",
             "v MODIFIED_ACCESS [2]\n",
+        )
+    );
+}
+
+#[test]
+fn a_list_line_reference_expands_to_the_line_without_a_watch() {
+    let (mut interp, host) = new_interp(
+        &[(
+            "/work/main.cmake",
+            concat!(
+                "function(cb var access value file stack)\n",
+                "  message(\"${var} ${access} [${value}]\")\n",
+                "endfunction()\n",
+                "variable_watch(CMAKE_CURRENT_LIST_LINE cb)\n",
+                "message(\"line=${CMAKE_CURRENT_LIST_LINE}\")\n",
+                "set(CMAKE_CURRENT_LIST_LINE 42)\n",
+                "message(\"set=${CMAKE_CURRENT_LIST_LINE}\")\n",
+                "if(CMAKE_CURRENT_LIST_LINE EQUAL 42)\n",
+                "  message(\"if sees 42\")\n",
+                "endif()\n",
+            ),
+        )],
+        RunMode::Script,
+    );
+    interp.frontend = Frontend::default();
+    let code = interp.run_script(&PathBuf::from("main.cmake")).exit_code;
+    assert_eq!(code, 0);
+    assert_eq!(
+        String::from_utf8_lossy(&host.stream_bytes(Stream::Stderr)),
+        concat!(
+            "line=5\n",
+            "CMAKE_CURRENT_LIST_LINE MODIFIED_ACCESS [42]\n",
+            "set=7\n",
+            "CMAKE_CURRENT_LIST_LINE READ_ACCESS [42]\n",
+            "if sees 42\n",
         )
     );
 }

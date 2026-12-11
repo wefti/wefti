@@ -176,6 +176,40 @@ fn offline_blocks_direct_transfers_before_starting_a_process() -> TestResult {
 }
 
 #[test]
+fn frozen_blocks_each_unmatched_transfer_of_project_code() -> TestResult {
+    let host = host()?;
+    let count = Arc::new(AtomicUsize::new(0));
+    let runs = Arc::clone(&count);
+    host.set_command_handler(move |_, _, _| {
+        runs.fetch_add(1, Ordering::Relaxed);
+        Ok(Default::default())
+    })?;
+    for command in [
+        "file(DOWNLOAD https://example.org/payload output)",
+        "file(UPLOAD input https://example.org/payload)",
+        "execute_process(COMMAND git clone https://example.org/repo)",
+        "execute_process(COMMAND git -C checkout fetch origin)",
+        "execute_process(COMMAND git ls-remote origin)",
+        "execute_process(COMMAND git submodule update --init)",
+    ] {
+        assert_ne!(
+            run(Arc::clone(&host), FetchLockMode::Frozen, command.as_bytes())?,
+            0,
+            "{command}"
+        );
+    }
+    assert_eq!(count.load(Ordering::Relaxed), 0);
+    assert_eq!(
+        host.stream_bytes(Stream::Stderr)
+            .to_string()
+            .matches("Frozen fetch blocks transfers")
+            .count(),
+        6
+    );
+    Ok(())
+}
+
+#[test]
 fn frozen_blocks_an_unmatched_external_project_transfer_via_a_symlink() -> TestResult {
     let host = host()?;
     let module = absolute("cmake/Modules/ExternalProject/custom.cmake");

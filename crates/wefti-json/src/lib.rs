@@ -22,7 +22,10 @@ pub use codec::{
     object, opt, opt_or_else, req, req_value, str, u64, usize,
 };
 pub use read::{ParseBudget, parse, parse_bounded};
-pub use write::{write_compact, write_pretty_utf8, write_string, write_styled};
+pub use write::{
+    write_compact, write_compact_bounded, write_pretty_utf8, write_string, write_styled,
+    write_styled_bounded,
+};
 
 /// A JSON value following `jsoncpp`'s type distinctions (including signed vs unsigned
 /// integers and sorted object keys).
@@ -193,6 +196,12 @@ pub enum WriteError {
     /// An object key contains invalid UTF-8 bytes.
     #[error("JSON object key is not valid UTF-8")]
     InvalidUtf8Key,
+    /// The output is larger than the limit of a bounded writer.
+    #[error("JSON output exceeds the limit of {max_bytes} bytes")]
+    TooLarge {
+        /// The output limit in bytes.
+        max_bytes: usize,
+    },
 }
 
 #[cfg(test)]

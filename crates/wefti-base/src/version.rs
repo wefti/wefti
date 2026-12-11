@@ -2,7 +2,7 @@
 //!
 //! CMake's `VERSION_LESS` / `VERSION_GREATER` / `VERSION_EQUAL` operators compare
 //! arbitrarily many dot-separated decimal components of arbitrary digit length
-//! (ignoring leading zeros and treating missing trailing components as zero).
+//! (ignoring leading zeros and treating empty or missing components as zero).
 
 use core::cmp::Ordering;
 use core::fmt;
@@ -107,7 +107,7 @@ impl fmt::Display for Version {
 /// Compare two version byte strings using CMake 4.5.1's `VERSION_*` semantics:
 /// arbitrary component count, arbitrary-length decimal integers, ignoring leading
 /// zeros, stopping each side at the first non-digit/non-dot character, and treating
-/// missing trailing components as zero.
+/// empty components (`1..2`, `.1`) and missing trailing components as zero.
 #[must_use]
 pub fn compare(a: &[u8], b: &[u8]) -> Ordering {
     let mut ia = VersionComponents::new(a);
@@ -164,10 +164,6 @@ impl<'a> Iterator for VersionComponents<'a> {
                 break;
             }
         }
-        if end == 0 {
-            self.done = true;
-            return None;
-        }
         let digits = self.rest.get(..end)?;
         if self.rest.get(end) == Some(&b'.') {
             self.rest = self.rest.get(end + 1..).unwrap_or(&[]);
@@ -218,5 +214,32 @@ mod tests {
         assert_eq!(compare(b"01.002", b"1.2"), Ordering::Equal);
         assert_eq!(compare(b"3.5-rc1", b"3.5.0"), Ordering::Equal);
         assert_eq!(compare(b"4.5.1", b"4.5.0"), Ordering::Greater);
+    }
+
+    #[test]
+    fn empty_components_are_zero() {
+        for (left, right, expected) in [
+            (b"1..2".as_slice(), b"1.0.2".as_slice(), Ordering::Equal),
+            (b".1", b"0.1", Ordering::Equal),
+            (b"..1", b"0.0.1", Ordering::Equal),
+            (b"01..002", b"1.0.2", Ordering::Equal),
+            (b"1..2", b"1.2", Ordering::Less),
+            (b"1.", b"1", Ordering::Equal),
+            (b".", b"0", Ordering::Equal),
+            (b"", b"0", Ordering::Equal),
+            (b"a.1", b"0.1", Ordering::Less),
+            (b"1.x.5", b"1", Ordering::Equal),
+            (b"1.x.5", b"1.0.5", Ordering::Less),
+            (b"1.2a.3", b"1.2", Ordering::Equal),
+            (b" 1", b"0", Ordering::Equal),
+        ] {
+            assert_eq!(
+                compare(left, right),
+                expected,
+                "{} vs {}",
+                left.escape_ascii(),
+                right.escape_ascii()
+            );
+        }
     }
 }

@@ -1,12 +1,13 @@
 use wefti_base::BString;
 use wefti_eval::{
-    Cx, CxEnv, Flow,
+    Cx, Flow,
     args::{KeywordParser, Slot},
 };
-use wefti_expr::configure::{ConfigureOptions, configure};
+use wefti_expr::configure::ConfigureOptions;
 use wefti_host::{ReadRange, WriteMode};
 
 use super::{Result, error, file::binary_destination};
+use crate::util::configure_line;
 
 struct Request {
     output: BString,
@@ -97,12 +98,7 @@ pub(super) fn run(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
     let windows = cx.host().system().sysname.starts_with(b"Windows");
     let mut configured = BString::default();
     for raw_line in request.content.split_inclusive(|&byte| byte == b'\n') {
-        let mut env = CxEnv {
-            cx: &mut *cx,
-            line: None,
-            warn_missing: false,
-        };
-        let expanded = configure(raw_line, &mut env, request.options)
+        let expanded = configure_line(cx, raw_line, request.options, false)
             .map_err(|failure| error(failure.message))?;
         // `wefti_expr::configure` always terminates each expanded line with one `\n`.
         let expanded = expanded.strip_suffix(b"\n").unwrap_or(&expanded);

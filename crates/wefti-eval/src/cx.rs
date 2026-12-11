@@ -368,8 +368,7 @@ impl Cx<'_> {
         f(value.as_ref().map(|v| v.as_slice()))
     }
 
-    /// Append `;`-separated list items to `name` in the current scope, mutating an
-    /// existing local binding in place when no watch or provenance ledger applies.
+    /// Append `;`-separated list items to `name` in the current scope.
     ///
     /// # Errors
     ///
@@ -384,18 +383,23 @@ impl Cx<'_> {
         }
         self.interp.observe_replay_variable_access(name);
         self.interp.record_variable_access(name);
-        if !self.interp.needs_var_watch(name)
-            && self.interp.var_ledger.is_none()
-            && self.interp.usage.is_none()
-        {
+        if !self.interp.needs_var_watch(name) && self.interp.usage.is_none() {
             let max_value = self.interp.config.limits.max_value_bytes;
             let live_limit = self.interp.live_limit();
+            let old_len = self
+                .interp
+                .var_ledger
+                .is_some()
+                .then(|| self.interp.vars.get(name).map_or(0, |value| value.len()));
             match self
                 .interp
                 .vars
                 .append_local_in_place(name, items, max_value, live_limit)
             {
                 crate::scope::AppendOutcome::Appended => {
+                    if let Some(old_len) = old_len {
+                        self.interp.record_var_append(name, old_len);
+                    }
                     self.interp.note_replay_var_write(name);
                     return Ok(());
                 }

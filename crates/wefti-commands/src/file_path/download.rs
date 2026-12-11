@@ -88,10 +88,10 @@ pub(super) fn run(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
             fetch.check_network(cx)?;
         } else {
             crate::fetch_observe::check_unmatched_url(cx, url)?;
-            crate::hermetic::check_network(cx, transfer_url, download.expected.is_some())?;
+            crate::hermetic::check_network(cx, transfer_url, download.pin())?;
         }
         #[cfg(not(all(feature = "native", any(unix, windows))))]
-        crate::hermetic::check_network(cx, transfer_url, download.expected.is_some())?;
+        crate::hermetic::check_network(cx, transfer_url, download.pin())?;
     }
     if let Some(file) = &destination {
         if let Some(parent) = file.parent() {
@@ -128,6 +128,7 @@ pub(super) fn run(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
         .config
         .push(CurlOption::Url, &[compat_url.as_slice()])
         .map_err(|failure| error(format!("DOWNLOAD error initializing curl: {failure}")))?;
+    download.flags.extend(super::curl_protocol_flags(url));
     download.flags.extend(["--config".into(), "-".into()]);
     let timeout = match (download.timeout, cx.limits().wall_budget) {
         (Some(timeout), Some(budget)) => Some(timeout.min(budget)),
@@ -224,6 +225,14 @@ pub(super) fn run(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
 }
 
 impl<'a> Download<'a> {
+    fn pin(&self) -> crate::hermetic::Pin {
+        if self.expected.is_some() {
+            crate::hermetic::Pin::Script
+        } else {
+            crate::hermetic::Pin::None
+        }
+    }
+
     fn parse(cx: &mut Cx<'_>, args: &[&'a [u8]]) -> Result<Self> {
         let mut download = Self {
             flags: [
@@ -516,6 +525,14 @@ mod tests {
                 .args
                 .windows(2)
                 .any(|pair| pair == ["--config", "-"])
+        );
+        assert!(
+            command
+                .args
+                .windows(4)
+                .any(|flags| flags == ["--proto", "=https", "--proto-redir", "=https"]),
+            "{:?}",
+            command.args
         );
         for arg in &command.args {
             let text = String::from_utf8_lossy(arg);

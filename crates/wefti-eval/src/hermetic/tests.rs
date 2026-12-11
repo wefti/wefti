@@ -549,3 +549,65 @@ fn allow_program_in_roots_rejects_case_only_lookalike_directory()
     );
     Ok(())
 }
+
+#[test]
+fn a_changed_setting_is_not_an_environment_name_to_allow() {
+    let host = host();
+    let mut auditor =
+        HermeticAuditor::new(HermeticMode::Warn, HermeticPolicy::from_host(&host, []));
+    for name in [b"B".as_slice(), b"A"] {
+        auditor.check_env(&site(), name);
+    }
+    let change = auditor.check_setting_change(&site(), b"WEFTI_HERMETIC");
+    assert_eq!(change.decision, AuditDecision::Warn);
+    assert_eq!(
+        auditor.summary().allow_env.as_deref(),
+        Some("A;B"),
+        "only reads of undeclared variables give names to allow"
+    );
+}
+
+#[test]
+fn a_write_needs_a_write_root_and_a_removal_keeps_a_final_link()
+-> Result<(), Box<dyn std::error::Error>> {
+    let host = host();
+    host.seed_file(&abs("/src/CMakeLists.txt"), b"")?;
+    host.seed_file(&abs("/private/data"), b"")?;
+    host.create_dir_all(&abs("/build"))?;
+    host.symlink(&abs("/private/data"), &abs("/build/link"))?;
+    let mut policy = HermeticPolicy::from_host(&host, [abs("/src").as_path()]);
+    assert!(policy.allow_write_root(&host, &abs("/build")));
+    let mut auditor = HermeticAuditor::new(HermeticMode::Strict, policy);
+    let mut decision = |path: &str, access| {
+        auditor
+            .check_path_access(&host, &site(), &abs(path), None, access)
+            .0
+            .decision
+    };
+    assert_eq!(
+        decision("/src/CMakeLists.txt", PathAccess::Read),
+        AuditDecision::Allow
+    );
+    assert_eq!(
+        decision("/src/CMakeLists.txt", PathAccess::Write),
+        AuditDecision::Deny
+    );
+    assert_eq!(
+        decision("/build/new/file", PathAccess::Write),
+        AuditDecision::Allow
+    );
+    assert_eq!(
+        decision("/build/link", PathAccess::WriteEntry),
+        AuditDecision::Allow
+    );
+    assert_eq!(
+        decision("/build/link", PathAccess::Write),
+        AuditDecision::Deny
+    );
+    let records: Vec<_> = auditor.records().map(|record| record.kind).collect();
+    assert_eq!(
+        records,
+        [ViolationKind::OutOfTreeWrite, ViolationKind::OutOfTreeWrite]
+    );
+    Ok(())
+}

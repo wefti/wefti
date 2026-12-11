@@ -40,7 +40,7 @@ pub(super) fn run(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
     }
     let transfer_url = std::str::from_utf8(url).unwrap_or("<invalid URL>");
     if cx.host().supports_process_execution() {
-        crate::hermetic::check_network(cx, transfer_url, false)?;
+        crate::hermetic::check_upload(cx, transfer_url)?;
     }
     let host = cx.host();
     if upload.log.is_some() {
@@ -49,6 +49,7 @@ pub(super) fn run(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
     if !upload.progress {
         upload.options.push("--silent".into());
     }
+    upload.options.extend(super::curl_protocol_flags(url));
     let compat_url = super::curl_compat_file_url(url);
     upload
         .config
@@ -83,7 +84,11 @@ pub(super) fn run(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
         default_error_mode: false,
     };
     let result = host
-        .run(&request, &mut |stream, bytes| host.write_out(stream, bytes))
+        .run_bounded_streaming(
+            &request,
+            cx.limits().max_value_bytes,
+            &mut |stream, bytes| host.write_out(stream, bytes),
+        )
         .map_err(|reason| error(format!("UPLOAD error initializing curl: {reason}")))?;
     let status = match result.results.first() {
         Some(ProcessResult::Exited(code)) => *code,
@@ -264,6 +269,53 @@ mod tests {
     use wefti_host::{Input, ProcessResult, PureHost, RunOutput, Stream};
 
     #[test]
+    fn upload_output_stops_at_the_value_limit() -> Result<(), Box<dyn std::error::Error>> {
+        let host = Arc::new(PureHost::default());
+        host.seed_file(Path::new("/work/payload.bin"), b"data")?;
+        host.set_command_handler(|_, _, _| {
+            Ok(RunOutput {
+                results: vec![ProcessResult::Exited(0)],
+                stdout: vec![b'r'; 600],
+                ..RunOutput::default()
+            })
+        })?;
+        let script = Path::new("/work/upload.cmake");
+        host.seed_file(
+            script,
+            b"file(UPLOAD /work/payload.bin https://example.invalid/f LOG log)\nset(after 1)\n",
+        )?;
+        let limits = wefti_base::Limits {
+            max_value_bytes: 500,
+            ..Default::default()
+        };
+        let mut interp = Interp::new(
+            InterpConfig {
+                host: host.clone(),
+                mode: RunMode::Script,
+                cmake_root: "/cmake".into(),
+                cmake_command: "/cmake/bin/cmake".into(),
+                cwd: "/work".into(),
+                limits,
+                diag: Default::default(),
+                services: Default::default(),
+                defines: Vec::new(),
+                script_args: Vec::new(),
+            },
+            crate::register_all,
+        );
+        assert_eq!(interp.run_script(script).exit_code, 1);
+        let stderr = host.stream_bytes(Stream::Stderr).to_string();
+        assert!(
+            stderr
+                .contains("UPLOAD error initializing curl: Process output exceeds the size limit"),
+            "{stderr}"
+        );
+        assert_eq!(interp.cx().var(b"log"), None);
+        assert_eq!(interp.cx().var(b"after"), None);
+        Ok(())
+    }
+
+    #[test]
     fn upload_keeps_secrets_off_argv_and_rejects_at_headers()
     -> Result<(), Box<dyn std::error::Error>> {
         let host = Arc::new(PureHost::default());
@@ -321,6 +373,14 @@ mod tests {
                 .args
                 .windows(2)
                 .any(|pair| pair == ["--config", "-"])
+        );
+        assert!(
+            command
+                .args
+                .windows(4)
+                .any(|flags| flags == ["--proto", "=https", "--proto-redir", "=https"]),
+            "{:?}",
+            command.args
         );
         for arg in &command.args {
             let text = String::from_utf8_lossy(arg);

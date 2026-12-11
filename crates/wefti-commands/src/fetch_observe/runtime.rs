@@ -860,19 +860,10 @@ pub(super) fn check_unmatched(cx: &mut Cx<'_>) -> Result<(), CmdError> {
         ));
     }
     if cx.services().speed.fetch_lock == FetchLockMode::Frozen {
-        let host = cx.host();
-        let external = canonical(host, &cx.cmake_root().join(EXTERNAL_PROJECT));
-        let trace = cx.backtrace();
-        if trace.frames().any(|frame| {
-            module_is(cx, &frame.file, FETCH_CONTENT)
-                || module_is(cx, &frame.file, "Modules/ExternalProject.cmake")
-                || canonical(host, &to_native(&frame.file)).starts_with(&external)
-        }) {
-            return Err(stop(
-                cx,
-                "Frozen fetch blocks transfers outside a matching locked population.",
-            ));
-        }
+        return Err(stop(
+            cx,
+            "Frozen fetch blocks transfers outside a matching locked population.",
+        ));
     }
     Ok(())
 }

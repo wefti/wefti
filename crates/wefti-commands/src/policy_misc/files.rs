@@ -3,15 +3,13 @@ use std::io::ErrorKind;
 use std::path::{Component, Path, PathBuf};
 
 use wefti_base::{BString, ByteSlice};
-use wefti_eval::{CmdError, CmdResult, Cx, CxEnv, Flow};
-use wefti_expr::{
-    ExpandedArg,
-    configure::{ConfigureOptions, configure},
-};
+use wefti_eval::{CmdError, CmdResult, Cx, Flow};
+use wefti_expr::{ExpandedArg, configure::ConfigureOptions};
 use wefti_host::{FileKind, Follow, ReadRange, WriteMode, path};
 use wefti_model::{CacheEntry, CacheType};
 
 use super::quoted;
+use crate::util::configure_line;
 
 #[derive(Default)]
 struct FileOptions {
@@ -242,14 +240,7 @@ pub(crate) fn configure_file(cx: &mut Cx<'_>, args: &[ExpandedArg]) -> CmdResult
         if cx.observes_commands() {
             cached_dest_meta = None;
         }
-        let mut env = CxEnv {
-            cx: &mut *cx,
-            line: None,
-            warn_missing: true,
-        };
-        configure(&input, &mut env, options.expand)
-            .map_err(|error| CmdError::status(error.message))?
-            .into()
+        configure_lines(cx, &input, options.expand)?
     };
     let content = if !options.copy && options.newline.unwrap_or(cfg!(windows)) {
         content.replace(b"\n", b"\r\n")
@@ -287,6 +278,26 @@ pub(crate) fn configure_file(cx: &mut Cx<'_>, args: &[ExpandedArg]) -> CmdResult
     let dir = cx.project().dir_mut(dir);
     dir.listfiles.push(template);
     Ok(Flow::Normal)
+}
+
+fn configure_lines(
+    cx: &mut Cx<'_>,
+    input: &[u8],
+    options: ConfigureOptions,
+) -> Result<Vec<u8>, CmdError> {
+    let limit = cx.limits().max_value_bytes;
+    let mut content = Vec::new();
+    for line in input.split_inclusive(|&byte| byte == b'\n') {
+        let expanded = configure_line(cx, line, options, true)
+            .map_err(|error| CmdError::status(error.message))?;
+        if content.len().saturating_add(expanded.len()) > limit {
+            return Err(CmdError::status(
+                "configured content exceeds the value size limit.",
+            ));
+        }
+        content.extend_from_slice(&expanded);
+    }
+    Ok(content)
 }
 
 fn write_configured(
@@ -412,15 +423,27 @@ pub(super) fn filename_component(cx: &mut Cx<'_>, args: &[ExpandedArg]) -> CmdRe
     } else {
         Cow::Borrowed(input)
     };
+    // Only a Windows host reads a backslash in a file name as a separator.
+    let name_input = if cfg!(windows) { &path_input } else { input };
     let basename = || {
-        path_input
+        name_input
             .rsplit(|byte| *byte == b'/')
             .next()
             .unwrap_or_default()
     };
     let mut program_tail = None;
     let out = match component {
-        b"DIRECTORY" | b"PATH" => directory(&path_input).into(),
+        b"DIRECTORY" | b"PATH" => {
+            let home = if cfg!(windows) {
+                None
+            } else {
+                cx.host().env_get(b"HOME")
+            };
+            directory(&unix_slashes(
+                input,
+                home.as_ref().map(|home| home.as_slice()),
+            ))
+        }
         b"NAME" => basename().into(),
         b"EXT" | b"NAME_WE" => {
             let name = basename();
@@ -575,24 +598,51 @@ fn drive_root(input: &[u8]) -> Option<&[u8]> {
     }
 }
 
-fn directory(input: &[u8]) -> &[u8] {
-    let Some(end) = input.iter().rposition(|byte| *byte != b'/') else {
-        return input
-            .get(..usize::from(!input.is_empty()))
-            .unwrap_or_default();
-    };
-    let prefix = input.get(..=end).unwrap_or_default();
-    let Some(slash) = prefix.iter().rposition(|byte| *byte == b'/') else {
-        return b"";
-    };
-    if slash == 2 && drive_root(input).is_some() {
-        return input.get(..3).unwrap_or_default();
+/// Spell `input` as `cmSystemTools::ConvertToUnixSlashes` does.
+///
+/// Use `/` for each backslash, and collapse repeated separators except a
+/// leading `//`. Then replace a leading `~` with `home`, and drop one trailing
+/// separator unless the path is a drive root such as `C:/`.
+fn unix_slashes(input: &[u8], home: Option<&[u8]>) -> Vec<u8> {
+    let converted: Vec<u8> = input
+        .iter()
+        .map(|&byte| if byte == b'\\' { b'/' } else { byte })
+        .collect();
+    let network = converted.starts_with(b"//") && converted.get(2) != Some(&b'/');
+    let mut out = Vec::with_capacity(converted.len());
+    for (index, &byte) in converted.iter().enumerate() {
+        if byte == b'/' && out.last() == Some(&b'/') && !(network && index == 1) {
+            continue;
+        }
+        out.push(byte);
     }
-    let parent = prefix.get(..slash).unwrap_or_default();
-    if parent.is_empty() {
-        return b"/";
+    if let Some(home) = home
+        && (out == b"~" || out.starts_with(b"~/"))
+    {
+        out.splice(..1, home.iter().copied());
     }
-    parent.trim_end_with(|byte| byte == char::from(b'/'))
+    let drive_root = out.len() == 3 && out.get(1) == Some(&b':');
+    if out.len() > 1 && out.last() == Some(&b'/') && !drive_root {
+        out.pop();
+    }
+    out
+}
+
+/// Return the directory part of a path from [`unix_slashes`], as
+/// `cmSystemTools::GetFilenamePath` does.
+fn directory(path: &[u8]) -> BString {
+    match path.iter().rposition(|&byte| byte == b'/') {
+        None => BString::default(),
+        Some(0) => "/".into(),
+        Some(slash) => {
+            let parent = path.get(..slash).unwrap_or_default();
+            if parent.len() == 2 && parent.get(1) == Some(&b':') {
+                [parent, b"/"].concat().into()
+            } else {
+                parent.into()
+            }
+        }
+    }
 }
 
 fn extension(name: &[u8], dot: Option<usize>, component: &[u8]) -> BString {
@@ -739,11 +789,77 @@ mod unit_tests {
     use std::sync::Arc;
 
     use wefti_eval::{Interp, InterpConfig, RunMode};
-    use wefti_host::{PureHost, Stream};
+    use wefti_host::{Host, PureHost, Stream};
     use wefti_model::CacheType;
 
-    use super::{collapse_unix_rooted, on_disk_case};
+    use super::{collapse_unix_rooted, directory, on_disk_case, unix_slashes};
     use crate::test_support::TestResult;
+
+    #[test]
+    fn directory_component_follows_cmake_slash_conversion() {
+        let home: &[u8] = b"/home/me/";
+        for (input, home, expected) in [
+            ("/a//b//c.txt", None, "/a/b"),
+            ("a\\b\\c", None, "a/b"),
+            ("//net/share/f", None, "//net/share"),
+            ("\\\\srv\\s\\f", None, "//srv/s"),
+            ("//x", None, "/"),
+            ("//", None, "/"),
+            ("////x/y", None, "/x"),
+            ("//x//y//z", None, "//x/y"),
+            ("/x//", None, "/"),
+            ("x//", None, ""),
+            ("/a/./b/../c", None, "/a/./b/.."),
+            ("/", None, "/"),
+            ("", None, ""),
+            ("C:/x", None, "C:/"),
+            ("C:/", None, "C:/"),
+            ("C:", None, ""),
+            ("~", Some(home), "/home"),
+            ("~/a", Some(home), "/home/me/"),
+            ("~\\a\\b", Some(home), "/home/me//a"),
+            ("~user/x", Some(home), "~user"),
+            ("~/q", Some(b"".as_slice()), "/"),
+            ("~/q", None, "~"),
+        ] {
+            assert_eq!(
+                directory(&unix_slashes(input.as_bytes(), home)),
+                expected,
+                "{input}"
+            );
+        }
+    }
+
+    #[cfg(not(windows))]
+    #[test]
+    fn name_components_keep_backslashes_on_a_posix_host() -> TestResult {
+        let host = Arc::new(PureHost::new("/work".into(), "/cmake".into()));
+        host.env_set(b"HOME", Some(b"/home/me"));
+        let script = Path::new("/work/names.cmake");
+        host.seed_file(
+            script,
+            br#"
+            get_filename_component(name "a\\b\\c.txt" NAME)
+            get_filename_component(ext "a\\b\\c.txt" EXT)
+            get_filename_component(dir "~/x//y.txt" DIRECTORY)
+            "#,
+        )?;
+        let mut interp = Interp::new(
+            InterpConfig::new(host.clone(), RunMode::Script, "/cmake", "/cmake", "/work"),
+            crate::register_all,
+        );
+        assert_eq!(
+            interp.run_script(script).exit_code,
+            0,
+            "{}",
+            host.stream_bytes(Stream::Stderr)
+        );
+        let mut cx = interp.cx();
+        assert_eq!(cx.var(b"name"), Some("a\\b\\c.txt".into()));
+        assert_eq!(cx.var(b"ext"), Some(".txt".into()));
+        assert_eq!(cx.var(b"dir"), Some("/home/me/x".into()));
+        Ok(())
+    }
 
     #[test]
     fn filename_cache_type_follows_the_component_token() -> TestResult {

@@ -1703,6 +1703,103 @@ endif()
 }
 
 #[test]
+fn project_signature_shows_generate_errors_of_the_test_project() -> TestResult {
+    let host = Arc::new(PureHost::default());
+    let root = PathBuf::from(format!("{DRIVE}/work"));
+    host.seed_file(&root.join("probe-cc"), b"")?;
+    host.seed_file(&root.join("sub/main.c"), b"int main(void) { return 0; }\n")?;
+    host.seed_file(
+        &root.join("sub/CMakeLists.txt"),
+        b"cmake_minimum_required(VERSION 4.5)\nproject(Child C)\nadd_executable(app main.c missing.c)\n",
+    )?;
+    host.seed_file(
+        &root.join("CMakeLists.txt"),
+        &format!(
+            "cmake_minimum_required(VERSION 4.5)\n\
+             project(Parent NONE)\n\
+             set(CMAKE_C_COMPILER {DRIVE}/work/probe-cc)\n\
+             try_compile(OK PROJECT Child SOURCE_DIR {DRIVE}/work/sub \
+             BINARY_DIR {DRIVE}/work/build/child OUTPUT_VARIABLE out)\n"
+        )
+        .into_bytes(),
+    )?;
+    host.set_command_handler(|_, _, _| {
+        Ok(RunOutput {
+            results: vec![ProcessResult::Exited(0)],
+            ..RunOutput::default()
+        })
+    })?;
+    let mut interp = interpreter(host.clone(), &root)?;
+    let outcome = interp.run_configure(&root, &root.join("build"), &[]);
+    let stderr = host.stream_bytes(Stream::Stderr).to_string();
+    assert_eq!(outcome.exit_code, 1, "{stderr}");
+    let missing = stderr
+        .find(
+            "CMakeLists.txt:3 (add_executable):\n  Cannot find source file:\n\n    missing.c\n\n\n\
+             CMake Error at ",
+        )
+        .ok_or_else(|| format!("missing source error in:\n{stderr}"))?;
+    assert!(
+        stderr.contains("CMakeLists.txt:3 (add_executable):\n  No SOURCES given to target: app\n"),
+        "{stderr}"
+    );
+    let failed = stderr
+        .find("CMake Error at CMakeLists.txt:4 (try_compile):\n  Failed to generate test project build system.\n")
+        .ok_or_else(|| format!("missing try_compile error in:\n{stderr}"))?;
+    assert!(missing < failed, "{stderr}");
+    Ok(())
+}
+
+#[test]
+fn launcher_and_analysis_variables_stay_out_of_the_test_project() -> TestResult {
+    let host = Arc::new(PureHost::default());
+    let root = PathBuf::from(format!("{DRIVE}/work"));
+    host.seed_file(&root.join("probe-cc"), b"")?;
+    host.seed_file(&root.join("main.c"), b"int main(void) { return 0; }\n")?;
+    host.seed_file(
+        &root.join("CMakeLists.txt"),
+        &format!(
+            "cmake_minimum_required(VERSION 4.5)\n\
+             project(Parent NONE)\n\
+             set(CMAKE_C_COMPILER {DRIVE}/work/probe-cc)\n\
+             foreach(tool COMPILER_LAUNCHER LINKER_LAUNCHER CLANG_TIDY INCLUDE_WHAT_YOU_USE \
+             CPPCHECK CPPLINT ICSTAT PVS_STUDIO)\n\
+               set(CMAKE_C_${{tool}} {DRIVE}/work/tool)\n\
+             endforeach()\n\
+             set(CMAKE_C_VISIBILITY_PRESET bogus)\n\
+             try_compile(OK SOURCES {DRIVE}/work/main.c NO_CACHE)\n\
+             message(\"OK=${{OK}}\")\n"
+        )
+        .into_bytes(),
+    )?;
+    let commands = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&commands);
+    host.set_command_handler(move |_, request, _| {
+        if let Ok(mut seen) = seen.lock() {
+            for command in &request.pipeline {
+                seen.push(format!("{:?} {:?}", command.program, command.args));
+            }
+        }
+        Ok(RunOutput {
+            results: vec![ProcessResult::Exited(0)],
+            ..RunOutput::default()
+        })
+    })?;
+    let mut interp = interpreter(host.clone(), &root)?;
+    let outcome = interp.run_configure(&root, &root.join("build"), &[]);
+    let stderr = host.stream_bytes(Stream::Stderr);
+    assert_eq!(outcome.exit_code, 0, "{stderr}");
+    assert!(stderr.to_string().contains("OK=TRUE"), "{stderr}");
+    let commands = commands.lock().map_err(|_| "poisoned")?;
+    assert!(!commands.is_empty());
+    assert!(
+        commands.iter().all(|command| !command.contains("tool")),
+        "{commands:#?}"
+    );
+    Ok(())
+}
+
+#[test]
 fn forwards_cmake_module_path_before_project_in_sources_signature() -> TestResult {
     let host = Arc::new(PureHost::default());
     let root = PathBuf::from(format!("{DRIVE}/work"));

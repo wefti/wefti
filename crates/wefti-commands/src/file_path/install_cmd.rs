@@ -110,15 +110,30 @@ pub(super) fn run(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
         .host()
         .env_get(b"DESTDIR")
         .filter(|value| !value.is_empty());
+    let mut shown_root = None;
     let destination = match &destdir {
         Some(prefix) => {
             let normalized = from_native_cmake(&unstaged);
             let unstaged = normalized
                 .strip_prefix(b"/")
                 .ok_or_else(|| error("INSTALL cannot use DESTDIR with this destination."))?;
-            to_native(prefix).join(to_native(unstaged))
+            let prefix = to_native(prefix);
+            if prefix.is_relative() {
+                let root = cx.host().initial_cwd();
+                shown_root = Some(root.clone());
+                root.join(prefix).join(to_native(unstaged))
+            } else {
+                prefix.join(to_native(unstaged))
+            }
         }
         None => unstaged.clone(),
+    };
+    let show = |cx: &Cx<'_>, target: &Path, current: bool| {
+        let shown = shown_root
+            .as_deref()
+            .and_then(|root| target.strip_prefix(root).ok())
+            .unwrap_or(target);
+        display(cx, shown, current, install.message);
     };
     let mut manifest = cx.var_or_empty(b"CMAKE_INSTALL_MANIFEST_FILES");
     let mut budget = cx.limits().regex_steps;
@@ -127,11 +142,10 @@ pub(super) fn run(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
         if input.is_empty() {
             if install.directory {
                 let current = host.metadata(&destination, Follow::Yes).is_ok();
-                host.create_dir_all(&destination)
-                    .map_err(|err| error(err.to_string()))?;
+                copy::make_directories(cx, &destination, &install.copy)?;
                 host.set_permissions(&destination, install.copy.modes.get(true).unwrap_or(0o755))
                     .map_err(|err| error(err.to_string()))?;
-                display(cx, &destination, current, install.message);
+                show(cx, &destination, current);
             }
             return Ok(());
         }
@@ -169,7 +183,7 @@ pub(super) fn run(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
             &mut budget,
             0,
             &mut |path: &Path, directory, current| {
-                display(cx, path, current, install.message);
+                show(cx, path, current);
                 if !directory {
                     let relative = path.strip_prefix(&destination).unwrap_or(path);
                     let entry = from_native_cmake(&unstaged.join(relative));
@@ -212,6 +226,7 @@ fn parse<'a>(cx: &mut Cx<'_>, args: &[&'a [u8]]) -> Result<Install<'a>> {
                 .is_some_and(|value| !value.is_empty()),
         ),
     };
+    install.copy.implicit_directories = copy::ImplicitDirectoryMode::from_variable(cx);
     let mut args = args.iter().copied().peekable();
     let mut files = true;
     let mut matching = false;

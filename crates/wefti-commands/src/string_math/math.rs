@@ -43,7 +43,7 @@ fn expression(cx: &mut Cx<'_>, args: &[&[u8]]) -> CmdResult {
         offset: 0,
         token: Token::End,
         depth_limit: cx.limits().max_recursion.min(256),
-        warnings: String::new(),
+        warnings: Vec::new(),
         warning_limit: cx.limits().max_value_bytes,
     };
     parser.advance();
@@ -59,13 +59,17 @@ fn expression(cx: &mut Cx<'_>, args: &[&[u8]]) -> CmdResult {
             ParseError::Syntax(detail) => ("parse", detail),
             ParseError::Evaluate(detail) => ("evaluate", detail.to_owned()),
         };
-        CmdError::status(format!(
-            "cannot {action} the expression: \"{}\": {detail}.",
-            source.to_str_lossy()
-        ))
+        CmdError::status(
+            [
+                format!("cannot {action} the expression: \"").as_bytes(),
+                source,
+                format!("\": {detail}.").as_bytes(),
+            ]
+            .concat(),
+        )
     })?;
     if !parser.warnings.is_empty() {
-        parser.warnings.push('\n');
+        parser.warnings.push(b'\n');
         crate::author_warning(cx, parser.warnings);
     }
     set(
@@ -179,7 +183,7 @@ struct Parser<'a> {
     offset: usize,
     token: Token,
     depth_limit: u32,
-    warnings: String,
+    warnings: Vec<u8>,
     warning_limit: usize,
 }
 
@@ -205,11 +209,14 @@ impl Parser<'_> {
                 b'%' => Token::Modulo,
                 b'0'..=b'9' => self.number(byte),
                 _ => {
-                    self.warning(format!(
-                        "Unexpected character in expression at position {}: {}",
-                        self.offset,
-                        std::slice::from_ref(&byte).to_str_lossy()
-                    ));
+                    // The message keeps the raw byte, as CMake writes it.
+                    let mut warning = format!(
+                        "Unexpected character in expression at position {}: ",
+                        self.offset
+                    )
+                    .into_bytes();
+                    warning.push(byte);
+                    self.warning(&warning);
                     continue;
                 }
             };
@@ -251,7 +258,7 @@ impl Parser<'_> {
         Token::Number(value)
     }
 
-    fn warning(&mut self, warning: String) {
+    fn warning(&mut self, warning: &[u8]) {
         if self
             .warnings
             .len()
@@ -262,9 +269,9 @@ impl Parser<'_> {
             return;
         }
         if !self.warnings.is_empty() {
-            self.warnings.push('\n');
+            self.warnings.push(b'\n');
         }
-        self.warnings.push_str(&warning);
+        self.warnings.extend_from_slice(warning);
     }
 
     fn syntax(&self, expected: &str) -> ParseError {
@@ -301,7 +308,9 @@ impl Parser<'_> {
                 match operator {
                     Token::Minus => {
                         if value == i64::MIN {
-                            self.warning(format!("signed integer cannot negate:\n  {value}"));
+                            self.warning(
+                                format!("signed integer cannot negate:\n  {value}").as_bytes(),
+                            );
                         }
                         value.wrapping_neg()
                     }
@@ -349,9 +358,7 @@ impl Parser<'_> {
         right: i64,
     ) -> i64 {
         if overflow {
-            self.warning(format!(
-                "signed integer overflow in:\n  {left} {op} {right}"
-            ));
+            self.warning(format!("signed integer overflow in:\n  {left} {op} {right}").as_bytes());
         }
         value
     }
@@ -360,12 +367,12 @@ impl Parser<'_> {
         let symbol = if op == Token::Left { "<<" } else { ">>" };
         let operand = format!("{left} {symbol} {right}");
         if op == Token::Left && left < 0 {
-            self.warning(format!("left shift of negative value in:\n  {operand}"));
+            self.warning(format!("left shift of negative value in:\n  {operand}").as_bytes());
         }
         if right < 0 {
-            self.warning(format!("shift exponent is negative in:\n  {operand}"));
+            self.warning(format!("shift exponent is negative in:\n  {operand}").as_bytes());
         } else if right >= i64::BITS.into() {
-            self.warning(format!("shift exponent is too large in:\n  {operand}"));
+            self.warning(format!("shift exponent is too large in:\n  {operand}").as_bytes());
         }
         if op == Token::Left {
             left.wrapping_shl(right as u32)

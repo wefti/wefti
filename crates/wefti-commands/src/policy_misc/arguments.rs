@@ -102,6 +102,9 @@ pub(super) fn parse<'a>(cx: &mut Cx<'_>, args: &'a [ExpandedArg]) -> CmdResult {
     };
 
     let mut keywords: IndexMap<Cow<'a, [u8]>, Keyword<'a>> = IndexMap::new();
+    // A keyword in more than one list parses as the kind of its first list. Each
+    // later list sets the result again, as for a keyword without a value.
+    let mut later: Vec<(Cow<'a, [u8]>, Keyword<'a>)> = Vec::new();
     let kinds: [fn() -> Keyword<'static>; 3] = [
         || Keyword::Option(false),
         || Keyword::One {
@@ -120,6 +123,14 @@ pub(super) fn parse<'a>(cx: &mut Cx<'_>, args: &'a [ExpandedArg]) -> CmdResult {
                     entry.insert(kind());
                 }
                 Entry::Occupied(entry) => {
+                    let order = kind().group_order();
+                    if entry.get().group_order() != order
+                        && !later
+                            .iter()
+                            .any(|(name, kind)| name == entry.key() && kind.group_order() == order)
+                    {
+                        later.push((entry.key().clone(), kind()));
+                    }
                     cx.issue(
                         MessageKind::Warning,
                         Effect::None,
@@ -208,6 +219,23 @@ pub(super) fn parse<'a>(cx: &mut Cx<'_>, args: &'a [ExpandedArg]) -> CmdResult {
     let base_len = var_buf.len();
 
     let mut outputs: Vec<_> = keywords.into_iter().collect();
+    for (name, kind) in later {
+        let present = outputs.iter().any(|(parsed_name, parsed)| {
+            *parsed_name == name
+                && matches!(
+                    parsed,
+                    Keyword::Option(true) | Keyword::One { seen: true, .. }
+                )
+        });
+        let result = match kind {
+            Keyword::One { .. } => Keyword::One {
+                seen: present,
+                value: None,
+            },
+            other => other,
+        };
+        outputs.push((name, result));
+    }
     wefti_base::sort::sort_unstable_by_dyn(
         &mut outputs,
         &mut |(a_name, a_kind), (b_name, b_kind)| {

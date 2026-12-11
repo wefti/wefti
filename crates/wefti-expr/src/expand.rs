@@ -1,6 +1,5 @@
 use wefti_base::{
     BString, ByteSlice as _,
-    limits::Limits,
     list::{self, Empty},
 };
 use wefti_syntax::{ArgKind, Argument};
@@ -37,7 +36,7 @@ fn expand_into(
     out: &mut Vec<ExpandedArg>,
     budget: &mut ArgumentBudget,
 ) -> Result<(), ExpandError> {
-    let max_value = Limits::default().max_value_bytes;
+    let max_value = env.max_value_bytes();
     for arg in args {
         let expanded = |value| ExpandedArg {
             value,
@@ -116,8 +115,7 @@ fn try_expand_simple_var(
     env: &mut dyn ExpandEnv,
 ) -> Option<Result<BString, ExpandError>> {
     let name = simple_var_name(src)?;
-    let max = Limits::default().max_value_bytes;
-    let remaining = max.checked_sub(name.len())?;
+    let remaining = env.max_value_bytes().checked_sub(name.len())?;
     let value = if let Some(value) = normal_value(env, name, 0..src.len()) {
         if value.len() > remaining {
             return Some(Err(ExpandError::resource_limit(
@@ -177,7 +175,7 @@ pub(crate) fn expand(
     env: &mut dyn ExpandEnv,
     mode: Mode,
 ) -> Result<BString, ExpandError> {
-    let max_bytes = Limits::default().max_value_bytes;
+    let max_bytes = env.max_value_bytes();
     let is_plain = match mode {
         Mode::Argument | Mode::ListfileArgument => src.find_byteset(b"$\\").is_none(),
         Mode::Template { at_only: true, .. } => src.find_byte(b'@').is_none(),

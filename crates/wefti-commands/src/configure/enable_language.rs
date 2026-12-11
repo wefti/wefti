@@ -430,8 +430,9 @@ impl Bootstrap {
         }
 
         let mut fatal = false;
+        let mut claimed_extensions = Vec::new();
         for state in &mut states {
-            fatal |= self.load_information(cx, state)?;
+            fatal |= self.load_information(cx, state, &mut claimed_extensions)?;
         }
 
         let compatibility = cat(&[
@@ -976,6 +977,7 @@ impl Bootstrap {
         &self,
         cx: &mut Cx<'_>,
         state: &mut LanguageState,
+        claimed_extensions: &mut Vec<BString>,
     ) -> Result<bool, CmdError> {
         let lang = state.name.clone();
         if lang == b"NONE" {
@@ -1073,11 +1075,14 @@ impl Bootstrap {
             let first_enable = !registry.enabled.iter().any(|enabled| enabled == &lang);
             registry.register_language(&lang);
             if first_enable {
-                registry.set_extensions(
-                    &lang,
-                    list::split(&source, Empty::Drop),
-                    list::split(&ignored, Empty::Drop),
-                );
+                // An extension stays with the first language of this call that lists it.
+                // A language from a later call takes the extension.
+                let source: Vec<BString> = list::split(&source, Empty::Drop)
+                    .into_iter()
+                    .filter(|extension| !claimed_extensions.contains(extension))
+                    .collect();
+                claimed_extensions.extend(source.iter().cloned());
+                registry.set_extensions(&lang, source, list::split(&ignored, Empty::Drop));
             }
         }
         Ok(fatal)
@@ -2720,8 +2725,9 @@ mod identification_tests {
         Ok(())
     }
 
-    #[test]
-    fn subproject_reenabling_c_and_cxx_preserves_objc_and_objcxx_extensions() -> TestResult {
+    fn configure_with_objective_languages(
+        files: &[(&str, &[u8])],
+    ) -> Result<Interp, Box<dyn std::error::Error>> {
         let host = std::sync::Arc::new(wefti_host::PureHost::new(
             PathBuf::from("/work"),
             PathBuf::from("/bin/cmake"),
@@ -2774,16 +2780,9 @@ mod identification_tests {
                 &format!("set(CMAKE_{lang}_COMPILER_WORKS TRUE)\n"),
             )?;
         }
-        host.seed_file(
-            Path::new("/work/src/CMakeLists.txt"),
-            b"project(Root LANGUAGES C CXX)\n\
-              enable_language(OBJC OBJCXX)\n\
-              add_subdirectory(sub)\n",
-        )?;
-        host.seed_file(
-            Path::new("/work/src/sub/CMakeLists.txt"),
-            b"project(Sub LANGUAGES C CXX)\n",
-        )?;
+        for (path, content) in files {
+            host.seed_file(Path::new(path), content)?;
+        }
 
         let mut interp = Interp::new(
             InterpConfig {
@@ -2807,6 +2806,23 @@ mod identification_tests {
             "stderr={}",
             String::from_utf8_lossy(&host.stream_bytes(wefti_host::Stream::Stderr))
         );
+        Ok(interp)
+    }
+
+    #[test]
+    fn subproject_reenabling_c_and_cxx_preserves_objc_and_objcxx_extensions() -> TestResult {
+        let mut interp = configure_with_objective_languages(&[
+            (
+                "/work/src/CMakeLists.txt",
+                b"project(Root LANGUAGES C CXX)\n\
+                  enable_language(OBJC OBJCXX)\n\
+                  add_subdirectory(sub)\n",
+            ),
+            (
+                "/work/src/sub/CMakeLists.txt",
+                b"project(Sub LANGUAGES C CXX)\n",
+            ),
+        ])?;
         let mut cx = interp.cx();
         let languages = cx.project().languages();
         assert_eq!(
@@ -2829,6 +2845,30 @@ mod identification_tests {
             languages.language_for_extension(b".mm"),
             Some(&wefti_base::BString::from("OBJCXX"))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn an_extension_stays_with_the_first_language_of_one_call() -> TestResult {
+        for (lists, owner) in [
+            (b"project(O LANGUAGES OBJC C)\n".as_slice(), "OBJC"),
+            (b"project(O LANGUAGES OBJC)\nenable_language(C)\n", "C"),
+        ] {
+            let mut interp =
+                configure_with_objective_languages(&[("/work/src/CMakeLists.txt", lists)])?;
+            let mut cx = interp.cx();
+            let languages = cx.project().languages();
+            assert_eq!(
+                languages.language_for_extension(b".m"),
+                Some(&wefti_base::BString::from(owner)),
+                "{}",
+                String::from_utf8_lossy(lists)
+            );
+            assert_eq!(
+                languages.language_for_extension(b".c"),
+                Some(&wefti_base::BString::from("C"))
+            );
+        }
         Ok(())
     }
 }

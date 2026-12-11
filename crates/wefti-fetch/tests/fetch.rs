@@ -1083,3 +1083,52 @@ fn git_mirror_refuses_a_cache_root_that_other_users_can_write()
     );
     Ok(())
 }
+
+#[test]
+fn archive_download_limits_redirects_to_the_url_protocol() -> Result<(), Box<dyn std::error::Error>>
+{
+    let host = host();
+    let store = Store::new(&host, config())?;
+    let cache = ArchiveCache::new(&host, &store);
+    let protocols = Arc::new(std::sync::Mutex::new(Vec::new()));
+    let seen = Arc::clone(&protocols);
+    host.set_command_handler(move |_, request, _| {
+        let [command] = request.pipeline.as_slice() else {
+            panic!("Expected one curl invocation.");
+        };
+        let value = |option: &str| {
+            command
+                .args
+                .windows(2)
+                .find(|pair| pair.first().is_some_and(|arg| arg == option))
+                .and_then(|pair| pair.last())
+                .map(|arg| String::from_utf8_lossy(arg).into_owned())
+        };
+        if let Ok(mut seen) = seen.lock() {
+            seen.push((value("--proto"), value("--proto-redir")));
+        }
+        Ok(RunOutput {
+            results: vec![ProcessResult::Exited(0)],
+            stdout: b"payload".to_vec(),
+            stderr: Vec::new(),
+        })
+    })?;
+    let cases = [
+        ("https://example.invalid/a.tar.gz", "=https"),
+        ("HTTPS://example.invalid/b.tar.gz", "=https"),
+        ("http://example.invalid/c.tar.gz", "=http,https"),
+        ("example.invalid/d.tar.gz?next=file://e", "=http,https"),
+        ("ftp://example.invalid/f.tar.gz", "=ftp"),
+        ("file:///srv/g.tar.gz", "=file"),
+    ];
+    for (url, _) in cases {
+        cache.fetch(url, None)?;
+    }
+    let seen = protocols.lock().map_err(|_| "poisoned")?.clone();
+    let expected: Vec<_> = cases
+        .iter()
+        .map(|(_, list)| (Some((*list).to_owned()), Some((*list).to_owned())))
+        .collect();
+    assert_eq!(seen, expected);
+    Ok(())
+}

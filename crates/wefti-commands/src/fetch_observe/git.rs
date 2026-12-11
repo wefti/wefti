@@ -19,6 +19,7 @@ use super::runtime::{
     runtime, stop,
 };
 use super::{BlockReason, DeclaredSource, GitTransfer, portable_source, relative_repo};
+use crate::hermetic::Pin;
 
 #[derive(Default)]
 pub(crate) struct ProcessAction {
@@ -41,6 +42,7 @@ struct GitPlan {
     repository: String,
     tag: Option<String>,
     pin: Option<String>,
+    pin_locked: bool,
     default_submodules: bool,
     mode: FetchLockMode,
     offline: bool,
@@ -123,7 +125,12 @@ pub(crate) fn before_process(
         _ => {
             required(cx, &runtime, &pop, BlockReason::Unsupported)?;
             if matches!(operation, b"clone" | b"fetch" | b"submodule") {
-                crate::hermetic::check_fetch_network(cx, &plan.repository, false, &pop.dependency)?;
+                crate::hermetic::check_fetch_network(
+                    cx,
+                    &plan.repository,
+                    Pin::None,
+                    &pop.dependency,
+                )?;
             }
             Ok(ProcessAction::default())
         }
@@ -219,6 +226,7 @@ impl GitPlan {
             repository,
             tag,
             pin,
+            pin_locked: false,
             default_submodules: submodules.is_none(),
             mode,
             offline,
@@ -251,6 +259,7 @@ impl GitPlan {
                 );
             }
             self.pin = Some(locked);
+            self.pin_locked = true;
         }
         if self.offline && self.pin.is_none() {
             required(cx, &self.runtime, &self.population, BlockReason::Unpinned)?;
@@ -458,12 +467,12 @@ impl GitPlan {
     }
 
     fn check_network(&self, cx: &Cx<'_>, pinned: bool) -> Result<(), CmdError> {
-        crate::hermetic::check_fetch_network(
-            cx,
-            &self.repository,
-            pinned,
-            &self.population.dependency,
-        )
+        let pin = match (pinned, self.pin_locked) {
+            (false, _) => Pin::None,
+            (true, false) => Pin::Script,
+            (true, true) => Pin::Lock,
+        };
+        crate::hermetic::check_fetch_network(cx, &self.repository, pin, &self.population.dependency)
     }
 
     fn requested_tag(&self) -> &str {
@@ -706,7 +715,7 @@ fn local_directory_copy(
             crate::hermetic::check_fetch_network(
                 cx,
                 &origin.to_string_lossy(),
-                false,
+                Pin::None,
                 &pop.dependency,
             )?;
             Ok(true)

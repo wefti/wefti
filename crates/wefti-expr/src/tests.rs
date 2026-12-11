@@ -4,7 +4,7 @@ use std::{collections::BTreeMap, path::Path};
 
 use wefti_base::Limits;
 use wefti_diag::{DiagCategory, SourceMap, source::SourceKind};
-use wefti_host::{PureHost, WriteMode};
+use wefti_host::{PureHost, Stream, WriteMode};
 use wefti_syntax::parse_list_file;
 
 use crate::configure::{ConfigureOptions, configure, configure_file};
@@ -23,6 +23,7 @@ struct Env {
     /// A host for conditions in place of `host`.
     cond_host: Option<Box<dyn Host>>,
     budget: ArgumentBudget,
+    max_value_bytes: usize,
 }
 
 impl Env {
@@ -39,6 +40,7 @@ impl Env {
             host: PureHost::new("/work".into(), "/bin/wefti".into()),
             cond_host: None,
             budget: ArgumentBudget::default(),
+            max_value_bytes: Limits::default().max_value_bytes,
         }
     }
 
@@ -75,6 +77,10 @@ impl ExpandEnv for Env {
 
     fn argument_budget(&self) -> ArgumentBudget {
         self.budget
+    }
+
+    fn max_value_bytes(&self) -> usize {
+        self.max_value_bytes
     }
 }
 
@@ -634,6 +640,50 @@ fn matches_uses_a_literal_pattern_and_reports_compile_failure() {
     );
     assert_eq!(env.regex_patterns, ["pattern", "^x"].map(BString::from));
     assert_eq!(env.match_clears, 2);
+    let compile_messages =
+        "test regex compilation failure\nRegularExpression::compile(): Error in compile.\n";
+    assert_eq!(
+        env.host.stream_bytes(Stream::Stdout),
+        compile_messages.repeat(2)
+    );
+}
+
+#[test]
+fn expansion_uses_the_active_value_limit() {
+    let mut env = Env::new();
+    env.max_value_bytes = 16;
+    env.set("short", "0123456789");
+    env.set("long", "0123456789abcdefg");
+    assert_eq!(
+        expand_string(b"${short}", &mut env)
+            .expect("10 bytes fit")
+            .as_slice(),
+        b"0123456789"
+    );
+    for source in [b"${long}".as_slice(), b"[${long}]", b"${short}${short}"] {
+        let error = expand_string(source, &mut env).expect_err("more than 16 bytes");
+        assert!(error.is_resource_limit(), "{}", error.message);
+    }
+    let source = b"message(${long} \"${long}\" ${short})";
+    let mut sources = SourceMap::default();
+    let id = sources
+        .add(
+            "test.cmake".into(),
+            SourceKind::File,
+            Arc::from(source.as_slice()),
+        )
+        .expect("source");
+    let parsed = parse_list_file(source, id, SourceKind::File, &Limits::default()).expect("parse");
+    let args = &parsed.commands.first().expect("one command").args;
+    for arg in args.iter().take(2) {
+        let mut out = Vec::new();
+        let error = expand_args(std::slice::from_ref(arg), &mut env, &mut out)
+            .expect_err("argument expansion uses the same limit");
+        assert!(error.is_resource_limit(), "{}", error.message);
+    }
+    let mut out = Vec::new();
+    expand_args(args.get(2..).unwrap_or_default(), &mut env, &mut out).expect("10 bytes fit");
+    assert_eq!(out.len(), 1);
 }
 
 #[test]

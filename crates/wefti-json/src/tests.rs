@@ -980,3 +980,87 @@ fn unbounded_parse_keeps_legacy_depth_limit() {
     let err = parse(deep.as_bytes(), &options).unwrap_err();
     assert_eq!(err.message, "Exceeded the JSON nesting limit of 1000.");
 }
+
+fn nested_arrays(depth: usize, leaf: Value) -> Value {
+    (0..depth).fold(leaf, |inner, _| Value::Array(vec![inner]))
+}
+
+fn drop_nested(mut value: Value) {
+    while let Value::Array(mut items) = value {
+        value = items.pop().unwrap_or(Value::Null);
+    }
+}
+
+#[test]
+fn writers_do_not_use_the_call_stack_for_nesting() {
+    let (compact, styled, pretty) = std::thread::Builder::new()
+        .stack_size(128 * 1024)
+        .spawn(|| {
+            let deep = nested_arrays(200_000, Value::Int(1));
+            let compact = write_compact(&deep);
+            drop_nested(deep);
+            let nested = nested_arrays(2000, Value::Int(1));
+            let styled = write_styled(&nested, "  ");
+            let pretty = write_pretty_utf8(&nested);
+            drop_nested(nested);
+            (compact, styled, pretty)
+        })
+        .expect("spawn writer thread")
+        .join()
+        .expect("writers finish on a small stack");
+    let expected = ["[".repeat(200_000), "1".into(), "]".repeat(200_000)].concat();
+    assert_eq!(compact, expected);
+    let inner = [" ".repeat(2 * 1999), "[ 1 ]".into()].concat();
+    assert!(styled.starts_with(b"[\n  [\n    [") && styled.ends_with(b"]\n  ]\n]"));
+    assert_eq!(
+        styled
+            .windows(inner.len())
+            .filter(|w| *w == inner.as_bytes())
+            .count(),
+        1
+    );
+    let pretty = pretty.expect("valid keys");
+    let inner = [" ".repeat(2 * 2000), "1".into()].concat();
+    assert!(pretty.starts_with(b"[\n  [\n    [") && pretty.ends_with(b"]\n  ]\n]"));
+    assert_eq!(
+        pretty
+            .windows(inner.len())
+            .filter(|w| *w == inner.as_bytes())
+            .count(),
+        1
+    );
+}
+
+#[test]
+fn bounded_writers_stop_at_the_output_limit() {
+    let depth = 1000;
+    let leaves = Value::Array(vec![Value::Int(1); 1000]);
+    let wide_and_deep = nested_arrays(depth, leaves);
+    let limit = 1 << 20;
+    assert_eq!(
+        write_styled_bounded(&wide_and_deep, "  ", limit),
+        Err(WriteError::TooLarge { max_bytes: limit })
+    );
+    let compact = write_compact_bounded(&wide_and_deep, limit).expect("compact output fits");
+    assert_eq!(compact, write_compact(&wide_and_deep));
+    assert_eq!(
+        write_compact_bounded(&wide_and_deep, compact.len() - 1),
+        Err(WriteError::TooLarge {
+            max_bytes: compact.len() - 1
+        })
+    );
+
+    let value = read(br#"{"key":["text",[1,2]],"z":{}}"#);
+    let styled = write_styled(&value, "  ");
+    assert_eq!(
+        write_styled_bounded(&value, "  ", styled.len()),
+        Ok(styled.clone())
+    );
+    assert!(write_styled_bounded(&value, "  ", styled.len() - 1).is_err());
+
+    let long = Value::string(vec![b'\x01'; 4096]);
+    assert_eq!(
+        write_compact_bounded(&long, 4096),
+        Err(WriteError::TooLarge { max_bytes: 4096 })
+    );
+}

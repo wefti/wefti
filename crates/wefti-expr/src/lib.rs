@@ -93,6 +93,12 @@ pub trait ExpandEnv {
     fn argument_budget(&self) -> ArgumentBudget {
         ArgumentBudget::default()
     }
+
+    /// Largest size in bytes of one expanded value. The default is
+    /// [`Limits::max_value_bytes`](wefti_base::Limits::max_value_bytes) of the default limits.
+    fn max_value_bytes(&self) -> usize {
+        wefti_base::Limits::default().max_value_bytes
+    }
 }
 
 /// Start of the message of an [`ExpandError`] for a resource limit.
@@ -251,6 +257,12 @@ pub trait CondEnv: ExpandEnv {
 
     /// Compile or fetch cached CMake regex.
     fn regex(&mut self, pattern: &[u8]) -> Result<Arc<Regex>, RegexError>;
+
+    /// Step budget for one `MATCHES` test. The default is
+    /// [`Limits::regex_steps`](wefti_base::Limits::regex_steps) of the default limits.
+    fn regex_steps(&self) -> u64 {
+        wefti_base::Limits::default().regex_steps
+    }
 
     /// Update `CMAKE_MATCH_0..9` and `CMAKE_MATCH_COUNT` in the current scope.
     fn set_match_vars(&mut self, captures: Option<(&Captures, &[u8])>);

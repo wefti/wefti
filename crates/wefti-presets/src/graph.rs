@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use wefti_base::BString;
 use wefti_host::{FileKind, Follow, Host, ReadRange, path};
-use wefti_json::{ReadOptions, Value};
+use wefti_json::{ParseBudget, ReadOptions, Value};
 
 use crate::condition::Condition;
 use crate::expand;
@@ -507,7 +507,8 @@ impl<'a> FileGraph<'a> {
             allow_comments: false,
             dup_keys_last_wins: false,
         };
-        let value = wefti_json::parse(bytes, &options)
+        let budget = ParseBudget::artifact(bytes.len());
+        let value = wefti_json::parse_bounded(bytes, &options, &budget)
             .map_err(|error| location::syntax_error(path, bytes, &error))?;
         if !matches!(value, Value::Object(_) | Value::Array(_)) {
             return Err(location::diagnostic(

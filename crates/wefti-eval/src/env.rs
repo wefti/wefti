@@ -102,6 +102,9 @@ impl ExpandEnv for Interp {
                 line.extend_from_slice(id);
                 return Some(std::borrow::Cow::Owned(line));
             }
+            // CMake expands this reference to the current line and does not read the
+            // variable, so a set value and a watch have no effect.
+            return None;
         }
         self.read_var_ref(name)
     }

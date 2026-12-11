@@ -181,7 +181,13 @@ fn root_digest(
 }
 
 pub(super) fn sdk_graph_digest(host: &dyn Host, canonical: &Path) -> HostResult<Digest> {
-    sdk_graph(host, canonical, None, FOREGROUND_WORKERS, None, |_, _| {})
+    sdk_graph(
+        &WalkDirs::fresh(host),
+        canonical,
+        FOREGROUND_WORKERS,
+        None,
+        |_, _| {},
+    )
 }
 
 /// The number of threads that list the SDK graph for a probe that waits.
@@ -196,19 +202,21 @@ pub(super) const BACKGROUND_WORKERS: usize = 2;
 /// The maximum number of directory stamps in one SDK listing.
 pub(super) const MAX_DIR_STAMPS: usize = 8192;
 
-/// The fresh metadata of one visited canonical SDK directory.
-///
+const MAX_KEPT_SNAPSHOTS: usize = 16_384;
+
+const MAX_LINK_HOPS: usize = 16;
+
 /// The walk reads the stamp before it reads the entries. Thus a change after the
 /// stamp, or during the listing, gives a different stamp on the next check.
 #[derive(Clone, Debug, PartialEq, Eq)]
 pub(super) struct DirStamp {
-    path: PathBuf,
-    dev: u64,
-    ino: u64,
-    mtime: wefti_host::FileTime,
-    ctime: Option<wefti_host::FileTime>,
-    mode: u32,
-    owner: Option<u32>,
+    pub(super) path: PathBuf,
+    pub(super) dev: u64,
+    pub(super) ino: u64,
+    pub(super) mtime: wefti_host::FileTime,
+    pub(super) ctime: Option<wefti_host::FileTime>,
+    pub(super) mode: u32,
+    pub(super) owner: Option<u32>,
 }
 
 impl DirStamp {
@@ -280,30 +288,47 @@ pub(super) struct DirStamps {
 
 /// Check all stamps and observed links with fresh queries.
 pub(super) fn stamps_match(host: &dyn Host, dirs: &[DirStamp], links: &[SdkLink]) -> bool {
-    stamps_match_with(host, dirs, links, None)
+    stamps_match_with(host, dirs, links, false)
 }
 
 /// Check the stamps, links, and write access for a protected listing.
 pub(super) fn protected_stamps_match(
     host: &dyn Host,
-    canonical: &Path,
     dirs: &[DirStamp],
     links: &[SdkLink],
 ) -> bool {
-    stamps_match_with(host, dirs, links, Some(canonical))
+    stamps_match_with(host, dirs, links, true)
+}
+
+/// Return the stamps that a protected listing checks on each use.
+///
+/// These are the stamp of `root` and the stamp of each directory whose parent
+/// has no stamp. A process can replace such a directory through its parent.
+/// No process of the user can replace a protected directory whose parent is
+/// also protected.
+pub(super) fn anchors(root: &Path, dirs: &[DirStamp]) -> Vec<DirStamp> {
+    let stamped: BTreeSet<&Path> = dirs.iter().map(|stamp| stamp.path.as_path()).collect();
+    dirs.iter()
+        .filter(|stamp| {
+            stamp.path == root
+                || stamp
+                    .path
+                    .parent()
+                    .is_none_or(|parent| !stamped.contains(parent))
+        })
+        .cloned()
+        .collect()
 }
 
 fn stamps_match_with(
     host: &dyn Host,
     dirs: &[DirStamp],
     links: &[SdkLink],
-    protected_root: Option<&Path>,
+    protected: bool,
 ) -> bool {
     let check = |index: usize| match index.checked_sub(dirs.len()) {
         None => dirs.get(index).is_some_and(|stamp| {
-            protected_root.is_none_or(|root| {
-                stamp.path.starts_with(root) && host.write_access_denied(&stamp.path)
-            }) && stamp.matches(host)
+            (!protected || host.write_access_denied(&stamp.path)) && stamp.matches(host)
         }),
         Some(link) => links.get(link).is_some_and(|link| link.matches_fresh(host)),
     };
@@ -407,165 +432,305 @@ enum SdkEntry {
 struct SdkDirSnapshot {
     entry_count: usize,
     entries: HostResult<Vec<SdkEntry>>,
+}
+
+pub(super) struct DirSnapshot {
     stamp: Option<DirStamp>,
+    entries: Vec<(wefti_host::DirEntry, Option<PathBuf>)>,
+}
+
+impl DirSnapshot {
+    fn read(host: &dyn Host, directory: &Path, stamp: Option<DirStamp>) -> HostResult<Self> {
+        let mut entries = host.read_dir(directory)?;
+        entries.sort_unstable_by(|left, right| left.name.cmp(&right.name));
+        let entries = entries
+            .into_iter()
+            .map(|entry| {
+                let target = (entry.kind == FileKind::Symlink)
+                    .then(|| {
+                        host.read_link(&directory.join(wefti_host::path::to_native(&entry.name)))
+                    })
+                    .transpose()?;
+                Ok((entry, target))
+            })
+            .collect::<HostResult<_>>()?;
+        Ok(Self { stamp, entries })
+    }
+
+    fn find(&self, name: &[u8]) -> Option<&(wefti_host::DirEntry, Option<PathBuf>)> {
+        let index = self
+            .entries
+            .binary_search_by(|(entry, _)| entry.name.as_slice().cmp(name))
+            .ok()?;
+        self.entries.get(index)
+    }
+}
+
+#[derive(Default)]
+pub(super) struct SnapshotStore(Mutex<HashMap<PathBuf, Arc<DirSnapshot>>>);
+
+pub(super) struct WalkDirs<'a> {
+    host: &'a dyn Host,
+    store: Option<&'a SnapshotStore>,
+    now: wefti_host::FileTime,
+    uid: Option<u32>,
+    seen: Mutex<BTreeMap<PathBuf, Arc<DirSnapshot>>>,
+}
+
+impl<'a> WalkDirs<'a> {
+    pub(super) fn fresh(host: &'a dyn Host) -> Self {
+        Self {
+            host,
+            store: None,
+            now: host.now_for_cache(),
+            uid: host.effective_uid(),
+            seen: Mutex::default(),
+        }
+    }
+
+    pub(super) fn stamped(host: &'a dyn Host, store: &'a SnapshotStore) -> Self {
+        Self {
+            store: Some(store),
+            ..Self::fresh(host)
+        }
+    }
+
+    fn usable(&self, snapshot: &DirSnapshot) -> bool {
+        self.store.is_none()
+            || snapshot
+                .stamp
+                .as_ref()
+                .is_some_and(|stamp| stamp.usable(self.now, self.uid))
+    }
+
+    fn snapshot(
+        &self,
+        directory: &Path,
+        usable_only: bool,
+    ) -> HostResult<Option<Arc<DirSnapshot>>> {
+        let seen = self
+            .seen
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .get(directory)
+            .cloned();
+        let snapshot = match (seen, self.store) {
+            (Some(seen), _) => seen,
+            (None, None) => Arc::new(DirSnapshot::read(self.host, directory, None)?),
+            (None, Some(store)) => {
+                let stamp = DirStamp::capture(self.host, directory);
+                let usable = stamp
+                    .as_ref()
+                    .is_some_and(|stamp| stamp.usable(self.now, self.uid));
+                if usable_only && !usable {
+                    return Ok(None);
+                }
+                let mut kept = store.0.lock().unwrap_or_else(PoisonError::into_inner);
+                match kept
+                    .get(directory)
+                    .filter(|kept| usable && kept.stamp == stamp)
+                {
+                    Some(snapshot) => Arc::clone(snapshot),
+                    None => {
+                        drop(kept);
+                        let snapshot = Arc::new(DirSnapshot::read(self.host, directory, stamp)?);
+                        kept = store.0.lock().unwrap_or_else(PoisonError::into_inner);
+                        if usable
+                            && (kept.len() < MAX_KEPT_SNAPSHOTS || kept.contains_key(directory))
+                        {
+                            kept.insert(directory.to_owned(), Arc::clone(&snapshot));
+                        }
+                        snapshot
+                    }
+                }
+            }
+        };
+        let snapshot = Arc::clone(
+            self.seen
+                .lock()
+                .unwrap_or_else(PoisonError::into_inner)
+                .entry(directory.to_owned())
+                .or_insert(snapshot),
+        );
+        Ok((!usable_only || self.usable(&snapshot)).then_some(snapshot))
+    }
+
+    fn resolve(&self, directory: &Path, target: &Path) -> Option<(PathBuf, FileKind)> {
+        let mut steps: Vec<_> = link_steps(target)?.into_iter().rev().collect();
+        let mut current = directory.to_owned();
+        let mut hops = 0;
+        while let Some(step) = steps.pop() {
+            let LinkStep::Name(name) = step else {
+                if let Some(parent) = current.parent() {
+                    current = parent.to_owned();
+                }
+                continue;
+            };
+            let snapshot = self.snapshot(&current, true).ok()??;
+            let (entry, target) = snapshot.find(&name)?;
+            match entry.kind {
+                FileKind::Dir => current.push(wefti_host::path::to_native(&name)),
+                FileKind::File if steps.is_empty() => {
+                    return Some((
+                        current.join(wefti_host::path::to_native(&name)),
+                        FileKind::File,
+                    ));
+                }
+                FileKind::Symlink if hops < MAX_LINK_HOPS => {
+                    hops += 1;
+                    steps.extend(link_steps(target.as_deref()?)?.into_iter().rev());
+                }
+                _ => return None,
+            }
+        }
+        Some((current, FileKind::Dir))
+    }
+
+    pub(super) fn stamps(self) -> DirStamps {
+        let seen = self
+            .seen
+            .into_inner()
+            .unwrap_or_else(PoisonError::into_inner);
+        let mut stamps = DirStamps {
+            dirs: Vec::with_capacity(seen.len()),
+            complete: seen.len() <= MAX_DIR_STAMPS,
+        };
+        for snapshot in seen.values() {
+            match &snapshot.stamp {
+                Some(stamp) => stamps.dirs.push(stamp.clone()),
+                None => stamps.complete = false,
+            }
+        }
+        stamps
+    }
+}
+
+enum LinkStep {
+    Parent,
+    Name(BString),
+}
+
+fn link_steps(target: &Path) -> Option<Vec<LinkStep>> {
+    let spelling = target.as_os_str().as_encoded_bytes();
+    if spelling
+        .split(|&byte| std::path::is_separator(char::from(byte)))
+        .any(|name| name.is_empty() || name == b".")
+    {
+        return None;
+    }
+    target
+        .components()
+        .map(|component| match component {
+            Component::Normal(name) => Some(LinkStep::Name(wefti_host::path::from_native(
+                Path::new(name),
+            ))),
+            Component::ParentDir => Some(LinkStep::Parent),
+            _ => None,
+        })
+        .collect()
 }
 
 fn read_sdk_dir(
-    host: &dyn Host,
+    walk: &WalkDirs<'_>,
     canonical: &Path,
     directory: &Path,
-    stamp: bool,
 ) -> HostResult<SdkDirSnapshot> {
-    // Stamp the directory before the listing, so that the stamp is never newer
-    // than the entries.
-    let stamp = stamp.then(|| DirStamp::capture(host, directory)).flatten();
-    let mut snapshot = list_sdk_dir(host, canonical, directory)?;
-    snapshot.stamp = stamp;
-    Ok(snapshot)
+    let snapshot = walk
+        .snapshot(directory, false)?
+        .ok_or_else(|| HostError::unsupported("The SDK search directory was not read."))?;
+    Ok(SdkDirSnapshot {
+        entry_count: snapshot.entries.len(),
+        entries: sdk_entries(walk, canonical, directory, &snapshot),
+    })
 }
 
-/// Resolve a link whose entire chain stays in this directory.
-fn listed_link_target(
-    host: &dyn Host,
+fn sdk_entries(
+    walk: &WalkDirs<'_>,
+    canonical: &Path,
     directory: &Path,
-    entries: &[wefti_host::DirEntry],
-    target: &Path,
-) -> Option<(PathBuf, FileKind)> {
-    let mut target = target.to_owned();
-    // Keep the full spelling for the fallback, including trailing separators.
-    for _ in 0..16 {
-        let name = target.file_name()?.as_encoded_bytes();
-        if target.as_os_str().as_encoded_bytes() != name {
-            return None;
-        }
-        let index = entries
-            .binary_search_by(|entry| entry.name.as_slice().cmp(name))
-            .ok()?;
-        let path = directory.join(&target);
-        match entries.get(index)?.kind {
-            kind @ (FileKind::File | FileKind::Dir) => return Some((path, kind)),
-            FileKind::Symlink => target = host.read_link(&path).ok()?,
-            FileKind::Other => return None,
-        }
-    }
-    None
-}
-
-fn list_sdk_dir(host: &dyn Host, canonical: &Path, directory: &Path) -> HostResult<SdkDirSnapshot> {
-    let mut entries = host.read_dir(directory)?;
-    let entry_count = entries.len();
-    entries.sort_unstable_by(|left, right| left.name.cmp(&right.name));
-    let mut parsed = Vec::with_capacity(entry_count);
-    for entry in &entries {
+    snapshot: &DirSnapshot,
+) -> HostResult<Vec<SdkEntry>> {
+    let mut parsed = Vec::with_capacity(snapshot.entries.len());
+    for (entry, target) in &snapshot.entries {
         let name = wefti_host::path::to_native(&entry.name);
         if !matches!(name.components().next(), Some(Component::Normal(_)))
             || name.components().count() != 1
         {
-            return Ok(SdkDirSnapshot {
-                entry_count,
-                entries: Err(HostError::unsupported(
-                    "Invalid SDK search directory entry.",
-                )),
-                stamp: None,
+            return Err(HostError::unsupported(
+                "Invalid SDK search directory entry.",
+            ));
+        }
+        let child = directory.join(name);
+        parsed.push(match (entry.kind, target) {
+            (FileKind::File, _) => SdkEntry::File(entry.name.clone()),
+            (FileKind::Dir, _) => SdkEntry::Dir {
+                name: entry.name.clone(),
+                child,
+            },
+            (FileKind::Symlink, Some(target)) => sdk_link(
+                walk,
+                canonical,
+                directory,
+                entry.name.clone(),
+                target.clone(),
+                child,
+            )?,
+            _ => return Err(HostError::unsupported("Unsupported SDK search entry.")),
+        });
+    }
+    Ok(parsed)
+}
+
+fn sdk_link(
+    walk: &WalkDirs<'_>,
+    canonical: &Path,
+    directory: &Path,
+    name: BString,
+    target: PathBuf,
+    child: PathBuf,
+) -> HostResult<SdkEntry> {
+    if let Some((resolved, kind)) = walk.resolve(directory, &target) {
+        return Ok(SdkEntry::SymlinkResolved {
+            name,
+            target,
+            child,
+            resolved,
+            kind,
+            observe: false,
+        });
+    }
+    let host = walk.host;
+    let kind = match host.metadata(&child, Follow::Yes) {
+        Ok(stat) => stat.kind,
+        Err(error) if error.kind == ErrorKind::NotFound => {
+            return Ok(SdkEntry::SymlinkMissing {
+                name,
+                target,
+                child,
             });
         }
-        match entry.kind {
-            FileKind::File => parsed.push(SdkEntry::File(entry.name.clone())),
-            FileKind::Dir => parsed.push(SdkEntry::Dir {
-                name: entry.name.clone(),
-                child: directory.join(name),
-            }),
-            FileKind::Symlink => {
-                let child = directory.join(name);
-                let target = match host.read_link(&child) {
-                    Ok(target) => target,
-                    Err(error) => {
-                        return Ok(SdkDirSnapshot {
-                            entry_count,
-                            entries: Err(error),
-                            stamp: None,
-                        });
-                    }
-                };
-                if let Some((resolved, kind)) =
-                    listed_link_target(host, directory, &entries, &target)
-                {
-                    parsed.push(SdkEntry::SymlinkResolved {
-                        name: entry.name.clone(),
-                        target,
-                        child,
-                        resolved,
-                        kind,
-                        observe: false,
-                    });
-                    continue;
-                }
-                let kind = match host.metadata(&child, Follow::Yes) {
-                    Ok(stat) => stat.kind,
-                    Err(error) if error.kind == ErrorKind::NotFound => {
-                        parsed.push(SdkEntry::SymlinkMissing {
-                            name: entry.name.clone(),
-                            target,
-                            child,
-                        });
-                        continue;
-                    }
-                    Err(error) => {
-                        return Ok(SdkDirSnapshot {
-                            entry_count,
-                            entries: Err(error),
-                            stamp: None,
-                        });
-                    }
-                };
-                let resolved = match host.canonicalize(&child) {
-                    Ok(resolved) => resolved,
-                    Err(error) => {
-                        return Ok(SdkDirSnapshot {
-                            entry_count,
-                            entries: Err(error),
-                            stamp: None,
-                        });
-                    }
-                };
-                if !matches!(kind, FileKind::Dir | FileKind::File) {
-                    return Ok(SdkDirSnapshot {
-                        entry_count,
-                        entries: Err(HostError::unsupported("Unsupported SDK search entry.")),
-                        stamp: None,
-                    });
-                }
-                // Recheck a link whose target is absolute or has dot
-                // components. Its resolution can pass outside the tree and
-                // return, so the directory stamps do not cover it.
-                let observe = !resolved.starts_with(canonical)
-                    || !link_stays_in_tree(canonical, directory, &target)
-                    || target
-                        .components()
-                        .any(|component| !matches!(component, Component::Normal(_)));
-                parsed.push(SdkEntry::SymlinkResolved {
-                    name: entry.name.clone(),
-                    target,
-                    child,
-                    resolved,
-                    kind,
-                    observe,
-                });
-            }
-            FileKind::Other => {
-                return Ok(SdkDirSnapshot {
-                    entry_count,
-                    entries: Err(HostError::unsupported("Unsupported SDK search entry.")),
-                    stamp: None,
-                });
-            }
-        }
+        Err(error) => return Err(error),
+    };
+    let resolved = host.canonicalize(&child)?;
+    if !matches!(kind, FileKind::Dir | FileKind::File) {
+        return Err(HostError::unsupported("Unsupported SDK search entry."));
     }
-    Ok(SdkDirSnapshot {
-        entry_count,
-        entries: Ok(parsed),
-        stamp: None,
+    Ok(SdkEntry::SymlinkResolved {
+        observe: !stamps_cover_link(canonical, directory, &target, &resolved),
+        name,
+        target,
+        child,
+        resolved,
+        kind,
     })
+}
+
+fn stamps_cover_link(canonical: &Path, directory: &Path, target: &Path, resolved: &Path) -> bool {
+    resolved.starts_with(canonical)
+        && link_stays_in_tree(canonical, directory, target)
+        && target
+            .components()
+            .all(|component| matches!(component, Component::Normal(_)))
 }
 
 /// The directories of one depth that the walk threads share.
@@ -584,9 +749,8 @@ type SdkJob = (Arc<SdkWave>, mpsc::Sender<SdkListings>);
 
 #[cfg(not(target_arch = "wasm32"))]
 fn prefetch_sdk_graph(
-    host: &dyn Host,
+    walk: &WalkDirs<'_>,
     canonical: &Path,
-    stamp: bool,
     workers: usize,
     cancel: Option<&CancelCheck<'_>>,
 ) -> HashMap<PathBuf, HostResult<SdkDirSnapshot>> {
@@ -598,7 +762,7 @@ fn prefetch_sdk_graph(
             let Some(dir) = wave.dirs.get(wave.next.fetch_add(1, Ordering::Relaxed)) else {
                 break;
             };
-            listings.push((dir.clone(), read_sdk_dir(host, canonical, dir, stamp)));
+            listings.push((dir.clone(), read_sdk_dir(walk, canonical, dir)));
         }
         listings
     };
@@ -703,33 +867,27 @@ fn prefetch_sdk_graph(
 
 #[cfg(target_arch = "wasm32")]
 fn prefetch_sdk_graph(
-    _host: &dyn Host,
+    _walk: &WalkDirs<'_>,
     _canonical: &Path,
-    _stamp: bool,
     _workers: usize,
     _cancel: Option<&CancelCheck<'_>>,
 ) -> HashMap<PathBuf, HostResult<SdkDirSnapshot>> {
     HashMap::new()
 }
 
-/// Hash the SDK graph below `canonical`. With `stamps`, also stamp each visited directory.
+/// Hash the SDK graph below `canonical`.
 ///
 /// At most `workers` threads list directories at the same time. When `cancel`
 /// signals cancellation with no waiting foreground caller, stop the walk and
 /// return an error.
 pub(super) fn sdk_graph(
-    host: &dyn Host,
+    walk: &WalkDirs<'_>,
     canonical: &Path,
-    mut stamps: Option<&mut DirStamps>,
     workers: usize,
     cancel: Option<&CancelCheck<'_>>,
     mut observe_link: impl FnMut(PathBuf, Option<(PathBuf, FileKind)>),
 ) -> HostResult<Digest> {
-    let stamp = stamps.is_some();
-    if let Some(stamps) = stamps.as_deref_mut() {
-        stamps.complete = true;
-    }
-    let mut prefetched = prefetch_sdk_graph(host, canonical, stamp, workers, cancel);
+    let mut prefetched = prefetch_sdk_graph(walk, canonical, workers, cancel);
     let mut key = KeyHasher::new(Domain::BlobV1);
     key.field(0, b"sdk-tree-graph");
     key.field(1, canonical.as_os_str().as_encoded_bytes());
@@ -747,14 +905,8 @@ pub(super) fn sdk_graph(
         }
         let snapshot = match prefetched.remove(&directory) {
             Some(result) => result?,
-            None => read_sdk_dir(host, canonical, &directory, stamp)?,
+            None => read_sdk_dir(walk, canonical, &directory)?,
         };
-        if let Some(stamps) = stamps.as_deref_mut() {
-            match snapshot.stamp {
-                Some(stamp) if stamps.dirs.len() < MAX_DIR_STAMPS => stamps.dirs.push(stamp),
-                _ => stamps.complete = false,
-            }
-        }
         remaining = remaining
             .checked_sub(snapshot.entry_count)
             .filter(|_| depth <= 32)
@@ -1071,7 +1223,7 @@ mod walk_tests {
         deep_wide_tree(&host.base, root)?;
         for workers in [1, BACKGROUND_WORKERS, FOREGROUND_WORKERS] {
             host.threads.lock().map_err(|_| "lock")?.clear();
-            let digest = sdk_graph(&host, root, None, workers, None, |_, _| {})?;
+            let digest = sdk_graph(&WalkDirs::fresh(&host), root, workers, None, |_, _| {})?;
             let used = host.threads.lock().map_err(|_| "lock")?.len();
             assert!(used <= workers, "{used} threads for {workers} workers");
             assert_eq!(digest, sdk_graph_digest(&host.base, root)?);
@@ -1103,9 +1255,15 @@ mod walk_tests {
         let excluding = ordinary_tree(&host, root, &[root.join("skip")])?.0;
         host.symlink(Path::new("../a"), &root.join("b/link-dir"))?;
         let mut links = Vec::new();
-        let sdk = sdk_graph(&host, root, None, FOREGROUND_WORKERS, None, |link, _| {
-            links.push(link);
-        })?;
+        let sdk = sdk_graph(
+            &WalkDirs::fresh(&host),
+            root,
+            FOREGROUND_WORKERS,
+            None,
+            |link, _| {
+                links.push(link);
+            },
+        )?;
         assert_eq!(
             [ordinary, excluding, sdk].map(Digest::to_hex),
             [
@@ -1114,7 +1272,124 @@ mod walk_tests {
                 "f122dffccdbad20c50e0fe311c6aa43e5d8769c953f3ff63ccbac566cb81f4f4",
             ]
         );
-        assert_eq!(links, [root.join("link-missing"), root.join("b/link-dir")]);
+        assert_eq!(links, [root.join("link-missing")]);
+        Ok(())
+    }
+
+    fn link_fixture(host: &dyn Host, root: &Path) -> HostResult<()> {
+        let outside = root
+            .parent()
+            .map_or_else(|| root.join("out"), |p| p.join("outside"));
+        for dir in ["sub/deeper", "other"] {
+            host.create_dir_all(&root.join(dir))?;
+        }
+        host.create_dir_all(&outside.join("dir"))?;
+        for file in ["a.h", "sub/b.h", "sub/deeper/c.h", "other/d.h"] {
+            host.write(&root.join(file), b"", WriteMode::CreateNew)?;
+        }
+        host.write(&outside.join("x.h"), b"", WriteMode::CreateNew)?;
+        for (link, target) in [
+            ("one", "a.h"),
+            ("multi", "sub/deeper/c.h"),
+            ("updir", "../outside/x.h"),
+            ("sub/back", "../a.h"),
+            ("chain1", "chain2"),
+            ("chain2", "sub"),
+            ("viadir", "chain2/deeper"),
+            ("after-link", "chain2/../other/d.h"),
+            ("dangling-last", "sub/nothing.h"),
+            ("dangling-mid", "nothing/x.h"),
+            ("trailing", "sub/"),
+            ("dot", "./a.h"),
+            ("inner-dot", "sub/./b.h"),
+            ("double", "sub//b.h"),
+            ("dir-out", "../outside/dir"),
+            ("up-in", "../golden-links/other"),
+            ("self", "."),
+            ("parent", ".."),
+        ] {
+            host.symlink(Path::new(target), &root.join(link))?;
+        }
+        host.symlink(&root.join("a.h"), &root.join("absolute"))?;
+        Ok(())
+    }
+
+    #[test]
+    fn link_resolution_keeps_the_recorded_digests() -> TestResult {
+        let host = PureHost::default();
+        let root = Path::new("/golden-links");
+        link_fixture(&host, root)?;
+        let mut observed = Vec::new();
+        let digest = sdk_graph(
+            &WalkDirs::fresh(&host),
+            root,
+            FOREGROUND_WORKERS,
+            None,
+            |link, _| {
+                observed.push(link);
+            },
+        )?;
+        assert_eq!(
+            digest.to_hex(),
+            "094736408d07098afa45681f35da84432eee26e11025b53ccd80dafcc867604c"
+        );
+
+        let broken: [&[(&str, &str)]; 2] =
+            [&[("loop1", "loop2"), ("loop2", "loop1")], &[("x", "a.h/x")]];
+        for (index, links) in broken.into_iter().enumerate() {
+            let dir = Path::new("/broken").join(index.to_string());
+            host.create_dir_all(&dir)?;
+            host.seed_file(&dir.join("a.h"), b"")?;
+            for (link, target) in links {
+                host.symlink(Path::new(target), &dir.join(link))?;
+            }
+            assert!(sdk_graph_digest(&host, &dir).is_err(), "{links:?}");
+        }
+        Ok(())
+    }
+
+    #[test]
+    fn listings_resolve_links_as_the_system_does() -> TestResult {
+        let temp = tempfile::tempdir()?;
+        let host = wefti_host::NativeHost::new()?;
+        let root = host.canonicalize(temp.path())?.join("golden-links");
+        link_fixture(&host, &root)?;
+        // A case-insensitive file system can resolve another spelling.
+        host.symlink(Path::new("SUB/b.h"), &root.join("case"))?;
+        let walk = WalkDirs::fresh(&host);
+        let mut pending = vec![root.clone()];
+        let mut visited = BTreeSet::new();
+        let mut covered = 0;
+        while let Some(directory) = pending.pop() {
+            if !visited.insert(directory.clone()) {
+                continue;
+            }
+            for entry in read_sdk_dir(&walk, &root, &directory)?.entries? {
+                match entry {
+                    SdkEntry::Dir { child, .. } => pending.push(child),
+                    SdkEntry::SymlinkResolved {
+                        child,
+                        resolved,
+                        kind,
+                        observe,
+                        ..
+                    } => {
+                        assert_eq!(host.canonicalize(&child)?, resolved, "{child:?}");
+                        assert_eq!(host.metadata(&child, Follow::Yes)?.kind, kind);
+                        covered += usize::from(!observe);
+                        if kind == FileKind::Dir {
+                            pending.push(resolved);
+                        }
+                    }
+                    SdkEntry::SymlinkMissing { child, .. } => {
+                        let missing = host.metadata(&child, Follow::Yes);
+                        assert!(missing.is_err_and(|error| error.kind == ErrorKind::NotFound));
+                    }
+                    SdkEntry::File(_) => {}
+                }
+            }
+        }
+        assert!(covered >= 12, "{covered}");
         Ok(())
     }
 }

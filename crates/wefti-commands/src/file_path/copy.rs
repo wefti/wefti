@@ -24,6 +24,59 @@ pub(super) struct Options {
     rules: Vec<Rule>,
     pub(super) install: bool,
     pub(super) force: bool,
+    pub(super) implicit_directories: ImplicitDirectoryMode,
+}
+
+#[derive(Clone, Copy, Default)]
+pub(super) enum ImplicitDirectoryMode {
+    #[default]
+    Host,
+    Mode(u32),
+    Invalid,
+}
+
+impl ImplicitDirectoryMode {
+    pub(super) fn from_variable(cx: &mut Cx<'_>) -> Self {
+        let value = cx.var_or_empty(b"CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS");
+        if value.is_empty() {
+            return Self::Host;
+        }
+        wefti_base::list::iter(&value, wefti_base::list::Empty::Keep)
+            .try_fold(0, |mode, name| permission(&name).map(|bits| mode | bits))
+            .map_or(Self::Invalid, Self::Mode)
+    }
+}
+
+pub(super) fn make_directories(cx: &Cx<'_>, path: &Path, options: &Options) -> Result<()> {
+    let host = cx.host();
+    let command = options.command();
+    let missing = || {
+        path.ancestors()
+            .take_while(|dir| {
+                host.metadata(dir, Follow::Yes)
+                    .is_err_and(|e| e.kind == ErrorKind::NotFound)
+            })
+            .collect::<Vec<_>>()
+    };
+    let created = match options.implicit_directories {
+        ImplicitDirectoryMode::Host => Vec::new(),
+        ImplicitDirectoryMode::Mode(_) => missing(),
+        ImplicitDirectoryMode::Invalid if missing().is_empty() => Vec::new(),
+        ImplicitDirectoryMode::Invalid => {
+            return Err(error(
+                "Set with CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS variable.",
+            ));
+        }
+    };
+    host.create_dir_all(path)
+        .map_err(|e| copy_error(command, "make directory", path, &e))?;
+    if let ImplicitDirectoryMode::Mode(mode) = options.implicit_directories {
+        for dir in created.into_iter().rev() {
+            host.set_permissions(dir, mode)
+                .map_err(|e| copy_error(command, "set permissions on", dir, &e))?;
+        }
+    }
+    Ok(())
 }
 
 struct Rule {
@@ -225,7 +278,12 @@ pub(super) fn copy_entry(
             }
         }
     }
-    if options.files_matching && !directory && !matched {
+    let directory_target = directory
+        || (meta.kind == FileKind::Symlink
+            && host
+                .metadata(source, Follow::Yes)
+                .is_ok_and(|target| target.kind == FileKind::Dir));
+    if options.files_matching && !directory_target && !matched {
         return Ok(());
     }
     let mode = mode.or(options.modes.get(directory)).unwrap_or({
@@ -276,8 +334,7 @@ pub(super) fn copy_entry(
             )));
         }
         if !linked_dir {
-            host.create_dir_all(target)
-                .map_err(|e| copy_error(command, "make directory", target, &e))?;
+            make_directories(cx, target, options)?;
         }
         // file(INSTALL) reports a symlink to a directory as an installed directory.
         observe(
@@ -309,8 +366,7 @@ pub(super) fn copy_entry(
         }
     } else {
         if let Some(parent) = target.parent() {
-            host.create_dir_all(parent)
-                .map_err(|e| copy_error(command, "make directory", parent, &e))?;
+            make_directories(cx, parent, options)?;
         }
         if meta.kind == FileKind::Symlink {
             if options.install

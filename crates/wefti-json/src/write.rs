@@ -1,4 +1,4 @@
-use std::{collections::BTreeMap, io::Write};
+use std::{collections::btree_map, io::Write, iter::Enumerate, slice};
 
 use wefti_base::BString;
 
@@ -10,7 +10,16 @@ const ARRAY_MARGIN: usize = 74;
 /// The result ends at the last JSON token.
 #[must_use]
 pub fn write_compact(v: &Value) -> BString {
-    write(v, b"")
+    write(v, b"", usize::MAX).unwrap_or_default()
+}
+
+/// Serialize a JSON value like [`write_compact`], but stop at `max_bytes` bytes of output.
+///
+/// # Errors
+///
+/// Returns [`WriteError::TooLarge`] as soon as the output exceeds `max_bytes`.
+pub fn write_compact_bounded(v: &Value, max_bytes: usize) -> Result<BString, WriteError> {
+    write(v, b"", max_bytes)
 }
 
 /// Serialize a JSON value in CMake's `string(JSON)` format with sorted object keys.
@@ -19,7 +28,20 @@ pub fn write_compact(v: &Value) -> BString {
 /// The result ends at the last JSON token.
 #[must_use]
 pub fn write_styled(v: &Value, indent: &str) -> BString {
-    write(v, indent.as_bytes())
+    write(v, indent.as_bytes(), usize::MAX).unwrap_or_default()
+}
+
+/// Serialize a JSON value like [`write_styled`], but stop at `max_bytes` bytes of output.
+///
+/// # Errors
+///
+/// Returns [`WriteError::TooLarge`] as soon as the output exceeds `max_bytes`.
+pub fn write_styled_bounded(
+    v: &Value,
+    indent: &str,
+    max_bytes: usize,
+) -> Result<BString, WriteError> {
+    write(v, indent.as_bytes(), max_bytes)
 }
 
 /// Serialize a JSON value with two-space indentation, `": "` separators, bytewise-sorted
@@ -42,18 +64,175 @@ pub fn write_styled(v: &Value, indent: &str) -> BString {
 ///
 /// Returns [`WriteError::InvalidUtf8Key`] if any object key in `v` is not valid UTF-8.
 pub fn write_pretty_utf8(v: &Value) -> Result<BString, WriteError> {
-    let mut writer = PrettyWriter { out: Vec::new() };
-    writer.value(v, 0)?;
-    Ok(BString::from(writer.out))
+    let mut out = Vec::new();
+    let mut walk = Walk::new(v);
+    while let Some(step) = walk.next() {
+        match step {
+            Step::Value {
+                value,
+                position,
+                depth,
+            } => {
+                if let Position::Item(index) | Position::Member(index, _) = position {
+                    if index != 0 {
+                        out.push(b',');
+                    }
+                    pretty_newline(&mut out, depth);
+                }
+                if let Position::Member(_, key) = position {
+                    let key = core::str::from_utf8(key.as_slice())
+                        .map_err(|_| WriteError::InvalidUtf8Key)?;
+                    write_str_utf8(&mut out, key);
+                    out.extend_from_slice(b": ");
+                }
+                match value {
+                    Value::Array(items) if !items.is_empty() => {
+                        out.push(b'[');
+                        walk.enter(value, depth);
+                    }
+                    Value::Object(members) if !members.is_empty() => {
+                        out.push(b'{');
+                        walk.enter(value, depth);
+                    }
+                    value => write_pretty_atomic(&mut out, value),
+                }
+            }
+            Step::Close { closer, depth } => {
+                pretty_newline(&mut out, depth);
+                out.push(closer);
+            }
+        }
+    }
+    Ok(BString::from(out))
 }
 
-fn write(value: &Value, indent: &[u8]) -> BString {
+#[derive(Clone, Copy)]
+enum Position<'v> {
+    Root,
+    Item(usize),
+    Member(usize, &'v BString),
+}
+
+enum Step<'v> {
+    Value {
+        value: &'v Value,
+        position: Position<'v>,
+        depth: usize,
+    },
+    Close {
+        closer: u8,
+        depth: usize,
+    },
+}
+
+enum Children<'v> {
+    Array(Enumerate<slice::Iter<'v, Value>>),
+    Object(Enumerate<btree_map::Iter<'v, BString, Value>>),
+}
+
+struct Walk<'v> {
+    root: Option<&'v Value>,
+    open: Vec<(Children<'v>, usize)>,
+}
+
+impl<'v> Walk<'v> {
+    fn new(root: &'v Value) -> Self {
+        Self {
+            root: Some(root),
+            open: Vec::new(),
+        }
+    }
+
+    fn enter(&mut self, container: &'v Value, depth: usize) {
+        let children = match container {
+            Value::Array(items) => Children::Array(items.iter().enumerate()),
+            Value::Object(members) => Children::Object(members.iter().enumerate()),
+            _ => return,
+        };
+        self.open.push((children, depth));
+    }
+
+    fn next(&mut self) -> Option<Step<'v>> {
+        if let Some(value) = self.root.take() {
+            return Some(Step::Value {
+                value,
+                position: Position::Root,
+                depth: 0,
+            });
+        }
+        let (children, depth) = self.open.last_mut()?;
+        let depth = *depth;
+        let (child, closer) = match children {
+            Children::Array(items) => (
+                items
+                    .next()
+                    .map(|(index, value)| (Position::Item(index), value)),
+                b']',
+            ),
+            Children::Object(members) => (
+                members
+                    .next()
+                    .map(|(index, (key, value))| (Position::Member(index, key), value)),
+                b'}',
+            ),
+        };
+        if let Some((position, value)) = child {
+            return Some(Step::Value {
+                value,
+                position,
+                depth: depth + 1,
+            });
+        }
+        self.open.pop();
+        Some(Step::Close { closer, depth })
+    }
+}
+
+fn write(value: &Value, indent: &[u8], max_bytes: usize) -> Result<BString, WriteError> {
     let mut writer = Writer {
         out: Vec::new(),
         indent,
     };
-    writer.value(value, 0, false);
-    BString::from(writer.out)
+    let mut walk = Walk::new(value);
+    while let Some(step) = walk.next() {
+        match step {
+            Step::Value {
+                value,
+                position,
+                depth,
+            } => {
+                let key_len = match position {
+                    Position::Member(_, key) => key.len(),
+                    Position::Root | Position::Item(_) => 0,
+                };
+                let min_text_len = key_len + value.as_bytes().map_or(0, <[u8]>::len);
+                if writer.out.len().saturating_add(min_text_len) > max_bytes {
+                    return Err(WriteError::TooLarge { max_bytes });
+                }
+                if let Position::Item(index) | Position::Member(index, _) = position {
+                    writer.start_item(index, depth);
+                }
+                if let Position::Member(_, key) = position {
+                    write_string(&mut writer.out, key.as_slice());
+                    if indent.is_empty() {
+                        writer.out.push(b':');
+                    } else {
+                        writer.out.extend_from_slice(b" : ");
+                    }
+                }
+                let after_key = matches!(position, Position::Member(..));
+                writer.value(value, depth, after_key, &mut walk);
+            }
+            Step::Close { closer, depth } => {
+                writer.newline(depth);
+                writer.out.push(closer);
+            }
+        }
+        if writer.out.len() > max_bytes {
+            return Err(WriteError::TooLarge { max_bytes });
+        }
+    }
+    Ok(BString::from(writer.out))
 }
 
 struct Writer<'a> {
@@ -62,12 +241,22 @@ struct Writer<'a> {
 }
 
 impl Writer<'_> {
-    fn value(&mut self, value: &Value, depth: usize, after_key: bool) {
-        match value {
-            Value::Array(items) if !items.is_empty() => self.array(items, depth, after_key),
-            Value::Object(members) if !members.is_empty() => self.object(members, depth, after_key),
-            value => self.atomic_value(value),
+    fn value<'v>(&mut self, value: &'v Value, depth: usize, after_key: bool, walk: &mut Walk<'v>) {
+        let opener = match value {
+            Value::Array(items) if !items.is_empty() => {
+                if !self.indent.is_empty() && self.inline_array(items) {
+                    return;
+                }
+                b'['
+            }
+            Value::Object(members) if !members.is_empty() => b'{',
+            value => return self.atomic_value(value),
+        };
+        if after_key {
+            self.newline(depth);
         }
+        self.out.push(opener);
+        walk.enter(value, depth);
     }
 
     fn atomic_value(&mut self, value: &Value) {
@@ -82,22 +271,6 @@ impl Writer<'_> {
             Value::Array(_) => self.out.extend_from_slice(b"[]"),
             Value::Object(_) => self.out.extend_from_slice(b"{}"),
         }
-    }
-
-    fn array(&mut self, items: &[Value], depth: usize, after_key: bool) {
-        if !self.indent.is_empty() && self.inline_array(items) {
-            return;
-        }
-        if after_key {
-            self.newline(depth);
-        }
-        self.out.push(b'[');
-        for (index, item) in items.iter().enumerate() {
-            self.start_item(index, depth + 1);
-            self.value(item, depth + 1, false);
-        }
-        self.newline(depth);
-        self.out.push(b']');
     }
 
     fn inline_array(&mut self, items: &[Value]) -> bool {
@@ -126,25 +299,6 @@ impl Writer<'_> {
         }
         self.out.extend_from_slice(b" ]");
         true
-    }
-
-    fn object(&mut self, members: &BTreeMap<BString, Value>, depth: usize, after_key: bool) {
-        if after_key {
-            self.newline(depth);
-        }
-        self.out.push(b'{');
-        for (index, (key, value)) in members.iter().enumerate() {
-            self.start_item(index, depth + 1);
-            write_string(&mut self.out, key.as_slice());
-            if self.indent.is_empty() {
-                self.out.push(b':');
-            } else {
-                self.out.extend_from_slice(b" : ");
-            }
-            self.value(value, depth + 1, true);
-        }
-        self.newline(depth);
-        self.out.push(b'}');
     }
 
     fn start_item(&mut self, index: usize, depth: usize) {
@@ -262,73 +416,27 @@ fn read_utf8_point(first: u8, bytes: &mut &[u8]) -> u32 {
     }
 }
 
-struct PrettyWriter {
-    out: Vec<u8>,
+fn write_pretty_atomic(out: &mut Vec<u8>, value: &Value) {
+    match value {
+        Value::Null => out.extend_from_slice(b"null"),
+        Value::Bool(true) => out.extend_from_slice(b"true"),
+        Value::Bool(false) => out.extend_from_slice(b"false"),
+        Value::Int(n) => {
+            let _ = write!(out, "{n}");
+        }
+        Value::UInt(n) => {
+            let _ = write!(out, "{n}");
+        }
+        Value::Real(n) => write_pretty_real(*n, out),
+        Value::String(s) => write_string_utf8(out, s.as_slice()),
+        Value::Array(_) => out.extend_from_slice(b"[]"),
+        Value::Object(_) => out.extend_from_slice(b"{}"),
+    }
 }
 
-impl PrettyWriter {
-    fn value(&mut self, value: &Value, depth: usize) -> Result<(), WriteError> {
-        match value {
-            Value::Null => self.out.extend_from_slice(b"null"),
-            Value::Bool(true) => self.out.extend_from_slice(b"true"),
-            Value::Bool(false) => self.out.extend_from_slice(b"false"),
-            Value::Int(n) => {
-                let _ = write!(self.out, "{n}");
-            }
-            Value::UInt(n) => {
-                let _ = write!(self.out, "{n}");
-            }
-            Value::Real(n) => write_pretty_real(*n, &mut self.out),
-            Value::String(s) => write_string_utf8(&mut self.out, s.as_slice()),
-            Value::Array(items) if items.is_empty() => self.out.extend_from_slice(b"[]"),
-            Value::Array(items) => self.array(items, depth)?,
-            Value::Object(members) if members.is_empty() => self.out.extend_from_slice(b"{}"),
-            Value::Object(members) => self.object(members, depth)?,
-        }
-        Ok(())
-    }
-
-    fn array(&mut self, items: &[Value], depth: usize) -> Result<(), WriteError> {
-        self.out.push(b'[');
-        for (index, item) in items.iter().enumerate() {
-            if index != 0 {
-                self.out.push(b',');
-            }
-            self.newline(depth + 1);
-            self.value(item, depth + 1)?;
-        }
-        self.newline(depth);
-        self.out.push(b']');
-        Ok(())
-    }
-
-    fn object(
-        &mut self,
-        members: &BTreeMap<BString, Value>,
-        depth: usize,
-    ) -> Result<(), WriteError> {
-        self.out.push(b'{');
-        for (index, (key, value)) in members.iter().enumerate() {
-            let key =
-                core::str::from_utf8(key.as_slice()).map_err(|_| WriteError::InvalidUtf8Key)?;
-            if index != 0 {
-                self.out.push(b',');
-            }
-            self.newline(depth + 1);
-            write_str_utf8(&mut self.out, key);
-            self.out.extend_from_slice(b": ");
-            self.value(value, depth + 1)?;
-        }
-        self.newline(depth);
-        self.out.push(b'}');
-        Ok(())
-    }
-
-    fn newline(&mut self, depth: usize) {
-        self.out.push(b'\n');
-        self.out
-            .resize(self.out.len() + depth.saturating_mul(2), b' ');
-    }
+fn pretty_newline(out: &mut Vec<u8>, depth: usize) {
+    out.push(b'\n');
+    out.resize(out.len() + depth.saturating_mul(2), b' ');
 }
 
 fn write_pretty_real(number: f64, out: &mut Vec<u8>) {

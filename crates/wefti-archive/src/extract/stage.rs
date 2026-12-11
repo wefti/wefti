@@ -2,7 +2,7 @@ use std::io::{self, Read, SeekFrom, Write};
 use std::ops::Range;
 use std::path::Path;
 
-use wefti_host::{FileKind, Follow, Host, ScratchFile};
+use wefti_host::{FileKind, Follow, Host, ReadSeek, ScratchFile};
 
 use crate::{ArchiveError, archive_error};
 
@@ -158,6 +158,45 @@ impl<'a> Stage<'a> {
     }
 }
 
+pub(super) enum Spool<'a> {
+    Memory(io::Cursor<Vec<u8>>),
+    File(Box<dyn ScratchFile + 'a>),
+}
+
+impl<'a> Spool<'a> {
+    pub(super) fn copy(
+        host: &'a dyn Host,
+        destination: Option<&Path>,
+        mut reader: impl Read,
+    ) -> Result<(Self, u64), ArchiveError> {
+        let mut head = Vec::new();
+        (&mut reader)
+            .take(MEMORY_BYTES as u64 + 1)
+            .read_to_end(&mut head)
+            .map_err(archive_error)?;
+        let head_len = head.len() as u64;
+        if head_len <= MEMORY_BYTES as u64 {
+            return Ok((Self::Memory(io::Cursor::new(head)), head_len));
+        }
+        let mut file = match destination {
+            Some(destination) => host.scratch_file_in(scratch_directory(host, destination)?)?,
+            None => host.scratch_file()?,
+        };
+        file.write_all(&head).map_err(archive_error)?;
+        drop(head);
+        let rest = io::copy(&mut reader, &mut file).map_err(archive_error)?;
+        file.seek(SeekFrom::Start(0)).map_err(archive_error)?;
+        Ok((Self::File(file), head_len + rest))
+    }
+
+    pub(super) fn reader(&mut self) -> &mut dyn ReadSeek {
+        match self {
+            Self::Memory(bytes) => bytes,
+            Self::File(file) => file,
+        }
+    }
+}
+
 fn scratch_directory<'a>(host: &dyn Host, destination: &'a Path) -> Result<&'a Path, ArchiveError> {
     for directory in destination.ancestors() {
         match host.metadata(directory, Follow::Yes) {
@@ -227,6 +266,32 @@ mod tests {
     use wefti_host::{PureHost, ReadRange};
 
     use super::*;
+
+    #[test]
+    fn spools_large_streams_to_a_scratch_file() -> Result<(), ArchiveError> {
+        let host = PureHost::default();
+        let destination = Path::new("/work/new");
+        host.create_dir_all(Path::new("/work"))?;
+        for (len, in_memory) in [
+            (MEMORY_BYTES, true),
+            (MEMORY_BYTES + 1, false),
+            (3 * MEMORY_BYTES, false),
+        ] {
+            let data: Vec<u8> = (0..len).map(|index| (index % 251) as u8).collect();
+            for target in [Some(destination), None] {
+                let (mut spool, spooled_len) = Spool::copy(&host, target, data.as_slice())?;
+                assert_eq!(spooled_len, len as u64);
+                assert_eq!(matches!(spool, Spool::Memory(_)), in_memory);
+                let mut copy = Vec::new();
+                spool
+                    .reader()
+                    .read_to_end(&mut copy)
+                    .map_err(archive_error)?;
+                assert!(copy == data);
+            }
+        }
+        Ok(())
+    }
 
     #[test]
     fn stages_in_the_nearest_existing_destination_directory() -> Result<(), ArchiveError> {

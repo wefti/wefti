@@ -3,7 +3,7 @@ use std::io::{self, BufReader, ErrorKind, Read, SeekFrom};
 use std::ops::Range;
 use std::path::{Component, Path, PathBuf};
 #[cfg(not(target_arch = "wasm32"))]
-use std::sync::atomic::{AtomicBool, AtomicUsize, Ordering};
+use std::sync::atomic::{AtomicBool, AtomicU32, AtomicUsize, Ordering};
 
 use tar::{Archive, EntryType};
 use wefti_base::BString;
@@ -21,7 +21,7 @@ use crate::{codec, external_filter, seven_zip, tar_budget, timestamp, zip_codec}
 mod ar;
 pub(super) mod stage;
 
-use stage::{Interval, Stage};
+use stage::{Interval, Spool, Stage};
 
 #[derive(Clone, Copy)]
 pub(super) enum Listing<'a> {
@@ -41,7 +41,7 @@ impl<'a> Listing<'a> {
 }
 
 const RATIO: u64 = 200;
-const FLOOR: u64 = 1024 * 1024 * 1024;
+const FLOOR: u64 = 256 * 1024 * 1024;
 const TRAILER_BYTES: u64 = 16 * 1024 * 1024;
 const MIN_TAR_OVERHEAD: u64 = 64 * 1024;
 /// Bounded entry count for large source tarballs such as LLVM.
@@ -255,6 +255,11 @@ fn run_inner(
     } else if prefix.starts_with(ar::MAGIC) {
         scan.ar(&mut source, len, &mut staged)?
     } else if let Some(program) = external_filter::detect(prefix) {
+        if !request.external_filters {
+            return Err(ArchiveError::new(format!(
+                "The archive needs the external {program} filter, which this extraction does not run"
+            )));
+        }
         let bytes = external_filter::decompress(
             host,
             archive_path,
@@ -293,12 +298,10 @@ fn run_inner(
                 }
                 let prefix_bytes = head.get(..filled).unwrap_or_default();
                 if prefix_bytes == ar::MAGIC {
-                    let mut bytes = Vec::with_capacity(filled);
-                    bytes.extend_from_slice(prefix_bytes);
-                    decoded.read_to_end(&mut bytes).map_err(archive_error)?;
-                    let decoded_len = bytes.len() as u64;
-                    let mut cursor = io::Cursor::new(bytes);
-                    scan.ar(&mut cursor, decoded_len, &mut staged)?
+                    let destination = (!options.list_only).then_some(options.destination.as_path());
+                    let (mut spool, decoded_len) =
+                        Spool::copy(host, destination, prefix_bytes.chain(decoded))?;
+                    scan.ar(spool.reader(), decoded_len, &mut staged)?
                 } else {
                     scan.tar_headers(prefix_bytes.chain(decoded), &mut staged)?
                 }
@@ -1076,6 +1079,7 @@ struct Unpack<'a> {
     bytes_left: u64,
     /// The number of worker threads for a parallel batch.
     workers: usize,
+    umask: u32,
 }
 
 impl<'a> Unpack<'a> {
@@ -1088,6 +1092,7 @@ impl<'a> Unpack<'a> {
         host.create_dir_all(destination)?;
         let root = host.canonicalize(destination)?;
         ensure_directory(host, &root, false)?;
+        let umask = creation_mask(host, &root);
         Ok(Self {
             host,
             root,
@@ -1103,6 +1108,7 @@ impl<'a> Unpack<'a> {
             workers: usize::try_from(host.system().cpu_count)
                 .unwrap_or(usize::MAX)
                 .clamp(*PARALLEL_WORKERS.start(), *PARALLEL_WORKERS.end()),
+            umask,
         })
     }
 
@@ -1210,10 +1216,12 @@ impl<'a> Unpack<'a> {
 
     fn entry(
         &mut self,
-        entry: Entry,
+        mut entry: Entry,
         payload: Option<Interval>,
         stage: &mut Stage<'_>,
     ) -> Result<(), ArchiveError> {
+        // CMake applies the umask and drops the set-user-ID, set-group-ID, and sticky bits.
+        entry.mode = entry.mode.map(|mode| mode & 0o777 & !self.umask);
         match entry.data {
             Data::File(len) => {
                 let interval =
@@ -1281,10 +1289,16 @@ impl<'a> Unpack<'a> {
                 if self.has_pending_file_on_path(&fold_path(&entry.path)) {
                     self.flush_pending(stage)?;
                 }
-                self.checked_path(&entry.path, true)?;
+                let path = self.checked_path(&entry.path, true)?;
+                // CMake changes the mode only of a directory that the entry creates.
+                let created = !self.verified_dirs.contains(&entry.path)
+                    && existing(self.host, &path)?.is_none();
                 self.verify_directory(&entry.path, true)?;
-                self.directories
-                    .insert(entry.path, (entry.mode, entry.mtime));
+                let restored = self.directories.entry(entry.path).or_insert((None, None));
+                if created {
+                    restored.0 = entry.mode;
+                }
+                restored.1 = entry.mtime;
                 return Ok(());
             }
             Data::Symlink(_) | Data::HardLink(_) => {
@@ -1345,7 +1359,8 @@ impl<'a> Unpack<'a> {
                         .ok_or_else(|| ArchiveError::new("Archive exceeds the size limit"))?;
                     let mut contents = host.open_read(&source)?;
                     host.write_from(&path, WriteMode::CreateNew, &mut contents, metadata.len)?;
-                    restore(host, &path, Some(metadata.mode), Some(metadata.mtime))?;
+                    let mode = metadata.mode & 0o777 & !self.umask;
+                    restore(host, &path, Some(mode), Some(metadata.mtime))?;
                 }
             }
         }
@@ -1364,7 +1379,7 @@ impl<'a> Unpack<'a> {
             let metadata = existing(self.host, &path)?
                 .filter(|metadata| metadata.kind == FileKind::Dir)
                 .ok_or_else(|| conflict(&path))?;
-            let mode = mode.filter(|&mode| metadata.mode != mode & 0o777);
+            let mode = mode.filter(|&mode| metadata.mode != mode);
             restore(self.host, &path, mode, mtime)?;
         }
         Ok(())
@@ -1551,6 +1566,27 @@ fn finish_regular_file(
     }
 }
 
+fn creation_mask(host: &dyn Host, root: &Path) -> u32 {
+    static PROBES: AtomicU32 = AtomicU32::new(0);
+    if cfg!(windows) {
+        return 0;
+    }
+    let probe = root.join(format!(
+        ".wefti-umask-{}-{}",
+        host.system().pid,
+        PROBES.fetch_add(1, Ordering::Relaxed)
+    ));
+    if !matches!(existing(host, &probe), Ok(None)) || host.create_dir_all(&probe).is_err() {
+        return 0o022;
+    }
+    let mode = existing(host, &probe);
+    let _ = host.remove_dir(&probe);
+    match mode {
+        Ok(Some(metadata)) if metadata.kind == FileKind::Dir => !metadata.mode & 0o777,
+        _ => 0o022,
+    }
+}
+
 fn existing(host: &dyn Host, path: &Path) -> Result<Option<Metadata>, ArchiveError> {
     match host.metadata_fresh(path, Follow::No) {
         Ok(metadata) => Ok(Some(metadata)),
@@ -1595,6 +1631,32 @@ fn restore(
         host.set_times(path, None, Some(mtime))?;
     }
     Ok(())
+}
+
+#[cfg(test)]
+mod limit_tests {
+    use wefti_host::PureHost;
+
+    use super::{FLOOR, RATIO, output_limit, stage};
+
+    const MIB: u64 = 1024 * 1024;
+
+    #[test]
+    fn default_limit_is_200_times_the_archive_with_a_256_mib_floor() {
+        let host = PureHost::default();
+        for (archive_len, limit) in [
+            (0, 256 * MIB),
+            (1024, 256 * MIB),
+            (2 * MIB, 400 * MIB),
+            (512 * MIB, stage::MAX_BYTES),
+        ] {
+            assert_eq!(
+                output_limit(&host, archive_len, FLOOR, RATIO),
+                (limit, limit < stage::MAX_BYTES),
+                "{archive_len}"
+            );
+        }
+    }
 }
 
 #[cfg(test)]

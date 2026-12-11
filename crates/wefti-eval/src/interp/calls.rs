@@ -64,7 +64,9 @@ impl Interp {
     fn pop_call_scope(&mut self, function: bool, report: bool) {
         let base = self.snapshot_bases();
         self.diags.pop_above(base.diag_base);
-        self.policies.pop_above(base.policy_base);
+        if !self.policies.pop_above(base.policy_base) && report {
+            self.error_here(b"cmake_policy POP without matching PUSH".into());
+        }
         self.pop_snapshot(report);
         if function {
             self.vars.pop();

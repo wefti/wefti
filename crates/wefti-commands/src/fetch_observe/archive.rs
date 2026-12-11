@@ -14,6 +14,7 @@ use wefti_store::{Digest, Store, StoreMode};
 
 use super::runtime::{Population, Runtime, Script, blocked, lock_mutex, required, runtime, stop};
 use super::{ArchiveTransfer, BlockReason, DeclaredSource, sanitize_url};
+use crate::hermetic::Pin;
 
 pub(crate) struct ArchivePlan {
     runtime: Arc<Runtime>,
@@ -238,7 +239,14 @@ impl ArchivePlan {
                 "Offline fetch could not find the archive in the fetch cache.",
             ));
         }
-        crate::hermetic::check_fetch_network(cx, &self.url, self.pin().is_some(), &self.dependency)
+        let pin = if self.enforced().is_some() {
+            Pin::Lock
+        } else if self.expected.is_some() {
+            Pin::Script
+        } else {
+            Pin::None
+        };
+        crate::hermetic::check_fetch_network(cx, &self.url, pin, &self.dependency)
     }
 
     pub(crate) fn restore(&self, cx: &mut Cx<'_>, file: &Path) -> Result<bool, CmdError> {

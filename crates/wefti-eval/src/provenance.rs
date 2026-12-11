@@ -16,6 +16,7 @@ const MAX_BYTES: usize = 8 * 1024 * 1024;
 const HISTORY_BYTES: usize = 192;
 const EVENT_BYTES: usize = 2 * std::mem::size_of::<(VarEvent, usize)>();
 const PREVIEW_BYTES: usize = 256;
+const RECENT_NAMES: usize = 8;
 
 impl crate::Interp {
     /// Return the names, declaration sites and parameters of user-defined commands.
@@ -67,11 +68,11 @@ pub struct ValuePreview {
 }
 
 impl ValuePreview {
-    fn new(value: &[u8]) -> Self {
+    fn with_hash(value: &[u8], hash: u64) -> Self {
         Self {
             prefix: value.get(..PREVIEW_BYTES).unwrap_or(value).into(),
             len: value.len(),
-            hash: value_hash(value),
+            hash,
         }
     }
 
@@ -84,10 +85,36 @@ impl ValuePreview {
     }
 }
 
+/// The FNV-1a offset basis and prime for 64-bit hashes.
+const FNV_OFFSET: u64 = 0xcbf2_9ce4_8422_2325;
+const FNV_PRIME: u64 = 0x0100_0000_01b3;
+
 fn value_hash(value: &[u8]) -> u64 {
-    value.iter().fold(0xcbf2_9ce4_8422_2325u64, |hash, byte| {
-        (hash ^ u64::from(*byte)).wrapping_mul(0x0100_0000_01b3)
+    continue_hash(FNV_OFFSET, value)
+}
+
+fn continue_hash(hash: u64, bytes: &[u8]) -> u64 {
+    bytes.iter().fold(hash, |hash, byte| {
+        (hash ^ u64::from(*byte)).wrapping_mul(FNV_PRIME)
     })
+}
+
+/// Return the bytes that `new` adds after `old`, or `None` if `old` is not a
+/// prefix of `new`. Two slices that start at one address share their bytes, so an
+/// append in place needs no comparison.
+fn appended_bytes<'a>(old: &[u8], new: &'a [u8]) -> Option<&'a [u8]> {
+    if std::ptr::eq(old.as_ptr(), new.as_ptr()) {
+        new.get(old.len()..)
+    } else {
+        new.strip_prefix(old)
+    }
+}
+
+#[derive(Clone, Debug)]
+struct RecentValue {
+    name: BString,
+    value: Vec<u8>,
+    hash: u64,
 }
 
 /// A recorded variable write.
@@ -144,6 +171,7 @@ pub struct VarLedger {
     max_events: usize,
     incomplete: bool,
     bytes: usize,
+    recent: Vec<RecentValue>,
 }
 
 impl VarLedger {
@@ -260,6 +288,10 @@ impl VarLedger {
         }
         self.retained += 1;
         self.bytes += event_bytes;
+        let (old_value, new_value) = self.previews(name, write.old_value, write.new_value);
+        let Some(history) = self.events.get_mut(name) else {
+            return;
+        };
         history.events.push_back((
             VarEvent {
                 seq: write.seq,
@@ -267,12 +299,75 @@ impl VarLedger {
                 scope_depth: write.scope_depth,
                 scope_id: write.scope_id,
                 binding_dir,
-                old_value: write.old_value.map(ValuePreview::new),
-                new_value: write.new_value.map(ValuePreview::new),
+                old_value,
+                new_value,
                 backtrace: write.backtrace.clone(),
             },
             event_bytes,
         ));
+    }
+
+    /// Make the previews of one write. Keep the new value of `name` for a later
+    /// append.
+    fn previews(
+        &mut self,
+        name: &[u8],
+        old: Option<&[u8]>,
+        new: Option<&[u8]>,
+    ) -> (Option<ValuePreview>, Option<ValuePreview>) {
+        let recent = self.take_recent(name, old);
+        let old_hash = old.map(|old| recent.as_ref().map_or_else(|| value_hash(old), |r| r.hash));
+        let appended = old.zip(new).and_then(|(old, new)| appended_bytes(old, new));
+        let new_hash = match (appended, old_hash) {
+            (Some(suffix), Some(hash)) => Some(continue_hash(hash, suffix)),
+            _ => new.map(value_hash),
+        };
+        if let (Some(new), Some(hash)) = (new, new_hash) {
+            self.remember(name, recent, new, appended, hash);
+        }
+        (
+            old.zip(old_hash)
+                .map(|(old, hash)| ValuePreview::with_hash(old, hash)),
+            new.zip(new_hash)
+                .map(|(new, hash)| ValuePreview::with_hash(new, hash)),
+        )
+    }
+
+    /// Take the kept value of `name`. Return it only if it is still `old`.
+    fn take_recent(&mut self, name: &[u8], old: Option<&[u8]>) -> Option<RecentValue> {
+        let index = self.recent.iter().position(|recent| recent.name == name)?;
+        Some(self.recent.remove(index)).filter(|recent| old == Some(recent.value.as_slice()))
+    }
+
+    /// Keep `new`, the value of `name` with the hash `hash`. `recent` is the kept old
+    /// value, and `appended` is the part of `new` after the old value.
+    fn remember(
+        &mut self,
+        name: &[u8],
+        recent: Option<RecentValue>,
+        new: &[u8],
+        appended: Option<&[u8]>,
+        hash: u64,
+    ) {
+        if new.len() > MAX_BYTES / RECENT_NAMES {
+            return;
+        }
+        let kept = match (recent, appended) {
+            (Some(mut kept), Some(suffix)) => {
+                kept.value.extend_from_slice(suffix);
+                kept.hash = hash;
+                kept
+            }
+            _ => RecentValue {
+                name: name.into(),
+                value: new.to_vec(),
+                hash,
+            },
+        };
+        if self.recent.len() >= RECENT_NAMES {
+            self.recent.remove(0);
+        }
+        self.recent.push(kept);
     }
 
     /// Iterate over one variable's retained events, oldest first.
@@ -318,6 +413,58 @@ mod tests {
                 backtrace: &Backtrace::default(),
             },
         );
+    }
+
+    #[test]
+    fn each_preview_hash_covers_the_full_value() {
+        let long = vec![b'x'; PREVIEW_BYTES * 2];
+        let mut grown = long.clone();
+        grown.extend_from_slice(b";tail");
+        let mut changed = grown.clone();
+        if let Some(byte) = changed.get_mut(PREVIEW_BYTES + 10) {
+            *byte = b'y';
+        }
+        type Write<'a> = (&'a [u8], Option<&'a [u8]>, Option<&'a [u8]>);
+        let writes: [Write<'_>; 6] = [
+            (b"L", None, Some(&long)),
+            (b"L", Some(&long), Some(&grown)),
+            (b"M", None, Some(b"other")),
+            (b"L", Some(&grown), Some(&grown)),
+            (b"L", Some(&changed), Some(&grown)),
+            (b"L", Some(&grown), None),
+        ];
+        let mut ledger = VarLedger::new(LedgerLevel::Full { per_name_cap: 64 });
+        let backtrace = Backtrace::default();
+        for (seq, (name, old_value, new_value)) in (0u64..).zip(writes) {
+            ledger.record(
+                name,
+                VarWrite {
+                    seq,
+                    op: VarOp::Set,
+                    scope_depth: 0,
+                    scope_id: 0,
+                    old_value,
+                    new_value,
+                    backtrace: &backtrace,
+                },
+            );
+        }
+        let mut checked = 0;
+        for (seq, (name, old_value, new_value)) in (0u64..).zip(writes) {
+            let event = ledger.history(name).find(|event| event.seq == seq);
+            let Some(event) = event else {
+                panic!("missing event {seq}");
+            };
+            for (preview, value) in [(&event.old_value, old_value), (&event.new_value, new_value)] {
+                assert_eq!(
+                    preview.as_ref().map(|preview| (preview.len, preview.hash)),
+                    value.map(|value| (value.len(), value_hash(value))),
+                    "event {seq}"
+                );
+                checked += usize::from(value.is_some());
+            }
+        }
+        assert_eq!(checked, 9);
     }
 
     #[test]

@@ -597,6 +597,23 @@ fn records_link_lookup_directory_and_backtrace() -> TestResult {
 }
 
 #[test]
+fn a_duplicate_target_message_wraps_as_cmake_does() -> TestResult {
+    let (host, _) = configure("add_custom_target(t)\nadd_custom_target(t)", &[], 1)?;
+    assert!(
+        host.stream_bytes(Stream::Stderr).starts_with(
+            b"CMake Error at CMakeLists.txt:3 (add_custom_target):\n  \
+              add_custom_target cannot create target \"t\" because another target with the\n  \
+              same name already exists.  The existing target is a custom target created\n  \
+              in source directory \"/work/src\".  See documentation for policy CMP0002 for\n  \
+              more details.\n\n\n"
+        ),
+        "{}",
+        host.stream_bytes(Stream::Stderr)
+    );
+    Ok(())
+}
+
+#[test]
 fn checks_targets_and_link_signatures() -> TestResult {
     configure(
         "add_library(t INTERFACE)\nadd_library(a ALIAS t)\ntarget_link_libraries(a INTERFACE d)",

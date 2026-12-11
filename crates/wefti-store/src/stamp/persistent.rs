@@ -108,19 +108,7 @@ impl PersistentDigests {
             entries.remove(&first);
         }
         entries.extend(added);
-        let Some(name) = self.file.file_name() else {
-            return;
-        };
-        let mut temp_name = name.to_os_string();
-        temp_name.push(format!(".tmp-{}", std::process::id()));
-        let temp = self.file.with_file_name(temp_name);
-        if host
-            .write(&temp, &encode(&entries), WriteMode::Truncate)
-            .is_ok()
-            && host.rename(&temp, &self.file).is_err()
-        {
-            let _ = host.remove_file(&temp);
-        }
+        replace_file(host, &self.file, &encode(&entries));
     }
 }
 
@@ -128,9 +116,7 @@ fn encode(entries: &Entries) -> Vec<u8> {
     let mut out = MAGIC.to_vec();
     out.extend_from_slice(&(entries.len() as u64).to_le_bytes());
     for ((path, (stat, ctime)), digest) in entries {
-        let path = wefti_host::path::from_native(path);
-        out.extend_from_slice(&(path.len() as u64).to_le_bytes());
-        out.extend_from_slice(&path);
+        put_path(&mut out, path);
         out.extend_from_slice(&stat.len.to_le_bytes());
         out.extend_from_slice(&stat.mtime_secs.to_le_bytes());
         out.extend_from_slice(&stat.mtime_nanos.to_le_bytes());
@@ -145,7 +131,7 @@ fn encode(entries: &Entries) -> Vec<u8> {
 }
 
 /// Reader over untrusted bytes. Each read checks the bounds.
-struct Reader<'a>(&'a [u8]);
+pub(super) struct Reader<'a>(pub(super) &'a [u8]);
 
 impl<'a> Reader<'a> {
     fn take(&mut self, len: usize) -> Option<&'a [u8]> {
@@ -154,20 +140,50 @@ impl<'a> Reader<'a> {
         Some(head)
     }
 
-    fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
+    pub(super) fn array<const N: usize>(&mut self) -> Option<[u8; N]> {
         self.take(N)?.try_into().ok()
     }
 
-    fn u64(&mut self) -> Option<u64> {
+    pub(super) fn u64(&mut self) -> Option<u64> {
         self.array().map(u64::from_le_bytes)
     }
 
-    fn i64(&mut self) -> Option<i64> {
+    pub(super) fn i64(&mut self) -> Option<i64> {
         self.array().map(i64::from_le_bytes)
     }
 
-    fn u32(&mut self) -> Option<u32> {
+    pub(super) fn u32(&mut self) -> Option<u32> {
         self.array().map(u32::from_le_bytes)
+    }
+
+    pub(super) fn u8(&mut self) -> Option<u8> {
+        self.array().map(u8::from_le_bytes)
+    }
+
+    pub(super) fn absolute_path(&mut self) -> Option<PathBuf> {
+        let len = usize::try_from(self.u64()?).ok()?;
+        if len > MAX_PATH_BYTES {
+            return None;
+        }
+        Some(wefti_host::path::to_native(self.take(len)?)).filter(|path| path.is_absolute())
+    }
+}
+
+pub(super) fn put_path(out: &mut Vec<u8>, path: &Path) {
+    let path = wefti_host::path::from_native(path);
+    out.extend_from_slice(&(path.len() as u64).to_le_bytes());
+    out.extend_from_slice(&path);
+}
+
+pub(super) fn replace_file(host: &dyn Host, file: &Path, bytes: &[u8]) {
+    let Some(name) = file.file_name() else {
+        return;
+    };
+    let mut temp_name = name.to_os_string();
+    temp_name.push(format!(".tmp-{}", std::process::id()));
+    let temp = file.with_file_name(temp_name);
+    if host.write(&temp, bytes, WriteMode::Truncate).is_ok() && host.rename(&temp, file).is_err() {
+        let _ = host.remove_file(&temp);
     }
 }
 
@@ -179,11 +195,7 @@ fn decode(bytes: &[u8]) -> Option<Entries> {
     }
     let mut entries = Entries::new();
     for _ in 0..count {
-        let len = usize::try_from(input.u64()?).ok()?;
-        if len > MAX_PATH_BYTES {
-            return None;
-        }
-        let path = wefti_host::path::to_native(input.take(len)?);
+        let path = input.absolute_path()?;
         let stat = FastStat {
             len: input.u64()?,
             mtime_secs: input.i64()?,
@@ -197,9 +209,6 @@ fn decode(bytes: &[u8]) -> Option<Entries> {
             nanos: input.u32()?,
         };
         let digest = Digest::from_bytes(input.array()?);
-        if !path.is_absolute() {
-            return None;
-        }
         entries.insert((path, (stat, ctime)), digest);
     }
     input.0.is_empty().then_some(entries)
