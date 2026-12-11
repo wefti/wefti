@@ -23,7 +23,7 @@ use super::standard::{LanguageStandard, codemodel_standard, escaped_standard_fla
 use super::{definition, expand_rule, join, object_path, without_trailing_slashes};
 use crate::{
     ArtifactSet, BuildStep, CompileGroup, CompileUnit, InterfaceInclude, ResolveError,
-    usage::UsageResolver,
+    ResolvedTarget, usage::UsageResolver,
 };
 
 /// Return whether `target` uses CMake's bundled one-step Swift compilation mode
@@ -762,6 +762,7 @@ pub(super) fn formatted_defines(
     let mut target_defs: Vec<&[u8]> = target_defines
         .iter()
         .map(|define| define.value.as_slice())
+        .filter(|define| dropped_define_reason(define).is_none())
         .collect();
     target_defs.sort_unstable();
     target_defs.dedup();
@@ -770,6 +771,7 @@ pub(super) fn formatted_defines(
     let mut source_defs: Vec<&[u8]> = source_defines
         .iter()
         .map(|define| define.value.as_slice())
+        .filter(|define| dropped_define_reason(define).is_none())
         .collect();
     if let Some(intdir) = intdir_define.as_deref() {
         source_defs.push(intdir);
@@ -798,6 +800,61 @@ pub(super) fn formatted_defines(
             .map(format_define)
             .chain(source_defs.into_iter().map(format_define)),
     )
+}
+
+fn dropped_define_reason(define: &[u8]) -> Option<&'static str> {
+    if define.iter().find(|&&byte| matches!(byte, b'(' | b'=')) == Some(&b'(') {
+        Some("Function-style preprocessor definitions")
+    } else if define.contains(&b'#') {
+        Some("Preprocessor definitions containing '#'")
+    } else {
+        None
+    }
+}
+
+/// Warn once for each preprocessor definition that the compile lines drop.
+///
+/// Source definitions warn for each source, and target definitions warn once for each
+/// target, configuration, and language.
+#[cfg_attr(
+    not(test),
+    expect(
+        dead_code,
+        reason = "`pipeline.rs` calls this after `cmp0128_warnings` in a follow-up change"
+    )
+)]
+pub(crate) fn dropped_define_warnings(host: &dyn wefti_host::Host, targets: &[ResolvedTarget]) {
+    let mut by_target = indexmap::IndexMap::<_, Vec<_>>::new();
+    for facts in targets {
+        by_target.entry(facts.id).or_default().push(facts);
+    }
+    for facts in by_target.into_values().flatten() {
+        let mut warned_languages = HashSet::new();
+        for unit in &facts.compile_units {
+            let Some(group) = facts.compile_groups.get(unit.group) else {
+                continue;
+            };
+            let boundary = group.source_define_start.unwrap_or(group.defines.len());
+            let (target_defines, source_defines) = group
+                .defines
+                .split_at_checked(boundary)
+                .unwrap_or((&group.defines, &[]));
+            let target_defines = if warned_languages.insert(group.language.as_slice()) {
+                target_defines
+            } else {
+                &[]
+            };
+            for define in source_defines.iter().chain(target_defines) {
+                if let Some(reason) = dropped_define_reason(&define.value) {
+                    let message = format!(
+                        "WARNING: {reason} may not be passed on the compiler command line because many compilers do not support it.\nCMake is dropping a preprocessor definition: {}\nConsider defining the macro in a (configured) header file.\n\n",
+                        define.value
+                    );
+                    host.write_out(wefti_host::Stream::Stderr, message.as_bytes());
+                }
+            }
+        }
+    }
 }
 
 pub(super) fn formatted_includes(

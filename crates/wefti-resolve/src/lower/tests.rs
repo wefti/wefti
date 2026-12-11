@@ -3755,3 +3755,207 @@ fn final_rule_expansion_names_unknown_placeholders_but_keeps_generator_expressio
     });
     assert_eq!(expanded, "x $<CONFIG> dep-info=DEP_FILE -o app");
 }
+
+#[test]
+fn compile_lines_drop_function_style_and_hash_definitions_with_one_warning_each() -> TestResult {
+    let mut model = fixture("Linux");
+    let debug = ConfigId("Debug".into());
+    let release = ConfigId("Release".into());
+    let defines = |values: &[&str]| values.iter().map(|value| bt(value)).collect::<Vec<_>>();
+    let mut t = resolve_target(
+        &mut model,
+        raw_target("t", TargetKind::StaticLibrary),
+        &debug,
+        &["a.c", "c.cpp"],
+    )?;
+    for group in &mut t.compile_groups {
+        group.defines = defines(&["TGT=x#y", "OK=1", "F(x)=x", "W=a(b)"]);
+    }
+    let mut source_group = t.compile_groups.first().cloned().ok_or("missing C group")?;
+    source_group.source_define_start = Some(source_group.defines.len());
+    source_group.defines.extend(defines(&["SRCB=s#t", "SRCOK"]));
+    t.compile_groups.push(source_group);
+    t.compile_units.insert(
+        1,
+        CompileUnit {
+            source: bt("b.c"),
+            object: "CMakeFiles/t.dir/b.c.o".into(),
+            group: t.compile_groups.len() - 1,
+            scan: false,
+        },
+    );
+    let mut u = resolve_target(
+        &mut model,
+        raw_target("u", TargetKind::StaticLibrary),
+        &debug,
+        &["d.c"],
+    )?;
+    for group in &mut u.compile_groups {
+        group.defines = defines(&["U=#"]);
+    }
+    let mut t_release = t.clone();
+    t_release.config = release;
+
+    let graph = lower(&model, &[t.clone()], &debug)?;
+    let compile_args = |source: &str| {
+        graph.steps.iter().find_map(|step| match step {
+            BuildStep::Compile {
+                source: compiled,
+                invocation,
+                ..
+            } if compiled.ends_with(source.as_bytes()) => Some(
+                invocation
+                    .argv()
+                    .iter()
+                    .filter(|arg| arg.starts_with(b"-D"))
+                    .map(|arg| arg.to_string())
+                    .collect::<Vec<_>>(),
+            ),
+            _ => None,
+        })
+    };
+    assert_eq!(
+        compile_args("a.c"),
+        Some(vec!["-DOK=1".to_owned(), "-DW=a(b)".to_owned()])
+    );
+    assert_eq!(
+        compile_args("b.c"),
+        Some(vec![
+            "-DOK=1".to_owned(),
+            "-DW=a(b)".to_owned(),
+            "-DSRCOK".to_owned()
+        ])
+    );
+
+    let host = wefti_host::PureHost::new("/project".into(), "/usr/bin/cmake".into());
+    compile::dropped_define_warnings(&host, &[t, u, t_release]);
+    let stderr = host
+        .events()
+        .into_iter()
+        .filter(|event| event.stream == wefti_host::Stream::Stderr)
+        .flat_map(|event| event.bytes.to_vec())
+        .collect::<Vec<_>>();
+    let stderr = String::from_utf8(stderr)?;
+    assert!(stderr.starts_with(
+        "WARNING: Preprocessor definitions containing '#' may not be passed on the compiler command line because many compilers do not support it.\nCMake is dropping a preprocessor definition: TGT=x#y\nConsider defining the macro in a (configured) header file.\n\nWARNING: Function-style preprocessor definitions may not be passed on the compiler command line because many compilers do not support it.\nCMake is dropping a preprocessor definition: F(x)=x\nConsider defining the macro in a (configured) header file.\n\n"
+    ));
+    let dropped = stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("CMake is dropping a preprocessor definition: "))
+        .collect::<Vec<_>>();
+    let per_config = ["TGT=x#y", "F(x)=x", "SRCB=s#t", "TGT=x#y", "F(x)=x"];
+    let expected = [per_config.as_slice(), &per_config, &["U=#"]].concat();
+    assert_eq!(dropped, expected);
+    Ok(())
+}
+
+#[test]
+fn ipo_compile_options_apply_only_to_ipo_languages() -> TestResult {
+    let mut model = fixture("Darwin");
+    let config = ConfigId("Release".into());
+    let languages = [
+        ("C", "a.c"),
+        ("CXX", "b.cpp"),
+        ("OBJC", "c.m"),
+        ("OBJCXX", "d.mm"),
+    ];
+    for (language, _) in languages {
+        var(
+            &mut model,
+            &format!("CMAKE_{language}_COMPILE_OPTIONS_IPO"),
+            "-flto=thin",
+        );
+    }
+    let mut raw = raw_target("t", TargetKind::SharedLibrary);
+    raw.policies
+        .policies
+        .set(wefti_diag::PolicyId::new(69), wefti_diag::PolicyStatus::New)?;
+    raw.props
+        .set("INTERPROCEDURAL_OPTIMIZATION".into(), "TRUE".into());
+    let sources = languages.map(|(_, source)| source);
+    let target = resolve_target(&mut model, raw, &config, &sources)?;
+    let compiled = target
+        .compile_groups
+        .iter()
+        .map(|group| group.language.to_string())
+        .collect::<Vec<_>>();
+    assert_eq!(compiled, ["C", "CXX", "OBJC", "OBJCXX"]);
+    let graph = lower(&model, &[target], &config)?;
+    let mut ipo = Vec::new();
+    for step in &graph.steps {
+        if let BuildStep::Compile {
+            source, invocation, ..
+        } = step
+        {
+            let uses_ipo = invocation.argv().iter().any(|arg| arg == "-flto=thin");
+            ipo.push((
+                BString::from(Lexical::new(source).filename()).to_string(),
+                uses_ipo,
+            ));
+        }
+    }
+    let expected = [
+        ("a.c", true),
+        ("b.cpp", true),
+        ("c.m", false),
+        ("d.mm", false),
+    ]
+    .map(|(source, uses_ipo)| (source.to_owned(), uses_ipo));
+    assert_eq!(ipo, expected);
+    Ok(())
+}
+
+#[test]
+fn framework_copies_only_listed_files_that_are_target_sources() -> TestResult {
+    for generator in [
+        wefti_model::GeneratorKind::Ninja,
+        wefti_model::GeneratorKind::UnixMakefiles,
+    ] {
+        let mut model = fixture("Darwin");
+        model.generator = Some(generator);
+        let mut framework = raw_target("f", TargetKind::SharedLibrary);
+        for (key, value) in [
+            ("FRAMEWORK", "TRUE"),
+            ("PUBLIC_HEADER", "in.h;out.h"),
+            ("PRIVATE_HEADER", "pin.h;pout.h"),
+            ("RESOURCE", "r1.txt;r2.txt"),
+        ] {
+            framework.props.set(key.into(), value.into());
+        }
+        let sources = ["a.c", "in.h", "r1.txt", "pin.h"];
+        framework.sources.extend(sources.map(bt));
+        model.add_target(framework)?;
+        let host = wefti_host::PureHost::default();
+        for source in sources {
+            host.seed_file(std::path::Path::new(&format!("/project/{source}")), b"")?;
+        }
+        let result = crate::resolve(&model, &host, &[ConfigId("Release".into())])?;
+        let graph = result.graphs.first().ok_or("missing graph")?;
+        let mut copied = Vec::new();
+        for step in &graph.steps {
+            let BuildStep::Custom(step) = step else {
+                continue;
+            };
+            for invocation in &step.invocations {
+                let argv = invocation.argv().to_vec();
+                if let [_, flag, operation, _, output] = argv.as_slice()
+                    && flag == "-E"
+                    && operation.starts_with(b"copy")
+                    && !output.ends_with(b"/Info.plist")
+                {
+                    copied.push(output.to_string());
+                }
+            }
+        }
+        assert_eq!(
+            copied,
+            [
+                "f.framework/Versions/A/Headers/in.h",
+                "f.framework/Versions/A/PrivateHeaders/pin.h",
+                "f.framework/Versions/A/Resources/r1.txt",
+            ],
+            "{generator:?}"
+        );
+    }
+    Ok(())
+}

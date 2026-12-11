@@ -801,9 +801,6 @@ fn export_target<'a>(
         .transpose()?;
     let layout = crate::ide::bundle_kind(target);
     let darwin = crate::lower::is_darwin(model, target.dir);
-    if darwin && matches!(layout, crate::ide::BundleKind::Framework { .. }) {
-        exported.properties.insert("FRAMEWORK".into(), "1".into());
-    }
     for facts in resolved {
         let mut properties = IndexMap::new();
         for (key, path) in [
@@ -1017,10 +1014,28 @@ fn export_properties(
     target: &Target,
     exported: &mut ExportedTarget,
 ) -> Result<(), ResolveError> {
-    for key in [b"SPDX_LICENSE".as_slice(), b"SYMBOLIC"] {
+    for key in [
+        b"SPDX_LICENSE".as_slice(),
+        b"SYMBOLIC",
+        b"COMPATIBLE_INTERFACE_BOOL",
+        b"COMPATIBLE_INTERFACE_STRING",
+        b"COMPATIBLE_INTERFACE_NUMBER_MIN",
+        b"COMPATIBLE_INTERFACE_NUMBER_MAX",
+    ] {
         if let Some(value) = target.props.get(key) {
             exported.properties.insert(key.into(), value.clone());
         }
+    }
+    let bundle = match crate::ide::bundle_kind(target) {
+        crate::ide::BundleKind::App { .. } => Some("MACOSX_BUNDLE"),
+        crate::ide::BundleKind::Framework { .. } => Some("FRAMEWORK"),
+        crate::ide::BundleKind::Bundle { .. } => Some("BUNDLE"),
+        crate::ide::BundleKind::None => None,
+    };
+    if let Some(key) = bundle
+        && crate::lower::is_darwin(model, target.dir)
+    {
+        exported.properties.insert(key.into(), "1".into());
     }
     let Some(keys) = target.props.get(b"EXPORT_PROPERTIES") else {
         return Ok(());

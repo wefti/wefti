@@ -80,7 +80,8 @@ impl<'a> Flags<'a> {
     pub(super) fn ipo(&self, config: &ConfigId) -> bool {
         let property = b"INTERPROCEDURAL_OPTIMIZATION";
         let specific = [property.as_slice(), b"_", &config.0.to_ascii_uppercase()].concat();
-        self.target.policies.policies.get(PolicyId::new(69)) == PolicyStatus::New
+        matches!(self.language, b"C" | b"CXX" | b"CUDA" | b"Fortran")
+            && self.target.policies.policies.get(PolicyId::new(69)) == PolicyStatus::New
             && (!config.0.is_empty())
                 .then(|| self.target.props.get(&specific))
                 .flatten()

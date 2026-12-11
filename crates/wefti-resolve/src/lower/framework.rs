@@ -250,6 +250,7 @@ pub(super) fn prepare(
             step.byproducts.push(relative(&destination));
         }
     }
+    let sources = bundle_sources(model, target, resolved, inputs, app)?;
     if !app {
         for (property, directory) in [
             (b"PUBLIC_HEADER".as_slice(), b"Headers".as_slice()),
@@ -275,6 +276,9 @@ pub(super) fn prepare(
             }
             for value in list::split(values, list::Empty::Drop) {
                 let source = join(source_dir, &value);
+                if !sources.contains(&source) {
+                    continue;
+                }
                 let output = join(&dest, Lexical::new(&source).filename());
                 let source = relative(&source);
                 run("copy_if_different", &[source.clone(), relative(&output)]);
@@ -283,8 +287,7 @@ pub(super) fn prepare(
             }
         }
     }
-    for (source, location) in
-        collect_package_location_entries(model, target, resolved, inputs, app)?
+    for (source, location) in collect_package_location_entries(model, target, inputs, app, &sources)
     {
         let location = adjust_package_location(&location, desktop);
         let dest = join(content, location);
@@ -336,6 +339,7 @@ fn prepare_ninja(
     let mut content_entries: Vec<(BString, BString)> = Vec::new();
     let mut seen_copies = indexmap::IndexSet::<(BString, BString)>::new();
 
+    let sources = bundle_sources(model, target, resolved, inputs, paths.app)?;
     if !paths.app {
         for (property, directory) in [
             (b"PUBLIC_HEADER".as_slice(), b"Headers".as_slice()),
@@ -347,6 +351,9 @@ fn prepare_ninja(
             };
             for value in list::split(values, list::Empty::Drop) {
                 let source = join(source_dir, &value);
+                if !sources.contains(&source) {
+                    continue;
+                }
                 let loc = BString::from(directory);
                 if seen_copies.insert((source.clone(), loc.clone())) {
                     content_entries.push((source, loc));
@@ -355,7 +362,7 @@ fn prepare_ninja(
         }
     }
     for (source, location) in
-        collect_package_location_entries(model, target, resolved, inputs, paths.app)?
+        collect_package_location_entries(model, target, inputs, paths.app, &sources)
     {
         if seen_copies.insert((source.clone(), location.clone())) {
             content_entries.push((source, location));
@@ -480,34 +487,43 @@ fn prepare_ninja(
     })
 }
 
-fn collect_package_location_entries(
+fn bundle_sources(
     model: &ProjectModel,
     target: &Target,
     resolved: &ResolvedTarget,
     inputs: Option<&TargetInputs>,
     app: bool,
-) -> Result<Vec<(BString, BString)>, ResolveError> {
-    let directory = model.dir(target.dir);
-    let source_dir = &directory.source_dir;
-    let binary_dir = &directory.binary_dir;
-    let sources = if app {
-        inputs
+) -> Result<indexmap::IndexSet<BString>, ResolveError> {
+    if app {
+        return Ok(inputs
             .into_iter()
             .flat_map(|inputs| &inputs.sources)
             .cloned()
-            .collect()
-    } else {
-        let context = EvalContext {
-            config: resolved.config.clone(),
-            ..Default::default()
-        };
-        crate::usage::UsageResolver::new(model)
-            .collect_property(resolved.id, b"SOURCES", &context)?
-            .entries
-            .into_iter()
-            .map(|entry| join(source_dir, &entry.value))
-            .collect::<Vec<_>>()
+            .collect());
+    }
+    let source_dir = &model.dir(target.dir).source_dir;
+    let context = EvalContext {
+        config: resolved.config.clone(),
+        ..Default::default()
     };
+    Ok(crate::usage::UsageResolver::new(model)
+        .collect_property(resolved.id, b"SOURCES", &context)?
+        .entries
+        .into_iter()
+        .map(|entry| join(source_dir, &entry.value))
+        .collect())
+}
+
+fn collect_package_location_entries(
+    model: &ProjectModel,
+    target: &Target,
+    inputs: Option<&TargetInputs>,
+    app: bool,
+    sources: &indexmap::IndexSet<BString>,
+) -> Vec<(BString, BString)> {
+    let directory = model.dir(target.dir);
+    let source_dir = &directory.source_dir;
+    let binary_dir = &directory.binary_dir;
     let resources_list = target
         .props
         .get(b"RESOURCE")
@@ -528,18 +544,18 @@ fn collect_package_location_entries(
         .unwrap_or_default();
     let mut entries = Vec::new();
     for source in sources {
-        let location = if resources_list.contains(&source) {
+        let location = if resources_list.contains(source) {
             Some(b"Resources".as_slice())
         } else {
-            crate::sources::properties(directory, &source)
+            crate::sources::properties(directory, source)
                 .get(b"MACOSX_PACKAGE_LOCATION")
                 .map(|value| value.as_slice())
         };
         if let Some(location) = location {
-            entries.push((source, location.into()));
+            entries.push((source.clone(), location.into()));
         }
     }
-    Ok(entries)
+    entries
 }
 
 fn adjust_package_location(location: &[u8], desktop: bool) -> &[u8] {
