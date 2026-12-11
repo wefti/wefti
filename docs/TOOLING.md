@@ -113,7 +113,7 @@ The unified `wefti.lock` file uses the `wefti.lock.v1` schema. It records depend
 
 `wefti test [<dir>]` runs tests from a configured build and shows live progress on a terminal. It shows output from failed tests by default (`--output-on-failure`). Use `-V` or `--verbose` for output from all tests. The `ctest` alias continues to use CTest compatibility mode. `wefti ctest` and `wefti cpack` run the bundled CTest and CPack drivers. They take the options of `ctest` and `cpack`.
 
-By default, it uses the `build` subdirectory if it contains `CTestTestfile.cmake` or `CMakeCache.txt`. Otherwise, it uses the current directory.
+By default, it uses the `build` subdirectory if it contains `CTestTestfile.cmake` or `CMakeCache.txt`. Otherwise, it uses the current directory. If the test directory has no `CTestTestfile.cmake`, the command fails with exit code 1.
 
 ```sh
 wefti test build -j 4

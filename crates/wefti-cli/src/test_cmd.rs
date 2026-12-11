@@ -179,6 +179,18 @@ pub(crate) fn run(argv0: Option<&BString>, args: &[BString], host: Arc<dyn Host>
         }
     };
     let dir = options.directory(host.as_ref());
+    // `ctest --test-dir` reports success with no tests. A missing test file usually
+    // means the wrong directory or no enable_testing(), so a CI gate must fail.
+    if !is_file(host.as_ref(), &dir.join("CTestTestfile.cmake")) {
+        error(
+            host.as_ref(),
+            format_args!(
+                "{} has no CTestTestfile.cmake. Configure the project with enable_testing(), or give the build directory.",
+                dir.display()
+            ),
+        );
+        return 1;
+    }
     if let Some(code) = failure_history_exit(&options, &dir, host.as_ref()) {
         return code;
     }
@@ -323,6 +335,28 @@ mod tests {
         }
         assert_eq!(run(None, &argv(&["--help"]), host.clone()), 0);
         assert_eq!(host.stream_bytes(Stream::Stdout), HELP);
+    }
+
+    #[test]
+    fn a_directory_without_a_test_file_fails() -> Result<(), Box<dyn Error>> {
+        let host = Arc::new(PureHost::default());
+        for args in [&[][..], &["--failed"], &["--watch"], &["out"]] {
+            assert_eq!(run(None, &argv(args), host.clone()), 1, "{args:?}");
+        }
+        let stderr = host.stream_bytes(Stream::Stderr).to_string();
+        assert!(
+            stderr.contains("wefti test: /work has no CTestTestfile.cmake."),
+            "{stderr}"
+        );
+        assert!(
+            stderr.contains("wefti test: /work/out has no CTestTestfile.cmake."),
+            "{stderr}"
+        );
+        assert!(host.stream_bytes(Stream::Stdout).is_empty());
+
+        host.seed_file(Path::new("/work/out/CTestTestfile.cmake"), b"")?;
+        assert_eq!(run(None, &argv(&["out"]), host.clone()), 0);
+        Ok(())
     }
 
     #[test]
