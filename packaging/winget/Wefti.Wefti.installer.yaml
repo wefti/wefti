@@ -3,29 +3,29 @@
 # yaml-language-server: $schema=https://aka.ms/winget-manifest.installer.1.9.0.schema.json
 
 PackageIdentifier: Wefti.Wefti
-PackageVersion: 0.3.1
+PackageVersion: 0.4.0
 InstallerType: zip
 NestedInstallerType: portable
 Installers:
   - Architecture: x64
-    InstallerUrl: https://github.com/wefti/wefti/releases/download/v0.3.1/wefti-0.3.1-x86_64-pc-windows-msvc.zip
-    InstallerSha256: EBF24552FB029C6AAEBDFEE5596038044EDFF5A62665E9BA71F48584454E99AB
+    InstallerUrl: https://github.com/wefti/wefti/releases/download/v0.4.0/wefti-0.4.0-x86_64-pc-windows-msvc.zip
+    InstallerSha256: 85BBA309A0E245EF070871AB3F1FCA260C9DB3ADCC7FE119EAEF7EDFDD033C47
     NestedInstallerFiles:
-      - RelativeFilePath: wefti-0.3.1-x86_64-pc-windows-msvc\bin\wefti.exe
+      - RelativeFilePath: wefti-0.4.0-x86_64-pc-windows-msvc\bin\wefti.exe
         PortableCommandAlias: wefti
-      - RelativeFilePath: wefti-0.3.1-x86_64-pc-windows-msvc\bin\wefti-lsp.exe
+      - RelativeFilePath: wefti-0.4.0-x86_64-pc-windows-msvc\bin\wefti-lsp.exe
         PortableCommandAlias: wefti-lsp
-      - RelativeFilePath: wefti-0.3.1-x86_64-pc-windows-msvc\bin\wefti-verify.exe
+      - RelativeFilePath: wefti-0.4.0-x86_64-pc-windows-msvc\bin\wefti-verify.exe
         PortableCommandAlias: wefti-verify
   - Architecture: arm64
-    InstallerUrl: https://github.com/wefti/wefti/releases/download/v0.3.1/wefti-0.3.1-aarch64-pc-windows-msvc.zip
-    InstallerSha256: 399409657CD9AC407DFE2C495FC984C76A6BC3973BCF28394379EDA312BEE5C8
+    InstallerUrl: https://github.com/wefti/wefti/releases/download/v0.4.0/wefti-0.4.0-aarch64-pc-windows-msvc.zip
+    InstallerSha256: 2352BF9DA21EC5EDFFF32B4A93CD2033DE2DC57543E4D0B134B886AA72252B86
     NestedInstallerFiles:
-      - RelativeFilePath: wefti-0.3.1-aarch64-pc-windows-msvc\bin\wefti.exe
+      - RelativeFilePath: wefti-0.4.0-aarch64-pc-windows-msvc\bin\wefti.exe
         PortableCommandAlias: wefti
-      - RelativeFilePath: wefti-0.3.1-aarch64-pc-windows-msvc\bin\wefti-lsp.exe
+      - RelativeFilePath: wefti-0.4.0-aarch64-pc-windows-msvc\bin\wefti-lsp.exe
         PortableCommandAlias: wefti-lsp
-      - RelativeFilePath: wefti-0.3.1-aarch64-pc-windows-msvc\bin\wefti-verify.exe
+      - RelativeFilePath: wefti-0.4.0-aarch64-pc-windows-msvc\bin\wefti-verify.exe
         PortableCommandAlias: wefti-verify
 ManifestType: installer
 ManifestVersion: 1.9.0

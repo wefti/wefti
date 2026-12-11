@@ -509,6 +509,35 @@ class GenerateManifestsTests(unittest.TestCase):
         )
         self.assertEqual(code, 0, msg=stderr)
 
+    def test_checked_in_manifests_name_the_latest_release_tag(self) -> None:
+        tags = subprocess.run(
+            ["git", "-C", str(ROOT), "tag", "--merged", "HEAD", "--list", "v*"],
+            check=False,
+            capture_output=True,
+            text=True,
+            timeout=15,
+        ).stdout.split()
+        releases = [tuple(map(int, tag[1:].split("."))) for tag in tags if re.fullmatch(r"v\d+\.\d+\.\d+", tag)]
+        if not releases:
+            self.skipTest("No release tag is reachable from HEAD.")
+        latest = ".".join(map(str, max(releases)))
+        patterns = {
+            "homebrew/wefti.rb": r'^  version "([^"]+)"$',
+            "scoop/wefti.json": r'^  "version": "([^"]+)",$',
+            "winget/Wefti.Wefti.yaml": r"^PackageVersion: (\S+)$",
+            "aur/PKGBUILD": r"^pkgver=(\S+)$",
+        }
+        for manifest, pattern in patterns.items():
+            with self.subTest(manifest=manifest):
+                text = (PACKAGING_DIR / manifest).read_text(encoding="utf-8")
+                match = re.search(pattern, text, re.MULTILINE)
+                self.assertIsNotNone(match)
+                self.assertEqual(
+                    match[1],
+                    latest,
+                    msg=f"Run scripts/generate-manifests.py and update packaging/aur/PKGBUILD for v{latest}.",
+                )
+
     def test_manifest_descriptions_and_tags_help_package_search(self) -> None:
         rendered = gen.render_all(SAMPLE_VERSION, six_target_hashes(SAMPLE_VERSION))
         formula = rendered[Path("homebrew/wefti.rb")]
