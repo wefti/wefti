@@ -33,6 +33,8 @@ pub enum CompletionState {
         project_denial_sites: Vec<(BString, u32)>,
         /// Whether the evaluator stopped because the caller cancelled it.
         cancelled: bool,
+        /// Whether configure stopped before it reached the end of the project.
+        stopped: bool,
     },
 }
 
@@ -59,13 +61,14 @@ impl CompletionState {
             module_denials,
             project_denial_sites,
             cancelled,
+            stopped,
             ..
         } = self
         else {
             return false;
         };
         let total = denied_processes.len().saturating_add(*omitted_denials);
-        if *cancelled || total == 0 {
+        if *cancelled || *stopped || total == 0 {
             return true;
         }
         if total <= *module_denials {
@@ -200,9 +203,49 @@ pub struct ConfigureResult {
     pub overlay_diff: Option<OverlayDiff>,
     /// Source-site information and resolved values collected by the session.
     pub facts: EvaluationFacts,
+    /// CMake path of the module library root that the session ran with.
+    ///
+    /// A denied subprocess request whose call site is under this root, such as
+    /// the `brew --prefix` probe of `Platform/Darwin.cmake`, does not make the
+    /// result provisional.
+    pub module_root: Option<BString>,
 }
 
 impl ConfigureResult {
+    /// Return whether values that project code reads can differ from a full configure.
+    ///
+    /// See [`CompletionState::provisional_outside`], with [`Self::module_root`] as the
+    /// module root.
+    #[must_use]
+    pub fn is_provisional(&self) -> bool {
+        self.completion
+            .provisional_outside(self.module_root.as_deref().map(Vec::as_slice))
+    }
+
+    /// Get the recorded call sites of denied subprocess requests outside
+    /// [`Self::module_root`], as CMake paths with 1-based lines.
+    ///
+    /// The sites are empty for a complete result. Without a module root, every
+    /// recorded site is outside it.
+    pub fn denial_sites_outside_modules(&self) -> impl Iterator<Item = (&[u8], u32)> {
+        let root = self
+            .module_root
+            .as_deref()
+            .map(Vec::as_slice)
+            .filter(|root| !root.is_empty());
+        let sites = match &self.completion {
+            CompletionState::Partial {
+                project_denial_sites,
+                ..
+            } => project_denial_sites.as_slice(),
+            CompletionState::Complete => &[],
+        };
+        sites
+            .iter()
+            .filter(move |(file, _)| root.is_none_or(|root| !under(file, root)))
+            .map(|(file, line)| (file.as_slice(), *line))
+    }
+
     pub(crate) fn cache_location(&self, name: &[u8], value: &[u8]) -> Option<SourceLocation> {
         self.facts
             .cache_sites
@@ -228,7 +271,7 @@ impl ConfigureResult {
                 .and_then(|result| result.chains.as_deref()),
             self.var_ledger.as_ref(),
             &self.facts,
-            self.completion.is_partial(),
+            self.is_provisional(),
         ));
     }
 }
@@ -270,6 +313,7 @@ mod completion_tests {
             module_denials,
             project_denial_sites: sites.iter().map(|site| (BString::from(*site), 1)).collect(),
             cancelled,
+            stopped: false,
         }
     }
 
@@ -293,5 +337,17 @@ mod completion_tests {
         assert!(!partial(&[], 3, false).provisional_outside(root));
         assert!(partial(&["/share/cmake/Modules/X.cmake"], 0, true).provisional_outside(root));
         assert!(partial(&["/share/cmake/Modules/X.cmake"], 0, false).provisional_outside(None));
+    }
+
+    #[test]
+    fn an_early_stop_is_provisional_even_after_module_denials() {
+        let root = Some(b"/share/cmake".as_slice());
+        let darwin = "/share/cmake/Modules/Platform/Darwin.cmake";
+        let mut state = partial(&[darwin, darwin, darwin], 0, false);
+        assert!(!state.provisional_outside(root));
+        if let CompletionState::Partial { stopped, .. } = &mut state {
+            *stopped = true;
+        }
+        assert!(state.provisional_outside(root));
     }
 }

@@ -119,8 +119,14 @@ impl RpcMessage {
             },
         )
         .map_err(|_| Self::error(RequestId::Null, -32700, "Invalid JSON body."))?;
-        Self::from_json(&value)
-            .ok_or_else(|| Self::error(RequestId::Null, -32600, "Invalid JSON-RPC message."))
+        Self::from_json(&value).ok_or_else(|| {
+            // JSON-RPC 2.0 answers an invalid request with its id when the id can be read.
+            let id = get(&value, "method")
+                .and(get(&value, "id"))
+                .and_then(RequestId::parse)
+                .unwrap_or(RequestId::Null);
+            Self::error(id, -32600, "Invalid JSON-RPC message.")
+        })
     }
 
     fn from_json(value: &Value) -> Option<Self> {

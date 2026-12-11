@@ -498,6 +498,10 @@ fn code_lenses_open_the_recorded_package_and_explain_the_target() {
         object(&[
             ("rootUri", Value::string(root_uri())),
             ("capabilities", capabilities),
+            (
+                "initializationOptions",
+                object(&[("explainTargetCommand", Value::Bool(true))]),
+            ),
         ]),
     )
     .unwrap();
@@ -640,4 +644,22 @@ fn code_lenses_open_the_recorded_package_and_explain_the_target() {
         array(&request(&mut server, "textDocument/codeLens", params).unwrap()).len(),
         1
     );
+}
+
+#[test]
+fn a_client_without_the_explain_command_gets_no_target_lens() {
+    let host = host();
+    let mut server = initialized(&host);
+    let uri = file_uri("CMakeLists.txt");
+    let _ = open(&mut server, &uri, "add_library(core INTERFACE)\n");
+    let lenses = request(
+        &mut server,
+        "textDocument/codeLens",
+        object(&[(
+            "textDocument",
+            object(&[("uri", Value::string(uri.as_str()))]),
+        )]),
+    )
+    .unwrap();
+    assert!(array(&lenses).is_empty(), "{lenses:?}");
 }

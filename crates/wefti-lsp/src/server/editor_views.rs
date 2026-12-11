@@ -53,6 +53,16 @@ impl Server<'_> {
         Some((root, build))
     }
 
+    pub(super) fn build_directory(&self, params: &Value) -> Result<Value, (i64, &'static str)> {
+        let uri = get(params, "uri").and_then(string).ok_or(INVALID_PARAMS)?;
+        Ok(self.build_paths(uri).map_or(Value::Null, |(_, build)| {
+            object([(
+                "buildDirectory",
+                Value::string(build.to_string_lossy().into_owned()),
+            )])
+        }))
+    }
+
     /// Get the package trace paths for projects with open documents.
     pub fn package_trace_watch_paths(&self) -> Vec<PathBuf> {
         if !self.lens_refresh {
@@ -78,7 +88,11 @@ impl Server<'_> {
         let Some(doc) = self.documents.get(uri).and_then(OpenDocument::current) else {
             return Ok(Value::Array(Vec::new()));
         };
-        let targets = self.target_declarations(uri, doc);
+        let targets = if self.explain_lens {
+            self.target_declarations(uri, doc)
+        } else {
+            BTreeMap::new()
+        };
         let trace = doc
             .commands
             .iter()

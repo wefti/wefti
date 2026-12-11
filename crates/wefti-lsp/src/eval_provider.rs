@@ -13,7 +13,7 @@ mod queries;
 mod tests;
 
 use std::{
-    collections::{BTreeMap, BTreeSet},
+    collections::{BTreeMap, BTreeSet, btree_map::Entry},
     path::{Component, Path, PathBuf},
     sync::{Arc, Mutex},
     time::Duration,
@@ -168,6 +168,28 @@ impl InputReads {
             self.bytes += bytes.len();
         }
     }
+
+    /// Key each read by its buffer path. A read through a symbolic link, such
+    /// as `/var` on macOS, then matches the open document of the target file.
+    fn canonical(self, host: &dyn Host) -> Self {
+        let mut files = BTreeMap::new();
+        for (path, bytes) in self.files {
+            match files.entry(buffer_path(host, &path)) {
+                Entry::Vacant(entry) => {
+                    entry.insert(bytes);
+                }
+                Entry::Occupied(mut entry) => {
+                    if *entry.get() != bytes {
+                        entry.insert(None);
+                    }
+                }
+            }
+        }
+        Self {
+            files,
+            bytes: self.bytes,
+        }
+    }
 }
 
 #[derive(Default)]
@@ -222,7 +244,7 @@ impl Snapshot {
             result,
             paths,
             inputs,
-            reads,
+            reads: reads.canonical(host),
             disk,
         }
     }
@@ -239,12 +261,20 @@ impl Snapshot {
         self.disk.complete() && std::ptr::eq(self.inputs.as_ref(), buffers)
     }
 
-    fn matches(&self, path: &Path, bytes: &[u8]) -> bool {
+    fn matches(&self, host: &dyn Host, path: &Path, bytes: &[u8]) -> bool {
         self.reads
             .files
-            .get(path)
+            .get(&buffer_path(host, path))
             .and_then(Option::as_deref)
             .is_some_and(|evaluated| evaluated == bytes)
+    }
+
+    /// Return whether the configure read `path` with other bytes than `bytes`.
+    fn read_other(&self, host: &dyn Host, path: &Path, bytes: &[u8]) -> bool {
+        self.reads
+            .files
+            .get(&buffer_path(host, path))
+            .is_some_and(|evaluated| evaluated.as_deref() != Some(bytes))
     }
 }
 
@@ -643,6 +673,7 @@ impl SnapshotProvider {
             module_denials: 0,
             project_denial_sites: Vec::new(),
             cancelled: false,
+            stopped: true,
         };
         let reads = Arc::new(Mutex::new(InputReads::default()));
         let recorded = Arc::clone(&reads);

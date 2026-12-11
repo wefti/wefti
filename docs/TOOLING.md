@@ -466,7 +466,7 @@ Run `wefti-lsp` or `wefti lsp`. It talks to your editor over standard input and 
 - **Completion.** Inside `find_package()`, the server lists the config packages that it finds in `CMAKE_PREFIX_PATH`, in the `*_DIR` and prefix entries of `CMakeCache.txt`, in `PATH`, and in the usual install directories, together with the `Find` modules that ship with CMake. Inside `target_link_libraries()`, it lists the targets of the evaluated project and the targets that `add_library()` and `add_executable()` declare in your workspace, with their type, and it leaves out the target that you are editing. In `CMakePresets.json` and `CMakeUserPresets.json`, it completes the keys of each preset kind for the `version` of the file, the preset names for `inherits`, `configurePreset`, and workflow steps, and macros such as `${sourceDir}` and `$env{`.
 - **Evaluated inlay hints.** Inline labels show the value of `${VAR}` references, the effective link visibility for plain `target_link_libraries()` calls, and the policy version range from `cmake_minimum_required()`.
 - **Dependency definitions.** Go to Definition can open imported target declarations, sources under the selected build's `_deps` directory for `FetchContent`, and bundled CMake modules.
-- **Code lenses.** An **Explain target** action appears above target declarations. A `find_package()` lens shows the version and file from the saved configure trace and opens the selected file.
+- **Code lenses.** An **Explain target** action appears above target declarations when the client sends `explainTargetCommand: true` in `initializationOptions`. The VS Code extension sends it, because it runs the `wefti.explain` command of the lens. A `find_package()` lens shows the version and file from the saved configure trace and opens the selected file.
 - **Lint diagnostics and quick fixes.** All 12 `wefti lint` rules. Each automatic fix is a `quickfix` code action, and `safe` fixes are marked as the preferred action.
 - **Evaluated hover.** Hover shows the evaluated value of a variable or cache variable. On a target, hover lists the resolved usage requirements, with a note for each entry that tells where it comes from (direct or through a transitive link).
 - **Dead-branch dimming.** Hint diagnostics with the code `inactive-branch` and `DiagnosticTag.Unnecessary`, and the `inactive` semantic token modifier, dim `if()` branches that did not run in the current configuration.
@@ -505,7 +505,7 @@ Turn off other CMake language extensions in the same workspace, so you do not se
 
 ## Neovim
 
-The supplied `wefti.lua` configuration uses an `on_attach` hook to enable inlay hints in CMake buffers when the server supports them. Use the Neovim client to refresh code lenses. The **Explain target** action needs a client command handler. See the [Neovim setup](../editors/neovim/README.md).
+The supplied `wefti.lua` configuration uses an `on_attach` hook to enable inlay hints in CMake buffers when the server supports them. Use the Neovim client to refresh code lenses. The server sends the **Explain target** lens only to a client that sends `explainTargetCommand: true` and handles the `wefti.explain` command. See the [Neovim setup](../editors/neovim/README.md).
 
 ## CI and pre-commit
 

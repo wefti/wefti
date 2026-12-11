@@ -866,7 +866,8 @@ impl<'a> Query<'a> {
                     .source(id)
                     .is_some_and(|source| source.path == site.path);
         }
-        self.snapshot.matches(&to_native(&site.path), text)
+        self.snapshot
+            .matches(self.host, &to_native(&site.path), text)
     }
 
     fn on_path_argument(&self) -> bool {
@@ -1168,7 +1169,7 @@ impl<'a> Query<'a> {
             disk = read_file(self.host, &path).ok()?;
             &disk
         };
-        if self.snapshot.reads.files.contains_key(&path) && !self.snapshot.matches(&path, text) {
+        if self.snapshot.read_other(self.host, &path, text) {
             return None;
         }
         Some(buffer.map_or_else(|| uri::file(&path), |buffer| buffer.uri.clone()))
@@ -1198,7 +1199,7 @@ impl<'a> Query<'a> {
             {
                 return None;
             }
-        } else if !self.snapshot.matches(&path, text.as_bytes()) {
+        } else if !self.snapshot.matches(self.host, &path, text.as_bytes()) {
             return None;
         }
         let offsets = site

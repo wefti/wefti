@@ -383,6 +383,7 @@ impl Document {
             | MessageKind::InternalError
             | MessageKind::AuthorError
             | MessageKind::DeprecationError => 1,
+            MessageKind::Log => 3,
             _ => 2,
         };
         let mut fields = vec![

@@ -1,3 +1,5 @@
+use std::{collections::BTreeSet, path::Path};
+
 use wefti_api::{
     CallableDefinition, CompletionState, ConfigureResult, ExplainEntry, ExplainQuery,
     ExplainReport, ExplainRoots, ExplainTarget, PreviousValue, SourceLocation, TargetDefinition,
@@ -28,8 +30,10 @@ const DENIED_HINT: &str =
 impl EvalSemanticProvider {
     /// Get the current configure diagnostics for a file URI.
     ///
-    /// If the session denied a process request, add one information item to the
-    /// top-level CMakeLists.txt. Diagnostics from a previous edit are omitted.
+    /// Add one information item at each line of the file where project code asked
+    /// for a process that the session denied. When the result is provisional and no
+    /// such line is known, add the item at line 1 of the top-level `CMakeLists.txt`.
+    /// Diagnostics from a previous edit are omitted.
     #[must_use]
     pub fn diagnostics(&self, document_uri: &str) -> Vec<Value> {
         self.diagnostics_reply(document_uri)
@@ -62,14 +66,11 @@ impl EvalSemanticProvider {
             &self.snapshots.project_root().join("CMakeLists.txt"),
         );
         let result = &snapshot.result;
-        let mut items = Vec::new();
-        if path == root
-            && matches!(&result.completion, CompletionState::Partial {
-                denied_processes, omitted_denials, ..
-            } if !denied_processes.is_empty() || *omitted_denials > 0)
-        {
-            items.push(diagnostic(0, 3, DENIED_HINT));
-        }
+        let mut items: Vec<_> = self
+            .denied_lines(result, &path, &root)
+            .into_iter()
+            .map(|line| diagnostic(line.saturating_sub(1) as usize, 3, DENIED_HINT))
+            .collect();
         for entry in &result.diagnostics {
             let site = match &entry.location {
                 Location::FileLine { file, line } => Some((file.as_ref(), *line)),
@@ -86,9 +87,9 @@ impl EvalSemanticProvider {
                 let matches = buffers.by_uri.get(document_uri).map_or_else(
                     || {
                         read_file(self.host(), &file)
-                            .is_ok_and(|text| snapshot.matches(&file, &text))
+                            .is_ok_and(|text| snapshot.matches(self.host(), &file, &text))
                     },
-                    |buffer| snapshot.matches(&file, buffer.document.text.as_bytes()),
+                    |buffer| snapshot.matches(self.host(), &file, buffer.document.text.as_bytes()),
                 );
                 if !matches {
                     continue;
@@ -120,6 +121,28 @@ impl EvalSemanticProvider {
             }
         }
         items
+    }
+
+    fn denied_lines(&self, result: &ConfigureResult, path: &Path, root: &Path) -> BTreeSet<u32> {
+        if !matches!(&result.completion, CompletionState::Partial {
+            denied_processes, omitted_denials, ..
+        } if !denied_processes.is_empty() || *omitted_denials > 0)
+        {
+            return BTreeSet::new();
+        }
+        let sites: Vec<_> = result.denial_sites_outside_modules().collect();
+        if sites.is_empty() {
+            let unlocated = result.is_provisional() && path == root;
+            return unlocated.then_some(1).into_iter().collect();
+        }
+        sites
+            .into_iter()
+            .filter(|(file, _)| {
+                let file = self.snapshots.project_root().join(to_native(file));
+                buffer_path(self.host(), &file) == path
+            })
+            .map(|(_, line)| line.max(1))
+            .collect()
     }
 }
 
@@ -628,27 +651,29 @@ impl EvalSemanticProvider {
                     &self.snapshots.project_root().join("CMakeLists.txt"),
                 );
                 let result = &snapshot.result;
-                let mut diagnostics = Vec::new();
+                let mut diagnostics: Vec<_> = self
+                    .denied_lines(result, &open.path, &root)
+                    .into_iter()
+                    .map(|line| {
+                        crate::SemanticDiagnostic::new(
+                            wefti_diag::Diagnostic {
+                                kind: MessageKind::Log,
+                                effect: wefti_diag::Effect::None,
+                                category: None,
+                                policy: None,
+                                location: Location::FileLine {
+                                    file: std::sync::Arc::from(b"".as_slice()),
+                                    line,
+                                },
+                                body: DENIED_HINT.into(),
+                                annotations: None,
+                            },
+                            fallback,
+                            Default::default(),
+                        )
+                    })
+                    .collect();
                 let mut actions = Vec::new();
-                if open.path == root
-                    && matches!(&result.completion, CompletionState::Partial {
-                    denied_processes, omitted_denials, ..
-                } if !denied_processes.is_empty() || *omitted_denials > 0)
-                {
-                    diagnostics.push(crate::SemanticDiagnostic::new(
-                        wefti_diag::Diagnostic {
-                            kind: MessageKind::Log,
-                            effect: wefti_diag::Effect::None,
-                            category: None,
-                            policy: None,
-                            location: Location::None,
-                            body: DENIED_HINT.into(),
-                            annotations: None,
-                        },
-                        fallback,
-                        Default::default(),
-                    ));
-                }
                 for entry in &result.diagnostics {
                     if let Some(item) =
                         typed_diagnostic(self, entry, snapshot, buffers, open, &root, fallback)
@@ -689,7 +714,7 @@ fn typed_diagnostic(
     if let Some(file) = file.filter(|file| !file.is_empty()) {
         let path = provider.snapshots.project_root().join(to_native(file));
         if buffer_path(provider.host(), &path) != open.path
-            || !snapshot.matches(&path, open.document.text.as_bytes())
+            || !snapshot.matches(provider.host(), &path, open.document.text.as_bytes())
         {
             return None;
         }

@@ -312,6 +312,7 @@ fn partial(cancelled: bool) -> CompletionState {
         module_denials: 0,
         project_denial_sites: Vec::new(),
         cancelled,
+        stopped: true,
     }
 }
 

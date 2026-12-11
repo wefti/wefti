@@ -1343,6 +1343,30 @@ fn inlay_ranges_are_validated_in_the_negotiated_encoding() {
         let emoji_end = if utf8 { 13 } else { 11 };
         assert!(array(&result(server.handle(call(9, emoji_end)))).is_empty());
         assert!(array(&result(server.handle(call(9, 500)))).is_empty());
+        let past_end = RpcMessage::request(
+            RequestId::Int(3),
+            "textDocument/inlayHint",
+            object(&[
+                ("textDocument", object(&[("uri", Value::string(URI))])),
+                (
+                    "range",
+                    object(&[
+                        (
+                            "start",
+                            object(&[("line", Value::Int(0)), ("character", Value::Int(0))]),
+                        ),
+                        (
+                            "end",
+                            object(&[("line", Value::Int(2)), ("character", Value::Int(0))]),
+                        ),
+                    ]),
+                ),
+            ]),
+        );
+        assert!(
+            array(&result(server.handle(past_end))).is_empty(),
+            "an end one line past the end of the file selects the whole file"
+        );
         for (start, end) in [(10, emoji_end), (emoji_end, 9)] {
             assert!(matches!(
                 server.handle(call(start, end)).as_slice(),
