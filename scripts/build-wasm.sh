@@ -9,8 +9,8 @@ if [[ -x "$WEFTI_ORACLE_DIR/binaryen/bin/wasm-opt" ]]; then
     export PATH="$WEFTI_ORACLE_DIR/binaryen/bin:$PATH"
 fi
 export CARGO_INCREMENTAL=0
-export CARGO_BUILD_JOBS=2
-export RUST_TEST_THREADS=3
+export CARGO_BUILD_JOBS="${CARGO_BUILD_JOBS:-2}"
+export RUST_TEST_THREADS="${RUST_TEST_THREADS:-3}"
 export SOURCE_DATE_EPOCH=0
 
 root="$(pwd -P)"
