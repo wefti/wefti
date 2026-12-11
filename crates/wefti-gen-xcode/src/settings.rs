@@ -250,7 +250,7 @@ fn project_defaults(model: &ProjectModel, root: DirId, bin: &Path, config: &str)
         ("SDKROOT", sdk.clone().into()),
         (
             "SYMROOT",
-            bin.join("build").to_string_lossy().into_owned().into(),
+            from_native_cmake(&bin.join("build")).to_string().into(),
         ),
     ]);
     if !archs.is_empty() {
