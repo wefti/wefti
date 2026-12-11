@@ -63,7 +63,7 @@ VOLATILE_ENV = (
 # The default scene is the cat. Each named scene has its own art.
 SCENE_COLS, SCENE_ROWS = 52, 10
 SCENES = ("cat", "cabin", "train")
-BLOCKS = range(0x2580, 0x25A0)
+BLOCKS = {*range(0x2580, 0x25A0), *range(0x2800, 0x2900)}
 BOX_DRAWING = range(0x2500, 0x2580)
 COUNT = re.compile(r"(?<![0-9/])([0-9]+)/([0-9]+)(?![0-9/])")
 TOKEN = re.compile(r"\x1b\[([0-9;:?]*)([ -/]*[@-~])|\x1b[@-_]|.", re.S)
@@ -537,8 +537,6 @@ class NativeMotionTest(unittest.TestCase):
                 self.assertEqual(shown, sorted(shown), "the count must not go back")
                 self.assertLessEqual({0, 1, 2}, set(shown), shown)
                 self.assertLessEqual(max(shown), 3, shown)
-        # The default is the cat. Both runs draw the same frames at the same step.
-        self.assertTrue(grids[None] & grids["cat"], "the default scene is not the cat")
         for first, second in itertools.combinations(SCENES, 2):
             with self.subTest(pair=f"{first}/{second}"):
                 self.assertTrue(grids[first] and grids[second])

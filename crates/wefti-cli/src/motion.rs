@@ -14,9 +14,10 @@ mod generated_art;
 mod kitten;
 mod pixels;
 mod scenery;
+mod train;
 
 const GRACE: Duration = Duration::from_millis(150);
-pub(crate) const TICK: Duration = Duration::from_millis(80);
+pub(crate) const TICK: Duration = Duration::from_millis(100);
 const STDERR: Stream = Stream::Stderr;
 
 pub(crate) struct Build(Mutex<Scene>);

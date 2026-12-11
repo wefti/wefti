@@ -6,7 +6,7 @@ use wefti_host::Host;
 
 use super::canvas::Canvas;
 use super::generated_art::{self as art, PERCH, Role, TINY};
-use super::{TICK, kitten, pixels, scenery, setting};
+use super::{TICK, kitten, pixels, scenery, setting, train};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
 enum Art {
@@ -145,7 +145,11 @@ impl Style {
         } else {
             (Tone::Pass, "done")
         };
-        let icon = self.art.compact(0, Some(failed));
+        let icon = if matches!(self.art, Art::Weaver | Art::Perch) && !failed && !self.ascii {
+            "=(^)> ✦"
+        } else {
+            self.art.compact(0, Some(failed))
+        };
         let result = format!("{task} {status}  {done}/{total}");
         let line = if icon.len() + 2 + result.len() <= width {
             format!("{icon}  {result}")
@@ -264,35 +268,38 @@ impl Frame<'_> {
         if style.ascii {
             return self.tiny(style);
         }
+        let rows = pixels::ROWS + if self.side_width().is_some() { 0 } else { 3 };
         match style.art {
             Art::Weaver if self.width >= 74 && self.height >= 14 => self.weaver(style),
             Art::Weaver | Art::Perch => self.perch(style),
-            _ if self.width >= pixels::WIDTH && self.height >= pixels::ROWS + 3 => {
-                self.picture(style)
-            }
+            _ if self.width >= pixels::WIDTH && self.height >= rows => self.picture(style),
             _ => self.tiny(style),
         }
     }
 
+    fn side_width(&self) -> Option<usize> {
+        let width = self.width.saturating_sub(pixels::WIDTH + 3);
+        (width >= 24).then_some(width)
+    }
+
     fn picture(&self, style: &Style) -> Vec<String> {
         let mut canvas = pixels::Pixels::new();
-        let tick = ((self.elapsed.as_millis() / 100) % 3600) as i32;
+        let tick = i32::try_from(self.step()).unwrap_or(i32::MAX);
         let progress = self.scaled(100) as i32;
         let ending = self.ending.map(|(failed, _)| failed);
         match style.art {
             Art::Cat => kitten::draw(&mut canvas, tick, self.ending),
             Art::Cabin => scenery::cabin(&mut canvas, tick, progress, ending),
-            Art::Train => scenery::train(&mut canvas, tick, progress, ending),
+            Art::Train => train::draw(&mut canvas, tick, progress, ending),
             Art::Weaver | Art::Perch => return self.perch(style),
         }
         let mut rows = canvas.lines(style);
-        let width = self.width.saturating_sub(pixels::WIDTH + 3);
         let detail = |w| match ending {
             Some(true) => style.paint(Tone::Fail, "Failed"),
             Some(false) => style.paint(Tone::Pass, "Done  ✦"),
             None => style.paint(Tone::Muted, &self.detail(w)),
         };
-        if width >= 24 {
+        if let Some(width) = self.side_width() {
             for (i, row) in rows.iter_mut().enumerate() {
                 let text = match i {
                     2 => self.header(style, width),
@@ -627,6 +634,35 @@ mod tests {
             }
         }
         assert_eq!(fit("RUN  混合", 8), "RUN  混");
+    }
+
+    #[test]
+    fn full_scenes_fit_next_to_or_above_the_status() {
+        let host = wefti_host::PureHost::default();
+        host.env_set(b"LANG", Some(b"en_US.UTF-8"));
+        host.env_set(b"NO_COLOR", Some(b"1"));
+        for name in ["cat", "cabin", "train"] {
+            host.env_set(b"WEFTI_PROGRESS", Some(name.as_bytes()));
+            let style = Style::new(&host);
+            for (width, height, lines) in [(79, 10, 10), (78, 12, 4), (52, 13, 13), (51, 13, 4)] {
+                let rows = frame(width, height, 4, 3).render(&style);
+                assert_eq!(rows.len(), lines);
+                assert!(rows.iter().all(|row| !row.contains('\x1b')));
+            }
+            let mut f = frame(79, 10, 4, 3);
+            f.elapsed = Duration::from_secs(360);
+            let long = f.render(&style);
+            f.elapsed = Duration::ZERO;
+            let short = f.render(&style);
+            // Row 2 contains the clock.
+            assert!(
+                long.iter()
+                    .zip(&short)
+                    .enumerate()
+                    .any(|(i, (a, b))| i != 2 && a != b),
+                "{name}"
+            );
+        }
     }
 
     #[test]

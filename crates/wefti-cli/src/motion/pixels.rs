@@ -7,19 +7,21 @@ use super::frame::Style;
 pub(super) const WIDTH: usize = 52;
 pub(super) const ROWS: usize = 10;
 
-// Each terminal cell contains two square pixels, one above the other.
-pub(super) struct Pixels([[u8; WIDTH]; ROWS * 2]);
+// Each terminal cell contains eight samples in two columns and four rows.
+pub(super) struct Pixels([[[u8; 8]; WIDTH]; ROWS]);
 
 impl Pixels {
     pub(super) fn new() -> Self {
-        Self([[0; WIDTH]; ROWS * 2])
+        Self([[[0; 8]; WIDTH]; ROWS])
     }
 
     pub(super) fn put(&mut self, x: i32, y: i32, color: u8) {
+        let (x, y) = (x as usize, y as usize);
         if let Some(pixel) = self
             .0
-            .get_mut(y as usize)
-            .and_then(|row| row.get_mut(x as usize))
+            .get_mut(y / 4)
+            .and_then(|row| row.get_mut(x / 2))
+            .and_then(|samples| samples.get_mut(y % 4 * 2 + x % 2))
         {
             *pixel = color;
         }
@@ -71,58 +73,156 @@ impl Pixels {
 
     pub(super) fn lines(&self, style: &Style) -> Vec<String> {
         self.0
-            .chunks_exact(2)
-            .map(|pair| {
-                let mut row = String::new();
-                let mut fg = 0;
-                let mut bg = 0;
-                let [top, bottom] = pair else { return row };
-                for (&a, &b) in top.iter().zip(bottom) {
-                    if !style.color {
-                        row.push(mono(a, b));
-                        continue;
+            .iter()
+            .map(|row| {
+                let mut line = String::new();
+                let mut active = (0, 0);
+                for &samples in row {
+                    let (glyph, fg, bg) = cell(samples, style.color);
+                    if style.color {
+                        if fg != 0 && fg != active.0 {
+                            select(&mut line, style, fg, false);
+                            active.0 = fg;
+                        }
+                        if bg != active.1 {
+                            select(&mut line, style, bg, true);
+                            active.1 = bg;
+                        }
                     }
-                    let (upper, lower, glyph) = match (a, b) {
-                        (0, 0) => (fg, 0, ' '),
-                        (0, b) => (b, 0, '▄'),
-                        (a, b) if a == b => (a, 0, '█'),
-                        (a, b) => (a, b, '▀'),
-                    };
-                    if fg != upper {
-                        select(&mut row, style, upper, false);
-                        fg = upper;
-                    }
-                    if bg != lower {
-                        select(&mut row, style, lower, true);
-                        bg = lower;
-                    }
-                    row.push(glyph);
+                    line.push(glyph);
                 }
-                if fg != 0 || bg != 0 {
-                    row.push_str("\x1b[0m");
+                if active != (0, 0) {
+                    line.push_str("\x1b[0m");
                 }
-                row
+                line
             })
             .collect()
     }
 }
 
-fn mono(a: u8, b: u8) -> char {
-    let shade = |c| if c > 10 { c - 6 } else { c };
-    let (a, b) = (shade(a), shade(b));
-    match (a, b) {
-        (0, 0) => ' ',
-        (0, _) => '▄',
-        (_, 0) => '▀',
-        _ if a >= b + 4 => '▀',
-        _ if b >= a + 4 => '▄',
-        _ => match a + b {
-            0..=5 => '░',
-            6..=11 => '▒',
-            12..=16 => '▓',
-            _ => '█',
-        },
+// Each block can show two colors. Preserve the silhouette against the terminal
+// background. On the inside, choose the pair with the least color error.
+fn cell(samples: [u8; 8], color: bool) -> (char, u8, u8) {
+    let [first, ..] = samples;
+    if samples.iter().all(|&s| s == first) {
+        return solid(first, color);
     }
+    let mut shades = 0u32;
+    for c in samples {
+        shades |= 1 << c;
+    }
+    let mut best = (u16::MAX, 0, 0, 0u8);
+    while shades != 0 {
+        let bg = shades.trailing_zeros() as u8;
+        shades &= shades - 1;
+        let mut rest = shades;
+        while rest != 0 {
+            let fg = rest.trailing_zeros() as u8;
+            rest &= rest - 1;
+            let mut mask = 0;
+            let mut error = 0;
+            for (bit, sample) in samples.into_iter().enumerate() {
+                let a = distance(sample, bg);
+                let b = distance(sample, fg);
+                if b < a {
+                    mask |= 1 << bit;
+                }
+                error += a.min(b);
+            }
+            if error < best.0 {
+                best = (error, fg, bg, mask);
+            }
+        }
+        if bg == 0 {
+            break;
+        }
+    }
+    let (_, fg, bg, mask) = best;
+    if mask == 0 {
+        return solid(bg, color);
+    }
+    if mask == 255 {
+        return solid(fg, color);
+    }
+    if mask == 0b11000000 {
+        return ('▂', fg, bg);
+    }
+    if mask == 0b11111100 {
+        return ('▆', fg, bg);
+    }
+    if bg != 0 && color {
+        if mask == 0b00000011 {
+            return ('▆', bg, fg);
+        }
+        if mask == 0b00111111 {
+            return ('▂', bg, fg);
+        }
+    }
+    let quadrants = [5, 10, 80, 160];
+    let mut bits = 0;
+    for (i, pair) in quadrants.into_iter().enumerate() {
+        if mask & pair == pair {
+            bits |= 1 << i;
+        }
+    }
+    // A dot or a thin stroke would vanish if we rounded it to a quadrant.
+    if bits == 0 && (bg == 0 || mask.count_ones() <= 2) {
+        let mut dots = 0;
+        for (i, bit) in [1, 8, 2, 16, 4, 32, 64, 128].into_iter().enumerate() {
+            if mask & (1 << i) != 0 {
+                dots |= bit
+            }
+        }
+        return (char::from_u32(0x2800 + dots).unwrap_or('·'), fg, bg);
+    }
+    if bits == 0 || mask.count_ones() >= 7 {
+        for (i, pair) in quadrants.into_iter().enumerate() {
+            if mask & pair != 0 {
+                bits |= 1 << i;
+            }
+        }
+    }
+    const BLOCKS: [char; 16] = [
+        ' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█',
+    ];
+    let glyph = BLOCKS.get(bits).copied().unwrap_or(' ');
+    if !color && bg != 0 && distance(fg, bg) < 12 {
+        return solid(fg, color);
+    }
+    (glyph, fg, bg)
+}
+
+fn solid(c: u8, color: bool) -> (char, u8, u8) {
+    let glyph = match c {
+        0 => ' ',
+        _ if color => '█',
+        1..=3 => '░',
+        4..=5 | 11 => '▒',
+        6..=7 | 12..=13 => '▓',
+        _ => '█',
+    };
+    (glyph, c, 0)
+}
+
+fn distance(a: u8, b: u8) -> u16 {
+    if a == b {
+        return 0;
+    }
+    let level = |c: u8| match c {
+        11..=16 => c - 8,
+        17 => 7,
+        _ => c,
+    };
+    let delta = level(a).abs_diff(level(b));
+    let different_ink = (a > 10) != (b > 10);
+    u16::from(delta).pow(2)
+        + if a == 17 || b == 17 {
+            120
+        } else if different_ink {
+            22
+        } else {
+            0
+        }
 }
 
 fn select(out: &mut String, style: &Style, color: u8, background: bool) {
@@ -166,5 +266,34 @@ fn rgb(c: u8, light: bool) -> [u16; 3] {
         11..=15 => blend(paper, gold, 49 + (u16::from(c - 11) * 51 + 2) / 4),
         16 => blend(gold, ink, 42),
         _ => alert,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn fine_strokes_and_solid_edges_use_one_terminal_column() {
+        assert_eq!(cell([0, 0, 0, 0, 0, 0, 9, 9], true), ('▂', 9, 0));
+        assert_eq!(cell([1, 1, 1, 1, 9, 9, 9, 9], true), ('▄', 9, 1));
+        assert_eq!(cell([9, 0, 9, 0, 0, 9, 0, 9], true), ('▚', 9, 0));
+        assert_eq!(cell([9, 0, 0, 0, 0, 0, 0, 9], true), ('⢁', 9, 0));
+        assert_eq!(cell([4; 8], false).0, '▒');
+        assert_eq!(cell([0; 8], false).0, ' ');
+    }
+
+    #[test]
+    fn clip_parts_outside_the_picture() {
+        let mut p = Pixels::new();
+        p.rect(-2, -2, 3, 3, 10);
+        p.line(103, 39, 108, 45, 9);
+        let flat: Vec<_> =
+            p.0.into_iter()
+                .flatten()
+                .flatten()
+                .filter(|&c| c != 0)
+                .collect();
+        assert_eq!(flat, [10, 9]);
     }
 }

@@ -1,264 +1,181 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-//! The night cabin and the local train scenes.
-//!
-//! Both scenes draw one 52x20 frame of palette indices. Index 0 is
-//! transparent, and index 17 is the failure colour.
-
-use std::f64::consts::TAU;
-
 use super::pixels::Pixels;
 
-const WIDTH: i32 = super::pixels::WIDTH as i32;
-const ALERT: u8 = 17;
-
-const STARS: [(i32, i32); 9] = [
-    (3, 6),
-    (10, 2),
-    (18, 4),
-    (27, 2),
-    (33, 6),
-    (48, 3),
-    (41, 1),
-    (22, 7),
-    (13, 6),
-];
-
-/// The base column and the height of each pine.
-const PINES: [(i32, i32); 7] = [
-    (1, 9),
-    (6, 7),
-    (13, 8),
-    (16, 6),
-    (37, 6),
-    (43, 10),
-    (49, 13),
-];
-
-const ENGINE: [&str; 9] = [
-    "aaaaaaaa.......",
-    "..hhhha....hh..",
-    "..h..ha...kkkk.",
-    "..h..ha....hh..",
-    "..h..ha.aaaaa..",
-    "..hhhhahhhhhhh.",
-    "..aaaahhhhhhhh.",
-    ".kkkkkkhkkkkkhg",
-    "aaakkkakkkkkkaa",
-];
-
-/// The build state that one frame shows.
-struct Frame {
-    /// The animation clock. A failure stops it at frame 60.
-    t: i32,
-    /// The build progress, from 0 to 100.
-    progress: i32,
-    /// The number of completed twelfths of the build.
-    n: i32,
-    ending: Option<bool>,
-    /// One full turn each second.
-    spin: f64,
-}
-
-impl Frame {
-    fn new(tick: i32, progress: i32, ending: Option<bool>) -> Self {
-        let fail = ending == Some(true);
-        let t = if fail { 60 } else { tick };
-        let progress = progress.clamp(0, 100);
-        Self {
-            t,
-            progress,
-            n: progress * 12 / 100,
-            ending,
-            spin: TAU * f64::from(t) / 10.0,
-        }
-    }
-
-    fn failed(&self) -> bool {
-        self.ending == Some(true)
-    }
-
-    fn success(&self) -> bool {
-        self.ending == Some(false)
-    }
-}
-
-/// The cabin lights up as the stars come out.
 pub(super) fn cabin(p: &mut Pixels, tick: i32, progress: i32, ending: Option<bool>) {
-    let f = Frame::new(tick, progress, ending);
-    let t = f.t;
-
-    for (i, (x, y)) in (0u8..).zip(STARS) {
-        let k = (t + 9 * i32::from(i)) % 33;
-        let color = if k < 5 { 9 } else { 3 + i % 3 };
-        p.sparkle(x, y, i32::from(k < 3), color);
+    let storm = ending == Some(true);
+    let lit = if storm { 0 } else { progress * 12 / 100 };
+    sky(p, tick, storm);
+    for (x, y, w) in [
+        (2, 16, 18),
+        (24, 5, 25),
+        (36, 12, 18),
+        (73, 11, 18),
+        (97, 14, 20),
+    ] {
+        peak(p, x, y, w);
     }
-
-    p.oval(40.0, 5.0, 4.0, 4.3, 10);
-    p.oval(42.0, 3.0, 3.8, 4.0, 0);
-
-    let meteor = t % 45;
-    if meteor < 13 {
-        let y = 1.0 + 0.45 * f64::from(meteor);
-        for i in 0..=3 {
-            p.put(28 - meteor + i, round(y - f64::from(i) / 3.0), 5);
+    for (x, h) in [
+        (1, 13),
+        (10, 17),
+        (18, 10),
+        (24, 14),
+        (32, 10),
+        (74, 12),
+        (82, 10),
+        (88, 17),
+        (101, 15),
+    ] {
+        pine(p, x, 33, h, 3, 5);
+    }
+    for x in 0..104 {
+        let y = 34 - (x - 52_i32).abs() / 11;
+        p.rect(x, y, 1, 40 - y, 3);
+        p.rect(x, y, 1, 2, 7);
+    }
+    house(p, tick, lit, storm);
+    for (x, h) in [(4, 17), (16, 26), (84, 16), (96, 24)] {
+        pine(p, x, 36, h, 1, 9);
+    }
+    p.line(28, 35, 75, 35, 9);
+    for i in 0..12 {
+        let x = 8 + i * 8;
+        let y = 38;
+        p.rect(x, y, 4, 2, if i < lit { 15 } else { 2 });
+        if i < lit {
+            p.rect(x, y, 2, 2, 16);
         }
-        p.put(28 - meteor, round(y), 10);
-    }
-
-    for x in 0..WIDTH {
-        let ridge = (97 * (x - 7).abs())
-            .min(300 + 64 * (x - 16).abs())
-            .min(200 + 64 * (x - 31).abs())
-            .min(300 + 70 * (x - 48).abs());
-        let high = 5 + (ridge + 50) / 100;
-        p.line(x, high, x, 19, 3);
-        if high < 9 {
-            let snow = if x < 9 { 7 } else { 5 };
-            p.line(x, high, x, high + i32::from(x % 4 == 0), snow);
-        }
-        let xf = f64::from(x);
-        let low = round(14.0 + 2.2 * (0.18 * xf - 0.85).sin() + (0.35 * xf).sin());
-        p.line(x, low, x, 19, 5);
-    }
-
-    for (x, h) in PINES {
-        p.line(x, 19 - h, x, 19, 2);
-        for i in 1..h - 1 {
-            let s = i * 34 / 100 - i32::from(i % 4 == 0);
-            p.line(x - s, 19 - h + i, x + s, 19 - h + i, 2);
-        }
-    }
-
-    for j in 0..7 {
-        let r = (f64::from(t) / 3.0 + 1.6 * f64::from(j)) % 10.0;
-        let drift = (0.9 * r + 0.21 * f.spin).sin();
-        p.put(
-            round(28.0 - 0.72 * r + drift),
-            round(8.0 - r),
-            shade(6.0 - 0.45 * r),
-        );
-    }
-
-    p.rect(27, 7, 2, 6, 7);
-    p.rect(20, 12, 13, 6, 2);
-    for i in 0..=5 {
-        p.line(24 - i, 8 + i, 28 + i, 8 + i, 6);
-        p.put(24 - i, 8 + i, 10);
-        p.put(28 + i, 8 + i, 9);
-    }
-
-    let lit = |after: i32, on: u8, off: u8| if !f.failed() && f.n > after { on } else { off };
-    p.rect(21, 14, 3, 2, lit(1, 15, 3));
-    p.rect(29, 14, 3, 2, lit(5, 15, 3));
-    p.rect(25, 14, 3, 4, lit(9, 13, 4));
-    if !f.failed() {
-        p.put(27, 16, 10);
-    }
-
-    p.rect(0, 18, WIDTH, 1, 3);
-    p.rect(0, 19, WIDTH, 1, 2);
-    for i in 0..f.n {
-        p.put(2 + 4 * i, 18 + i % 2, 14);
-    }
-
-    if f.success() {
-        p.sparkle(10, 3, 2, 15);
-        p.sparkle(34, 5, 1, 10);
-    }
-    if f.failed() {
-        p.line(16, 2, 13, 6, ALERT);
-        p.line(13, 6, 16, 6, ALERT);
-        p.line(16, 6, 12, 11, ALERT);
     }
 }
 
-/// Each build step lays another section of track.
-pub(super) fn train(p: &mut Pixels, tick: i32, progress: i32, ending: Option<bool>) {
-    let f = Frame::new(tick, progress, ending);
-    let t = f.t;
-
-    // Each hill moves left 0.53 columns a frame and wraps after 61 columns.
-    for j in 0..4 {
-        let u = (1050 + 1600 * j - 53 * t).div_euclid(100).rem_euclid(61);
-        for k in -7..=7 {
-            p.line(u + k, 10 + (6 * k.abs() + 5) / 10, u + k, 16, 2);
+fn sky(p: &mut Pixels, tick: i32, storm: bool) {
+    for (x, y) in [
+        (4, 7),
+        (13, 3),
+        (34, 6),
+        (47, 2),
+        (55, 8),
+        (73, 3),
+        (94, 9),
+        (100, 2),
+    ] {
+        let pulse = (tick % 31 + x + y) % 31;
+        p.sparkle(x, y, i32::from(pulse < 6), if pulse < 6 { 16 } else { 6 });
+    }
+    if storm {
+        for d in 0..3 {
+            p.line(86 + d, 1, 78 + d, 9, 17);
+            p.line(78 + d, 9, 84 + d, 9, 17);
+            p.line(84 + d, 9, 78 + d, 16, 17);
+        }
+    } else {
+        p.oval(83., 6., 6., 6., 16);
+        p.oval(86., 4., 5.5, 5.5, 0);
+        let age = tick % 78;
+        if age < 13 {
+            let x = 66 - 2 * age;
+            p.line(x, age, x + 6, age - 3, 4);
+            p.sparkle(x, age, 0, 10);
         }
     }
+}
 
-    p.line(0, 18, WIDTH - 1, 18, 4);
-    p.line(0, 17, (51 * f.progress + 50) / 100, 17, 15);
-    for j in 0..13 {
-        p.put(4 * j - t % 4, 19, 5);
+fn peak(p: &mut Pixels, cx: i32, y: i32, w: i32) {
+    for dx in -w..=w {
+        let top = y + dx.abs() * 4 / 5;
+        let snow = (5 - dx.abs() / 2 + (dx * 5).rem_euclid(4)).max(0);
+        let x = cx + dx;
+        p.rect(x, top, 1, 33 - top, if dx < 0 { 4 } else { 2 });
+        p.rect(x, top, 1, snow, if dx < 0 { 9 } else { 6 });
     }
+}
 
-    let x = 20 + (21 * f.progress + 50) / 100;
-    let bounce = i32::from(t % 6 == 0 && f.ending.is_none());
-
-    for i in 0..7 {
-        let r = (0.45 * f64::from(t) + 2.0 * f64::from(i)) % 13.0;
-        p.oval(
-            f64::from(x) + 4.0 - 1.8 * r,
-            7.0 - 0.53 * r + (0.6 * r).sin(),
-            0.8 + 0.1 * r,
-            0.9 + 0.075 * r,
-            shade(7.0 - 0.42 * r),
-        );
-    }
-
-    for j in 1..=3 {
-        let u = x - 11 * j - 6;
-        p.rect(u, 10, 9, 5, 6);
-        p.rect(u + 1, 11, 7, 2, 2);
-        if 3 * j <= f.n {
-            for w in 0..3 {
-                p.rect(u + 1 + 3 * w, 11, 1, 2, 16);
+fn pine(p: &mut Pixels, x: i32, y: i32, h: i32, shade: u8, snow: u8) {
+    p.rect(x - 1, y - h, 2, h, shade);
+    for tier in 0..3 {
+        let top = y - h + tier * h / 4;
+        let depth = h * (5 + tier) / 14;
+        let span = depth * 3 / 4;
+        for j in 0..=depth {
+            let r = j * span / depth;
+            p.rect(x - r - 1, top + j, 2 * r + 2, 1, shade);
+            if j < depth - 2 {
+                p.rect(x - r - 1, top + j, 2, 1, snow);
+                p.rect(x + r - 1, top + j, 2, 1, snow - 3);
             }
         }
-        p.rect(u - 1, 9, 11, 1, 8);
-        p.rect(u - 1, 15, 11, 1, 3);
-        p.rect(u + 1, 16, 2, 1, 9);
-        p.rect(u + 6, 16, 2, 1, 9);
     }
+}
 
-    for (y, row) in (6 - bounce..).zip(ENGINE) {
-        for (col, cell) in (x - 6..).zip(row.bytes()) {
-            let color = match cell {
-                b'a' => 10,
-                b'h' => 14,
-                b'k' => 7,
-                b'g' => 16,
-                _ => continue,
-            };
-            p.put(col, y, color);
+fn house(p: &mut Pixels, tick: i32, lit: i32, storm: bool) {
+    if !storm {
+        for i in 0..4 {
+            let age = f64::from((tick % 32 + 8 * i) % 32) / 32.;
+            let x = 64. + age * 8. + 1.7 * (age * 7. + f64::from(tick) * 0.3).sin();
+            p.oval(
+                x,
+                10. - age * 10.,
+                1.5 + age * 2.,
+                1.4 + age,
+                5 - i32::min(4, (age * 5.) as i32) as u8,
+            );
         }
     }
+    p.rect(60, 10, 7, 10, 2);
+    p.rect(60, 10, 2, 8, 6);
+    p.rect(59, 9, 9, 3, 4);
+    p.rect(59, 8, 9, 2, 10);
 
-    let (dx, dy) = (round(f.spin.cos()), round(f.spin.sin()));
-    for u in [x - 3, x + 2, x + 6] {
-        p.oval(f64::from(u), 15., 2., 2., 3);
-        p.put(u, 15, 10);
-        p.put(u + dx, 15 + dy, 14);
+    p.rect(28, 21, 46, 14, 11);
+    for y in (22..35).step_by(3) {
+        p.rect(28, y, 46, 1, 2);
     }
-    p.line(x - 3 + dx, 15 + dy, x + 6 + dx, 15 + dy, 8);
-
-    if f.success() {
-        p.sparkle(46, 3, 1, 15);
-        p.sparkle(50, 6, 1, 10);
+    for x in [28, 55, 72] {
+        p.rect(x, 21, 2, 14, 2);
     }
-    if f.failed() {
-        p.line(49, 5, 49, 17, 8);
-        p.rect(47, 2, 5, 5, 3);
-        p.oval(49.0, 4.0, 1.5, 1.5, ALERT);
-        p.put(49, 4, 10);
+    for dy in 0..=14 {
+        let y = 9 + dy;
+        p.rect(42 - dy, y, dy * 2 + 1, 1, if dy % 3 == 0 { 2 } else { 12 });
+        p.rect(
+            42 + dy,
+            y,
+            22,
+            1,
+            if dy < 4 {
+                10
+            } else if dy % 4 == 0 {
+                6
+            } else {
+                4
+            },
+        );
+    }
+    for d in -17_i32..=17 {
+        let y = 8 + d.abs() * 4 / 5;
+        p.rect(42 + d, y, 1, 5, 1);
+        p.rect(42 + d, y, 1, 3, 10);
+    }
+    p.rect(58, 21, 21, 3, 2);
+    p.rect(58, 20, 21, 2, 10);
+    p.rect(40, 15, 4, 4, if lit >= 9 { 16 } else { 2 });
+    p.rect(40, 19, 4, 1, 2);
+    window(p, 32, 25, if storm { 2 } else { 16 });
+    window(p, 60, 25, if lit >= 4 { 16 } else { 3 });
+    p.rect(45, 24, 8, 11, 2);
+    p.rect(46, 25, 6, 10, 11);
+    p.rect(47, 26, 4, 4, if lit >= 6 { 15 } else { 2 });
+    p.rect(50, 31, 2, 2, 16);
+    p.rect(44, 34, 10, 2, 7);
+    if lit == 12 {
+        p.sparkle(42, 6, 2, 16);
     }
 }
 
-fn round(v: f64) -> i32 {
-    (v + 0.5).floor() as i32
-}
-
-/// Rounds a smoke fade to a palette index.
-fn shade(v: f64) -> u8 {
-    round(v).clamp(0, 10) as u8
+fn window(p: &mut Pixels, x: i32, y: i32, light: u8) {
+    p.rect(x - 1, y - 1, 12, 10, 1);
+    for dx in [0, 6] {
+        p.rect(x + dx, y, 4, 3, light);
+        p.rect(x + dx, y + 4, 4, 3, light);
+    }
+    p.rect(x - 1, y + 7, 12, 2, 8);
 }

@@ -47,7 +47,7 @@ Use `-j N` to limit parallel jobs and `-k N` to stop after N failures. Use `0` w
 
 ### Terminal progress
 
-During `wefti build` and `wefti test`, a kitten plays with a ball of yarn. It falls asleep when the work is complete. Use `WEFTI_PROGRESS` to select a scene.
+During `wefti build` and `wefti test`, a kitten plays with a ball of yarn. It falls asleep after a successful run of at least two seconds. Use `WEFTI_PROGRESS` to select a scene.
 
 ```sh
 WEFTI_PROGRESS=cat wefti build
