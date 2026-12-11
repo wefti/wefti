@@ -10,7 +10,6 @@ use crate::lexer::{self, Line, Word};
 use crate::{NINJA_COMPAT_VERSION, NinjaError, invalid};
 
 const MAX_TOTAL_FILES: usize = 4096;
-const MAX_TOTAL_BYTES: usize = 64 * 1024 * 1024;
 const MAX_INCLUDE_DEPTH: usize = 64;
 
 const RULE_KEYS: &[&str] = &[
@@ -52,7 +51,7 @@ pub fn parse_manifest(
         host,
         stack: Vec::new(),
         files: 0,
-        bytes: 0,
+        budget: wefti_base::Limits::default().max_file_read,
     };
     parser.file(&file, 0)?;
     let builddir = parser.graph.file_binding(0, "builddir");
@@ -87,7 +86,7 @@ struct Parser<'a> {
     host: &'a dyn Host,
     stack: Vec<String>,
     files: usize,
-    bytes: usize,
+    budget: u64,
 }
 
 impl Parser<'_> {
@@ -99,12 +98,12 @@ impl Parser<'_> {
         if self.stack.contains(&path) {
             return Err(invalid(format!("Recursive manifest include '{path}'")));
         }
-        let limit = lexer::MAX_FILE.min(MAX_TOTAL_BYTES.saturating_sub(self.bytes) as u64);
-        let data = self
-            .host
-            .read(&self.graph.dir.join(&path), ReadRange::All { limit })?;
+        let data = self.host.read(
+            &self.graph.dir.join(&path),
+            ReadRange::All { limit: self.budget },
+        )?;
         self.files += 1;
-        self.bytes += data.len();
+        self.budget = self.budget.saturating_sub(data.len() as u64);
         let text = std::str::from_utf8(&data)
             .map_err(|_| invalid(format!("Manifest '{path}' is not UTF-8")))?;
         if text.contains('\0') {
@@ -426,6 +425,44 @@ mod tests {
                 "{raw}"
             );
         }
+        Ok(())
+    }
+
+    fn comment_lines(bytes: usize) -> Vec<u8> {
+        let line = format!("#{}\n", "x".repeat(1024 * 1024 - 2));
+        line.repeat(bytes.div_ceil(line.len())).into_bytes()
+    }
+
+    #[test]
+    fn loads_a_manifest_larger_than_32_mib() -> Result<(), NinjaError> {
+        let host = PureHost::new("/b".into(), "/wefti".into());
+        let mut manifest = comment_lines(40 * 1024 * 1024);
+        manifest.extend_from_slice(b"build out: phony\n");
+        host.seed_file(Path::new("/b/build.ninja"), &manifest)?;
+        let graph = parse_manifest(Path::new("/b"), None, &host)?;
+        assert_eq!(graph.edge_count(), 1);
+        Ok(())
+    }
+
+    #[test]
+    fn rejects_manifest_text_beyond_the_file_read_limit() -> Result<(), NinjaError> {
+        let host = PureHost::new("/b".into(), "/wefti".into());
+        let part = comment_lines(64 * 1024 * 1024);
+        host.seed_file(Path::new("/b/part.ninja"), &part)?;
+        let limit = wefti_base::Limits::default().max_file_read;
+        let count = limit / part.len() as u64 + 1;
+        host.seed_file(
+            Path::new("/b/build.ninja"),
+            "include part.ninja\n"
+                .repeat(usize::try_from(count).unwrap_or(usize::MAX))
+                .as_bytes(),
+        )?;
+        let error = parse_manifest(Path::new("/b"), None, &host).unwrap_err();
+        let message = error.to_string();
+        assert!(
+            message.starts_with("build.ninja:") && message.ends_with(": File too large"),
+            "{message}"
+        );
         Ok(())
     }
 

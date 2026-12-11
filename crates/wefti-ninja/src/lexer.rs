@@ -2,7 +2,6 @@
 
 use crate::{NinjaError, invalid};
 
-pub(crate) const MAX_FILE: u64 = 32 * 1024 * 1024;
 const MAX_LINE: usize = 1024 * 1024;
 
 pub(crate) struct Line {

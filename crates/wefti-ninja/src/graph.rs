@@ -139,6 +139,30 @@ impl Manifest {
         self.ids.get(&normalize(path, self.windows)).copied()
     }
 
+    pub(crate) fn target(&self, name: &str) -> Result<NodeId, NinjaError> {
+        let Some(path) = name.strip_suffix('^') else {
+            return self.exact_target(name);
+        };
+        let node = self.exact_target(path)?;
+        self.edges
+            .iter()
+            .find(|edge| {
+                edge.inputs()
+                    .chain(edge.order_only.iter().copied())
+                    .any(|input| input == node)
+            })
+            .and_then(|edge| edge.outputs().next())
+            .ok_or_else(|| invalid(format!("'{}' has no out edge", self.path(node))))
+    }
+
+    pub(crate) fn exact_target(&self, name: &str) -> Result<NodeId, NinjaError> {
+        let path = normalize(name, self.windows);
+        self.ids
+            .get(&path)
+            .copied()
+            .ok_or_else(|| invalid(format!("unknown target '{path}'")))
+    }
+
     pub(crate) fn intern(&mut self, raw: &str) -> Result<NodeId, NinjaError> {
         let path = normalize(raw, self.windows);
         if path.is_empty()

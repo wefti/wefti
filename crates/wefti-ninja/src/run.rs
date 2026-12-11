@@ -151,12 +151,7 @@ impl Session<'_> {
                     self.options
                         .targets
                         .iter()
-                        .map(|path| {
-                            phase
-                                .graph
-                                .lookup(path)
-                                .ok_or_else(|| invalid(format!("Unknown target '{path}'")))
-                        })
+                        .map(|name| phase.graph.target(name))
                         .collect::<Result<Vec<_>, _>>()?
                 };
                 phase.run(self, roots)

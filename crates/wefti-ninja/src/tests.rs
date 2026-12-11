@@ -731,3 +731,35 @@ fn drains_large_output_and_keeps_diagnostics_and_dependencies() -> Result<(), Ni
     );
     Ok(())
 }
+
+#[test]
+fn caret_target_builds_the_first_output_of_the_first_consuming_edge() -> Result<(), NinjaError> {
+    let (host, mut options) = sandbox(
+        "rule cc\n  command = $out\nbuild v.out: cc x.c |@ chk\nbuild oo.out: cc a.c || h.h\nbuild imp.out | imp2.out: cc b.c | h.h\nbuild first.out: cc h.h\nbuild chk: cc a.c\n",
+    )?;
+    for source in ["h.h", "a.c", "b.c", "x.c"] {
+        host.seed_file(&Path::new("/b").join(source), b"source")?;
+    }
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    host.set_command_handler(move |host, request, _| {
+        observed.lock().unwrap().push(command(request).to_owned());
+        host.seed_file(&request.cwd.join(command(request)), b"object")?;
+        Ok(exited(0))
+    })?;
+    for (target, built) in [("h.h^", "oo.out"), ("./b.c^", "imp.out")] {
+        options.targets = vec![target.into()];
+        assert_eq!(run_build(&options, &host)?.edges_built, 1);
+        assert_eq!(calls.lock().unwrap().pop().as_deref(), Some(built));
+    }
+    for (target, message) in [
+        ("chk^", "'chk' has no out edge"),
+        ("./missing^", "unknown target 'missing'"),
+        ("h.h^^", "unknown target 'h.h^'"),
+    ] {
+        options.targets = vec![target.into()];
+        let error = run_build(&options, &host).unwrap_err();
+        assert_eq!(error.to_string(), message);
+    }
+    Ok(())
+}

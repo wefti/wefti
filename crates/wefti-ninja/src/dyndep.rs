@@ -25,7 +25,7 @@ pub(crate) fn load(
     let data = host.read(
         &path,
         ReadRange::All {
-            limit: lexer::MAX_FILE,
+            limit: wefti_base::Limits::default().max_file_read,
         },
     )?;
     let text = std::str::from_utf8(&data).map_err(|_| invalid("Dyndep file is not UTF-8"))?;
