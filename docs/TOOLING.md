@@ -321,11 +321,13 @@ wefti fmt --stdin --stdin-filepath cmake/deps.cmake < cmake/deps.cmake
 | `directory-options` | `note` | Directory-wide legacy commands (`include_directories`, `link_libraries`, `add_definitions`) affect all targets in scope | None |
 | `obsolete-command` | `warning` | Obsolete or removed commands and unsupported `cmake_minimum_required` versions | `unsafe` (replacement command or higher version) |
 | `old-policy` | `warning` | Policy set to `OLD` via `cmake_policy(SET CMPnnnn OLD)` | `unsafe` (set to `NEW`) |
-| `fragile-if-expansion` | `warning` | Unquoted variable expansion in `if()` or `elseif()` where empty or list values break arity | `safe` (quote the operand) |
+| `fragile-if-expansion` | `warning` | Unquoted variable expansion in `if()` or `elseif()` where empty or list values break arity | `unsafe` (quote the operand) |
 | `legacy-block-end-args` | `warning` | Arguments repeated inside `else()`, `endif()`, `endforeach()`, `endwhile()`, `endfunction()`, or `endmacro()` | `safe` (remove the arguments) |
 | `deprecated-link-scope` | `warning` | `LINK_PUBLIC` or `LINK_PRIVATE` in `target_link_libraries()` (`CMP0023`) | `safe` or `unsafe` (replace with `PUBLIC` or `PRIVATE`) |
 | `redundant-fatal-error` | `note` | `FATAL_ERROR` in `cmake_minimum_required()`, which CMake ignores | `safe` (remove `FATAL_ERROR`) |
 | `redundant-policy-pin` | `note` | `cmake_policy(SET CMPnnnn NEW)` for a policy that the active policy version already sets to `NEW` | `safe` (remove the command) |
+
+The `fragile-if-expansion` fix is `unsafe` because a quoted operand is compared literally. With `set(X FOO)` and `set(FOO a)`, `if(${X} STREQUAL "a")` is true, but `if("${X}" STREQUAL "a")` is false.
 
 The `deprecated-link-scope` fix is `safe` only when the linted files create the target, no call uses the plain signature for it, no argument contains `$`, and no external include or macro is in scope. In all other cases the fix is `unsafe`.
 

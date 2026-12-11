@@ -290,7 +290,11 @@ pub(crate) fn glob_configure_depends(view: CommandView<'_>) -> Option<LintFix> {
     )
 }
 
-/// Safe fix for `fragile-if-expansion`: wrap the unquoted operand at `span` in double quotes.
+/// Unsafe fix for `fragile-if-expansion`: wrap the unquoted operand at `span` in double quotes.
+///
+/// Under CMP0054 NEW, `if()` still dereferences an unquoted operand whose expanded text names a
+/// variable, but it compares a quoted operand literally. With `set(X FOO)` and `set(FOO a)`,
+/// `if(${X} STREQUAL "a")` is true and `if("${X}" STREQUAL "a")` is false.
 ///
 /// Returns `None` unless the raw operand bytes contain no `"`, `\`, or `;`, so the quoted
 /// text expands to exactly the same characters.
@@ -305,7 +309,7 @@ pub(crate) fn quote_operand(src: &[u8], span: Range<usize>) -> Option<LintFix> {
     quoted.push(b'"');
     Some(fix(
         "Quote the operand".into(),
-        FixSafety::Safe,
+        FixSafety::Unsafe,
         vec![edit(span, &quoted)],
     ))
 }

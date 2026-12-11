@@ -346,7 +346,8 @@ fn fragile_if_fix_quotes_only_comparison_operands_under_cmp0054_new() {
     let all = findings(src);
     let fragile = by_rule(&all, "fragile-if-expansion");
     assert_eq!(fragile.len(), 4, "got {fragile:?}");
-    let out = fixed(src, false);
+    assert_eq!(fixed(src, false), src, "quoting is never a safe fix");
+    let out = fixed(src, true);
     assert!(
         out.contains("if(\"${FLAG}\" STREQUAL \"yes\" AND EXISTS \"${DIR}/x\")"),
         "{out}"
@@ -362,6 +363,33 @@ fn fragile_if_fix_quotes_only_comparison_operands_under_cmp0054_new() {
     let all = findings(unknown);
     assert!(by_rule(&all, "fragile-if-expansion")[0].fix.is_none());
     assert_eq!(fixed(unknown, true), unknown);
+}
+
+#[test]
+fn fragile_if_quote_fix_is_unsafe_because_quoting_stops_the_dereference() {
+    let src = concat!(
+        "cmake_minimum_required(VERSION 3.20)\n",
+        "if(${OPT_NAME} STREQUAL \"a\")\n",
+        "endif()\n",
+    );
+    let all = findings(src);
+    let hit = by_rule(&all, "fragile-if-expansion");
+    assert_eq!(hit.len(), 1, "got {hit:?}");
+    assert_eq!(
+        hit[0].fix.as_ref().map(|f| f.safety),
+        Some(FixSafety::Unsafe)
+    );
+    let suggestion = hit[0].suggestion.as_deref().unwrap_or_default();
+    assert!(!suggestion.contains("safe under"), "{suggestion}");
+
+    let safe = run_fix(src, false);
+    assert!(!safe.changed);
+    assert_eq!(safe.applied, 0);
+    let unsafe_run = run_fix(src, true);
+    assert_eq!(unsafe_run.applied_unsafe, 1, "{unsafe_run:?}");
+    assert!(
+        String::from_utf8_lossy(&unsafe_run.output).contains("if(\"${OPT_NAME}\" STREQUAL \"a\")")
+    );
 }
 
 #[test]
@@ -424,7 +452,13 @@ fn review_edge_cases_prevent_corrupt_or_unsafe_safe_fixes() {
         "cmake_policy(VERSION 3.0)\n",
         "if(${FLAG} STREQUAL \"yes\")\nendif()\n",
     );
-    assert_eq!(fixed(downgraded, false), downgraded);
+    let all = findings(downgraded);
+    assert!(
+        by_rule(&all, "fragile-if-expansion")
+            .iter()
+            .all(|finding| finding.fix.is_none()),
+        "{all:?}"
+    );
 
     // Opaque policy mutations (dynamic subcommand, cmake_language, external macro, dynamic include)
     // reset the policy floor for redundant-policy-pin.
