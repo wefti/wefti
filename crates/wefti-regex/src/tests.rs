@@ -268,6 +268,33 @@ fn expands_cmake_replacement_escapes() {
 }
 
 #[test]
+fn replacements_use_the_caller_value_limit() {
+    let caps = capture(b"(a+)", b"aaaa").expect("match");
+    let size_error = "Replacement exceeds the value size limit.";
+    let output = expand_replacement_with_limit(br"\1-\1", b"aaaa", &caps, 1, 9);
+    assert_eq!(output.expect("9 bytes fit").as_slice(), b"aaaa-aaaa");
+    let error = expand_replacement_with_limit(br"\1-\1", b"aaaa", &caps, 1, 8)
+        .expect_err("9 bytes exceed 8");
+    assert!(error.message.ends_with(size_error), "{}", error.message);
+
+    let parsed = Replacement::parse_with_limit(br"<\0>", 5).expect("2 literal bytes fit");
+    let mut out = Vec::new();
+    let error = parsed
+        .expand_into(b"aaaa", &caps, 1, &mut out)
+        .expect_err("6 bytes exceed 5");
+    assert!(error.message.ends_with(size_error), "{}", error.message);
+    let error = Replacement::parse_with_limit(b"literal", 6)
+        .err()
+        .expect("7 literal bytes");
+    assert!(error.message.ends_with(size_error), "{}", error.message);
+    Replacement::parse(br"<\0>")
+        .expect("default limit")
+        .expand_into(b"aaaa", &caps, 1, &mut out)
+        .expect("default limit fits");
+    assert_eq!(out, b"<aaaa>");
+}
+
+#[test]
 fn cache_reuses_compiled_patterns() {
     let mut cache = RegexCache::default();
     let first = cache.get_or_compile(b"(a)").expect("valid pattern");

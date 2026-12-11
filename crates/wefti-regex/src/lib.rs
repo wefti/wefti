@@ -230,6 +230,24 @@ pub fn expand_replacement(
     caps: &Captures,
     group_count: usize,
 ) -> Result<BString, RegexError> {
+    expand_replacement_with_limit(
+        template,
+        hay,
+        caps,
+        group_count,
+        Limits::default().max_value_bytes,
+    )
+}
+
+/// Expand a replacement like [`expand_replacement`], with a result of at most
+/// `max_bytes` bytes.
+pub fn expand_replacement_with_limit(
+    template: &[u8],
+    hay: &[u8],
+    caps: &Captures,
+    group_count: usize,
+    max_bytes: usize,
+) -> Result<BString, RegexError> {
     let mut out = Vec::new();
     expand_parts(
         template,
@@ -237,6 +255,7 @@ pub fn expand_replacement(
         hay,
         caps,
         group_count,
+        max_bytes,
         &mut out,
     )?;
     Ok(BString::from(out))
@@ -285,28 +304,39 @@ fn replacement_parts(mut remaining: &[u8]) -> impl Iterator<Item = Result<Part<'
 pub struct Replacement<'a> {
     template: &'a [u8],
     parts: Vec<Part<'a>>,
+    max_bytes: usize,
 }
 
 impl<'a> Replacement<'a> {
-    /// Parse literals and escapes. Check capture group numbers during expansion.
+    /// Parse literals and escapes with the default value size limit.
+    /// Check capture group numbers during expansion.
     pub fn parse(template: &'a [u8]) -> Result<Self, RegexError> {
+        Self::parse_with_limit(template, Limits::default().max_value_bytes)
+    }
+
+    /// Parse like [`Replacement::parse`]. Each expansion gives at most `max_bytes` bytes.
+    pub fn parse_with_limit(template: &'a [u8], max_bytes: usize) -> Result<Self, RegexError> {
         let mut parts = Vec::new();
         let mut literal_size = 0;
         for part in replacement_parts(template) {
             let part = part?;
             if let Part::Literal(bytes) = part {
                 literal_size += bytes.len();
-                if literal_size > Limits::default().max_value_bytes {
+                if literal_size > max_bytes {
                     return Err(replacement_size_error());
                 }
             }
             parts.push(part);
         }
-        Ok(Self { template, parts })
+        Ok(Self {
+            template,
+            parts,
+            max_bytes,
+        })
     }
 
     /// Clear `out` and write the replacement for a match. Return an error if a
-    /// group number is invalid or the result exceeds the default value limit.
+    /// group number is invalid or the result exceeds the value size limit.
     pub fn expand_into(
         &self,
         hay: &[u8],
@@ -321,6 +351,7 @@ impl<'a> Replacement<'a> {
             hay,
             caps,
             group_count,
+            self.max_bytes,
             out,
         )
     }
@@ -332,9 +363,9 @@ fn expand_parts<'a>(
     hay: &[u8],
     caps: &Captures,
     group_count: usize,
+    limit: usize,
     out: &mut Vec<u8>,
 ) -> Result<(), RegexError> {
-    let limit = Limits::default().max_value_bytes;
     for part in parts {
         let bytes = match part? {
             Part::Literal(bytes) => bytes,
@@ -352,7 +383,7 @@ fn expand_parts<'a>(
                     .unwrap_or_default()
             }
         };
-        if bytes.len() > limit - out.len() {
+        if bytes.len() > limit.saturating_sub(out.len()) {
             return Err(replacement_size_error());
         }
         out.extend_from_slice(bytes);
