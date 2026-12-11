@@ -1447,78 +1447,103 @@ impl<'a> ConfigureSession<'a> {
     }
 }
 
+/// Select the source and build directories from `-S`, `-B`, and the positional paths,
+/// in command-line order, as CMake 4.5.1 does.
+///
+/// A positional path that holds `CMakeLists.txt` is the source directory. When no
+/// build directory is known yet, it also makes the current directory the build
+/// directory. A positional path without `CMakeLists.txt` or `CMakeCache.txt` fills
+/// the directory that is not known yet. When both are known, it is an extra path.
+///
+/// A replaced source directory gets an "Ignoring extra path" warning at once, with its
+/// full path. The last extra path gets the warning at the end, as written. A replaced
+/// build directory gets no warning.
 fn resolve_directories(
     host: &dyn Host,
     args: &[DirectoryArg],
     bare_profile_arg: Option<&Path>,
 ) -> (Option<PathBuf>, Option<PathBuf>) {
-    let mut source = None;
-    let mut binary = None;
     let explicit_binary = args
         .iter()
         .any(|arg| matches!(arg, DirectoryArg::Binary(_)));
-    let mut ignored = Vec::new();
-    for (index, arg) in args.iter().enumerate() {
-        let (slot, path, positional_raw) = match arg {
-            DirectoryArg::Source(path) => (&mut source, path.as_path(), None),
-            DirectoryArg::Binary(path) => (&mut binary, path.as_path(), None),
+    let cwd = host.initial_cwd();
+    let mut source: Option<&Path> = None;
+    let mut binary: Option<&Path> = None;
+    // The source comes from a build tree (its `CMAKE_HOME_DIRECTORY`).
+    let mut source_from_cache = false;
+    // The current directory is the build directory until `-B` names another one.
+    let mut binary_is_cwd = false;
+    let mut replaced = Vec::new();
+    let mut extra: Option<(&Path, &[u8])> = None;
+    for arg in args {
+        match arg {
+            DirectoryArg::Source(path) => {
+                replace_source(&mut source, &mut replaced, path.as_path());
+            }
+            DirectoryArg::Binary(path) => binary = Some(path.as_path()),
             DirectoryArg::Positional(pos, raw) => {
                 let path = match pos.file_name().and_then(|name| name.to_str()) {
                     Some("CMakeCache.txt" | "CMakeLists.txt") => pos.parent().unwrap_or(pos),
-                    _ => pos,
+                    _ => pos.as_path(),
                 };
                 if is_file(host, &path.join("CMakeCache.txt")) && !explicit_binary {
-                    (&mut binary, path, Some(raw.as_slice()))
-                } else if is_file(host, &path.join("CMakeLists.txt")) || source.is_none() {
-                    (&mut source, path, Some(raw.as_slice()))
-                } else if !explicit_binary && binary.is_none() {
-                    (&mut binary, path, Some(raw.as_slice()))
+                    binary = Some(path);
+                    source_from_cache = true;
+                } else if is_file(host, &path.join("CMakeLists.txt")) {
+                    replace_source(&mut source, &mut replaced, path);
+                    binary_is_cwd |= binary.is_none();
                 } else {
-                    ignored.push((index, path, Some(raw.as_slice())));
-                    continue;
+                    let exists = host.metadata(pos, Follow::Yes).is_ok();
+                    let has_source = source.is_some() || source_from_cache;
+                    let has_binary = binary.is_some() || binary_is_cwd;
+                    match (has_source, has_binary) {
+                        (false, false) => {
+                            replace_source(&mut source, &mut replaced, path);
+                            binary_is_cwd = true;
+                            if exists {
+                                extra = Some((path, raw.as_slice()));
+                            }
+                        }
+                        (true, false) => binary = Some(path),
+                        (false, true) if exists => replace_source(&mut source, &mut replaced, path),
+                        (false, true) => {
+                            replace_source(&mut source, &mut replaced, cwd.as_path());
+                            extra = Some((path, raw.as_slice()));
+                        }
+                        (true, true) => extra = Some((path, raw.as_slice())),
+                    }
                 }
             }
-        };
-        if let Some(old) = slot.replace((index, path, positional_raw))
-            && old.1 != path
-        {
-            ignored.push(old);
         }
     }
-    let source = source.map(|(_, path, _)| path);
-    let binary = binary.map(|(_, path, _)| path);
-    wefti_base::sort::sort_by_key_dyn(&mut ignored, |(index, _, _)| *index);
-    for (_, path, positional_raw) in ignored {
-        if source != Some(path) && binary != Some(path) {
-            let rendered = format_ignored_path(path, positional_raw);
-            let profile_hint = if bare_profile_arg == Some(path) {
-                "\n\n  Hint: pass a profile output directory with --profile=<dir>."
-            } else {
-                ""
-            };
-            options::warn(
-                host,
-                &format!(
-                    "Ignoring extra path from command line:\n\n   \"{rendered}\"{profile_hint}"
-                ),
-            );
-        }
+    let warn = |path: &Path, rendered: BString| {
+        let profile_hint = if bare_profile_arg == Some(path) {
+            "\n\n  Hint: pass a profile output directory with --profile=<dir>."
+        } else {
+            ""
+        };
+        options::warn(
+            host,
+            &format!("Ignoring extra path from command line:\n\n   \"{rendered}\"{profile_hint}"),
+        );
+    };
+    for path in replaced {
+        warn(path, render_ignored_path(path));
+    }
+    if let Some((path, raw)) = extra {
+        warn(path, BString::from(raw));
     }
     (source.map(Path::to_path_buf), binary.map(Path::to_path_buf))
 }
 
-fn format_ignored_path(path: &Path, positional_raw: Option<&[u8]>) -> BString {
-    if let Some(raw) = positional_raw {
-        if raw.starts_with(b"/") && !raw.starts_with(b"//") {
-            return BString::from(raw);
-        }
-        let mut rendered = render_ignored_path(path);
-        if raw.ends_with(b"/") && path.parent().is_some() && !rendered.ends_with(b"/") {
-            rendered.push(b'/');
-        }
-        return rendered;
+/// Set the source directory to `path`. Keep a different previous source directory for
+/// the "Ignoring extra path" warning.
+fn replace_source<'p>(source: &mut Option<&'p Path>, replaced: &mut Vec<&'p Path>, path: &'p Path) {
+    if let Some(old) = source.replace(path)
+        && old != path
+    {
+        replaced.push(old);
     }
-    render_ignored_path(path)
 }
 
 fn render_ignored_path(path: &Path) -> BString {
@@ -1687,28 +1712,8 @@ message(FATAL_ERROR "Cannot configure this project.")
 
 #[cfg(test)]
 #[test]
-fn format_ignored_path_preserves_positional_rooted_operands_and_normalizes_explicit_flags() {
+fn repeated_source_reports_normalized_path_and_extra_path_keeps_raw_spelling() {
     use wefti_host::PureHost;
-
-    assert_eq!(
-        format_ignored_path(Path::new("D:\\extra\\path"), Some(b"/extra/path/")),
-        BString::from("/extra/path/")
-    );
-    assert_eq!(
-        format_ignored_path(
-            Path::new("D:\\work\\ExplicitDirs-build\\other_dir"),
-            Some(b"D:/work/ExplicitDirs-build/other_dir")
-        ),
-        BString::from("D:/work/ExplicitDirs-build/other_dir")
-    );
-    assert_eq!(
-        format_ignored_path(Path::new("/work/other_dir"), Some(b"other_dir/")),
-        BString::from("/work/other_dir/")
-    );
-    assert_eq!(
-        format_ignored_path(Path::new("/work/old"), None),
-        BString::from("/work/old")
-    );
 
     let host = PureHost::default();
     let args = [
@@ -1741,4 +1746,145 @@ fn format_ignored_path_preserves_positional_rooted_operands_and_normalizes_expli
         stderr.contains("   \"/extra/path/\""),
         "extra positional operand should preserve raw spelling:\n{stderr}"
     );
+}
+
+/// Each row is a command line from a CMake 4.5.1 oracle run in `/work`, with the
+/// source and build directories that the oracle used and its "Ignoring extra path"
+/// warnings in order. `None` is the current directory as the build directory.
+#[cfg(all(test, unix))]
+#[test]
+fn positional_paths_follow_cmake_directory_selection() {
+    use wefti_host::PureHost;
+
+    let rows: &[(&[&str], &str, Option<&str>, &[&str])] = &[
+        (&["src", "extra"], "/work/src", None, &["extra"]),
+        (&["src", "extra/"], "/work/src", None, &["extra/"]),
+        (&["src", "nonexist"], "/work/src", None, &["nonexist"]),
+        (
+            &["-S", "src", "extra"],
+            "/work/src",
+            Some("/work/extra"),
+            &[],
+        ),
+        (
+            &["-S", "src", "extra", "extra2"],
+            "/work/src",
+            Some("/work/extra"),
+            &["extra2"],
+        ),
+        (
+            &["-S", "src", "nonexist"],
+            "/work/src",
+            Some("/work/nonexist"),
+            &[],
+        ),
+        (
+            &["-B", "extra", "src", "extra2"],
+            "/work/src",
+            Some("/work/extra"),
+            &["extra2"],
+        ),
+        (
+            &["extra", "src"],
+            "/work/src",
+            None,
+            &["/work/extra", "extra"],
+        ),
+        (
+            &["extra/", "src"],
+            "/work/src",
+            None,
+            &["/work/extra", "extra/"],
+        ),
+        (&["extra", "extra2"], "/work/extra", None, &["extra2"]),
+        (
+            &["extra", "-S", "src"],
+            "/work/src",
+            None,
+            &["/work/extra", "extra"],
+        ),
+        (
+            &["extra2", "extra", "-S", "src"],
+            "/work/src",
+            None,
+            &["/work/extra2", "extra"],
+        ),
+        (&["src/", "src2"], "/work/src2", None, &["/work/src"]),
+        (&["src", "-S", "src2"], "/work/src2", None, &["/work/src"]),
+        (
+            &["-S", "src2", "src", "extra"],
+            "/work/src",
+            None,
+            &["/work/src2", "extra"],
+        ),
+        (
+            &["-B", "extra2", "extra"],
+            "/work/extra",
+            Some("/work/extra2"),
+            &[],
+        ),
+        (
+            &["-B", "b", "extra", "src", "src2"],
+            "/work/src2",
+            Some("/work/b"),
+            &["/work/extra", "/work/src"],
+        ),
+        (&["nonexist"], "/work/nonexist", None, &[]),
+        (
+            &["-B", "b", "nonexist"],
+            "/work",
+            Some("/work/b"),
+            &["nonexist"],
+        ),
+        (
+            &["-B", "b", "-B", "extra", "-S", "src"],
+            "/work/src",
+            Some("/work/extra"),
+            &[],
+        ),
+        (
+            &["-S", "src", "-S", "src2", "-S", "src", "-B", "b"],
+            "/work/src",
+            Some("/work/b"),
+            &["/work/src", "/work/src2"],
+        ),
+        (
+            &["-B", "b", "-S", "src", "extra", "extra"],
+            "/work/src",
+            Some("/work/b"),
+            &["extra"],
+        ),
+        (&["src", "src"], "/work/src", None, &[]),
+        (
+            &["src", "-B", "extra", "extra2"],
+            "/work/src",
+            Some("/work/extra"),
+            &["extra2"],
+        ),
+    ];
+    for (argv, source, binary, warnings) in rows {
+        let host = PureHost::default();
+        for dir in ["/work/extra", "/work/extra2", "/work/b"] {
+            host.create_dir_all(Path::new(dir)).unwrap();
+        }
+        for dir in ["/work/src", "/work/src2"] {
+            host.seed_file(&Path::new(dir).join("CMakeLists.txt"), b"project(P NONE)\n")
+                .unwrap();
+        }
+        let args: Vec<BString> = argv.iter().map(|arg| BString::from(*arg)).collect();
+        let options::ParseResult::Run(opts) =
+            options::parse(&args, crate::persona::Persona::Compat, &host)
+        else {
+            panic!("{argv:?}: expected option parse to succeed");
+        };
+        let (src, bin) = resolve_directories(&host, &opts.directories, None);
+        assert_eq!(src.as_deref(), Some(Path::new(source)), "{argv:?}");
+        assert_eq!(bin.as_deref(), binary.map(Path::new), "{argv:?}");
+        let stderr = String::from_utf8_lossy(&host.stream_bytes(Stream::Stderr)).into_owned();
+        let reported: Vec<&str> = stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix("   \"")?.strip_suffix('"'))
+            .collect();
+        assert_eq!(reported, *warnings, "{argv:?}:\n{stderr}");
+    }
 }
