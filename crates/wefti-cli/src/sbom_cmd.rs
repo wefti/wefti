@@ -518,9 +518,7 @@ impl ProjectTree {
                 .map_or(CurrentDownload::Unknown, |bytes| {
                     CurrentDownload::Script(String::from_utf8_lossy(&bytes).into_owned())
                 });
-            if let Some(population) =
-                read_population(host, &stamps.join(&name), &name, &current)?
-            {
+            if let Some(population) = read_population(host, &stamps.join(&name), &name, &current)? {
                 populations.insert(name, population);
             }
         }
@@ -542,10 +540,12 @@ impl ProjectTree {
                 .join(format!("{prefix}-prefix"))
                 .join("src")
                 .join(format!("{prefix}-stamp"));
-            let current = read_optional(host, &dir.join("CMakeLists.txt"), SUBBUILD_LIMIT)?
-                .map_or(CurrentDownload::Unknown, |bytes| {
+            let current = read_optional(host, &dir.join("CMakeLists.txt"), SUBBUILD_LIMIT)?.map_or(
+                CurrentDownload::Unknown,
+                |bytes| {
                     CurrentDownload::Declared(declared_method(&String::from_utf8_lossy(&bytes)))
-                });
+                },
+            );
             if let Some(population) = read_population(host, &stamp, &prefix, &current)? {
                 populations.insert(name.to_owned(), population);
             }
@@ -686,8 +686,9 @@ impl CurrentDownload {
     /// Return whether an info file describes the current download step.
     fn selects(&self, method: Method, info: &str) -> bool {
         match self {
-            Self::Script(script) => info_field(info, "command")
-                .is_some_and(|command| script_runs(script, command)),
+            Self::Script(script) => {
+                info_field(info, "command").is_some_and(|command| script_runs(script, command))
+            }
             Self::Declared(current) => *current == Some(method),
             Self::Unknown => true,
         }
@@ -1132,7 +1133,10 @@ mod tests {
             let clone = tmp.join(format!("{name}-gitclone.cmake"));
             let verify = stamp.join(format!("verify-{name}.cmake"));
             let extract = stamp.join(format!("extract-{name}.cmake"));
-            seed(&stamp.join(format!("{name}-gitinfo.txt")), &git_info(&clone));
+            seed(
+                &stamp.join(format!("{name}-gitinfo.txt")),
+                &git_info(&clone),
+            );
             seed(
                 &stamp.join(format!("{name}-urlinfo.txt")),
                 &url_info(&verify, &extract),
@@ -1174,9 +1178,7 @@ mod tests {
             ("subreverse", "GIT_REPOSITORY", repository),
         ] {
             let dir = build.join(format!("_deps/{name}-subbuild"));
-            let stamp = dir.join(format!(
-                "{name}-populate-prefix/src/{name}-populate-stamp"
-            ));
+            let stamp = dir.join(format!("{name}-populate-prefix/src/{name}-populate-stamp"));
             let prefix = format!("{name}-populate");
             seed(
                 &stamp.join(format!("{prefix}-gitinfo.txt")),

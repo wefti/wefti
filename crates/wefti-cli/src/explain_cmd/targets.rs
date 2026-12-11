@@ -402,7 +402,7 @@ fn evaluate_from_build(
 ) -> Result<TargetsReport, (String, i32)> {
     let req = request(options.build.as_ref(), argv0, host, FindTraceLevel::Off)
         .map_err(|message| (message, 2))?;
-    evaluate_request(argv0, req, options, host)
+    evaluate_request(req, options, host)
 }
 
 fn evaluate_from_source(
@@ -436,11 +436,10 @@ fn evaluate_from_source(
         .write_mode(WriteMode::Overlay)
         .process_policy(ProcessPolicy::Deny)
         .services(Services::default());
-    evaluate_request(argv0, req, options, host)
+    evaluate_request(req, options, host)
 }
 
 fn evaluate_request(
-    argv0: Option<&BString>,
     req: ConfigureRequest,
     options: &TargetsOptions,
     host: &Arc<dyn Host>,

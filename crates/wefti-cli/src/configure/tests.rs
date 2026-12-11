@@ -1539,7 +1539,8 @@ fn cache_edits_select_the_generator() -> HostResult<()> {
 set(CMAKE_GENERATOR "Ninja" CACHE INTERNAL "")
 "#
     .as_slice();
-    let cases: [(&[(&str, &[u8])], &[&str], &str); 4] = [
+    type GeneratorCase<'a> = (&'a [(&'a str, &'a [u8])], &'a [&'a str], &'a str);
+    let cases: [GeneratorCase<'_>; 4] = [
         (
             &[],
             &["-DCMAKE_GENERATOR=Ninja"],

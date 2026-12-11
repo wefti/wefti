@@ -1766,7 +1766,8 @@ fn repeated_source_reports_normalized_path_and_extra_path_keeps_raw_spelling() {
 fn positional_paths_follow_cmake_directory_selection() {
     use wefti_host::PureHost;
 
-    let rows: &[(&[&str], &str, Option<&str>, &[&str])] = &[
+    type PathCase<'a> = (&'a [&'a str], &'a str, Option<&'a str>, &'a [&'a str]);
+    let rows: &[PathCase<'_>] = &[
         (&["src", "extra"], "/work/src", None, &["extra"]),
         (&["src", "extra/"], "/work/src", None, &["extra/"]),
         (&["src", "nonexist"], "/work/src", None, &["nonexist"]),
