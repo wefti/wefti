@@ -1518,7 +1518,9 @@ fn file_install_tracks_staged_files_and_checks_size_and_time() -> TestResult {
     host.seed_file(Path::new("/work/src/ignore.txt"), b"ignore")?;
     host.seed_file(Path::new("/work/src/run"), b"run")?;
     host.symlink(Path::new("run"), Path::new("/work/src/link"))?;
-    host.env_set(b"DESTDIR", Some(b"/work/stage"));
+    // An absolute DESTDIR has a drive on Windows.
+    let stage = format!("{DRIVE}/work/stage");
+    host.env_set(b"DESTDIR", Some(stage.as_bytes()));
     script(
         &host,
         &mut interp,
@@ -1530,20 +1532,22 @@ file(INSTALL DESTINATION /prefix TYPE FILE FILES absent OPTIONAL)
 file(INSTALL DESTINATION /prefix TYPE FILE FILES src/keep.txt MESSAGE_LAZY)
 "#,
     )?;
-    let dest = Path::new("/work/stage/prefix/keep.txt");
+    let staged = |name: &str| format!("{stage}/prefix/{name}");
+    let dest = staged("keep.txt");
+    let dest = Path::new(&dest);
     let source = Path::new("/work/src/keep.txt");
     assert_eq!(
-        host.metadata(Path::new("/work/stage/prefix/run"), Follow::Yes)?
+        host.metadata(Path::new(&staged("run")), Follow::Yes)?
             .mode
             & 0o777,
         0o755
     );
     assert_eq!(
-        host.read_link(Path::new("/work/stage/prefix/link"))?,
+        host.read_link(Path::new(&staged("link")))?,
         Path::new("run")
     );
     assert!(
-        host.metadata(Path::new("/work/stage/prefix/ignore.txt"), Follow::Yes)
+        host.metadata(Path::new(&staged("ignore.txt")), Follow::Yes)
             .is_err()
     );
     vars(
@@ -1562,11 +1566,9 @@ file(INSTALL DESTINATION /prefix TYPE FILE FILES src/keep.txt MESSAGE_LAZY)
         "file(INSTALL DESTINATION /prefix TYPE FILE FILES src/keep.txt)",
     )?;
     assert_eq!(host.read(dest, ReadRange::All { limit: 100 })?, b"longer");
-    assert!(
-        host.stream_bytes(Stream::Stdout)
-            .to_string()
-            .contains("-- Installing: /work/stage/prefix/keep.txt")
-    );
+    let stdout = host.stream_bytes(Stream::Stdout).to_string();
+    let installed = format!("-- Installing: {}\n", staged("keep.txt"));
+    assert!(stdout.contains(&installed), "{stdout}");
     Ok(())
 }
 

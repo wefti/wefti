@@ -400,9 +400,15 @@ fn configure_file_keeps_a_line_with_a_syntax_error_unexpanded() -> TestResult {
     )?;
     let script = "set(A x)\nset(B y)\nconfigure_file(in.txt out.txt)\nmessage(after)\n";
     run(&host, &mut interp, script, 1)?;
+    // Without NEWLINE_STYLE, configure_file writes CRLF line endings on Windows.
+    let expected: &[u8] = if cfg!(windows) {
+        b"one y y\r\ntwo ${A\r\n#define B ${C\r\nfour ${A B}\r\nfive ${A@B@\r\nsix\r\n"
+    } else {
+        b"one y y\ntwo ${A\n#define B ${C\nfour ${A B}\nfive ${A@B@\nsix\n"
+    };
     assert_eq!(
         host.read(Path::new("/work/out.txt"), ReadRange::All { limit: 1024 })?,
-        b"one y y\ntwo ${A\n#define B ${C\nfour ${A B}\nfive ${A@B@\nsix\n"
+        expected
     );
     let error = |line: &str, message: &str| {
         format!(

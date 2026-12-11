@@ -1991,6 +1991,12 @@ fn a_child_tool_may_change_files_only_below_the_writable_roots() -> HostResult<(
 
 #[test]
 fn strict_checks_each_form_of_a_curl_command_line() -> HostResult<()> {
+    // A Windows file URI names the drive: `file:///C:/path`.
+    const UPLOAD_URL: &str = if cfg!(windows) {
+        "file:///C:/private/out"
+    } else {
+        "file:///private/out"
+    };
     let cases: &[(&[&str], &str)] = &[
         (&["--version"], "allowed"),
         (&["--max-time", "5", "--output", "out"], "allowed"),
@@ -2010,7 +2016,7 @@ fn strict_checks_each_form_of_a_curl_command_line() -> HostResult<()> {
         (&["-H", "@/private/data"], "WEFTI_HERMETIC_READ"),
         (&["-sSo", "/private/out"], "WEFTI_HERMETIC_WRITE"),
         (
-            &["-T", "/project/CMakeLists.txt", "file:///private/out"],
+            &["-T", "/project/CMakeLists.txt", UPLOAD_URL],
             "WEFTI_HERMETIC_WRITE",
         ),
     ];
