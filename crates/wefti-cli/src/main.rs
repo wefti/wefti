@@ -120,10 +120,17 @@ fn resolve_dispatch(
         .is_some_and(|path| stem_is(path, "wefti"));
     let is_native = is_wefti && !oracle_mode;
     let first = parsed.args.first().map(OsString::as_os_str);
+    let server_flag = parsed
+        .args
+        .get(1..)
+        .unwrap_or_default()
+        .iter()
+        .any(|arg| is_lsp_only_flag(arg));
     let lsp_program = parsed.program.as_deref().and_then(|path| {
         if stem_is(path, "wefti-lsp") {
             Some("wefti-lsp")
-        } else if first == Some(OsStr::new("lsp")) && is_native && !lsp_dir_exists {
+        } else if first == Some(OsStr::new("lsp")) && is_native && (!lsp_dir_exists || server_flag)
+        {
             Some("wefti lsp")
         } else {
             None
@@ -133,6 +140,16 @@ fn resolve_dispatch(
         is_native,
         lsp_program,
     }
+}
+
+/// Return whether `arg` is a flag that only the language server accepts.
+///
+/// CMake rejects these flags. So `wefti lsp --stdio` starts the server even when
+/// the current directory has an `lsp` subdirectory that `wefti lsp` would configure.
+fn is_lsp_only_flag(arg: &OsStr) -> bool {
+    arg.to_str().is_some_and(|arg| {
+        arg == "--stdio" || arg == "--clientProcessId" || arg.starts_with("--clientProcessId=")
+    })
 }
 
 /// Generous worker stack (64 MiB) so deep CMake script recursion (1,000+ frames even in
@@ -481,6 +498,47 @@ mod tests {
                 is_native: true,
                 lsp_program: None,
             }
+        );
+
+        // A server flag starts the server even when an `lsp` directory exists.
+        for flags in [
+            &["--stdio"][..],
+            &["--clientProcessId", "42"],
+            &["--clientProcessId=42"],
+            &["-B", "out", "--stdio"],
+        ] {
+            let mut raw = vec!["wefti", "lsp"];
+            raw.extend_from_slice(flags);
+            let invocation = parse_invocation(os_vec(&raw));
+            assert_eq!(
+                resolve_dispatch(&invocation, false, true),
+                DispatchDecision {
+                    is_native: true,
+                    lsp_program: Some("wefti lsp"),
+                },
+                "{flags:?}"
+            );
+            assert_eq!(
+                resolve_dispatch(&invocation, true, true),
+                DispatchDecision {
+                    is_native: false,
+                    lsp_program: None,
+                },
+                "{flags:?}"
+            );
+        }
+        let configure_lsp_dir = parse_invocation(os_vec(&["wefti", "lsp", "-B", "out"]));
+        assert_eq!(
+            resolve_dispatch(&configure_lsp_dir, false, true),
+            DispatchDecision {
+                is_native: true,
+                lsp_program: None,
+            }
+        );
+        let flag_is_the_directory = parse_invocation(os_vec(&["wefti", "--stdio"]));
+        assert_eq!(
+            resolve_dispatch(&flag_is_the_directory, false, true).lsp_program,
+            None
         );
 
         let direct_lsp = parse_invocation(os_vec(&["wefti-lsp", "--version"]));
