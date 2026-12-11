@@ -32,6 +32,8 @@ fn engine_binary() -> PathBuf {
 }
 
 struct Stage {
+    #[cfg(target_os = "linux")]
+    _launch_guard: std::sync::MutexGuard<'static, ()>,
     root: PathBuf,
     bin_dir: PathBuf,
     work_dir: PathBuf,
@@ -39,6 +41,10 @@ struct Stage {
 
 impl Stage {
     fn new() -> io::Result<Self> {
+        // On Linux a concurrent fork can hold a writable copy of an executable
+        // open until exec. Keep other tests from launching during that interval.
+        #[cfg(target_os = "linux")]
+        static LAUNCH: std::sync::Mutex<()> = std::sync::Mutex::new(());
         let root = std::env::temp_dir().join(format!(
             "wefti-shim-int-{}-{}",
             std::process::id(),
@@ -49,6 +55,10 @@ impl Stage {
         fs::create_dir_all(&bin_dir)?;
         fs::create_dir_all(&work_dir)?;
         Ok(Self {
+            #[cfg(target_os = "linux")]
+            _launch_guard: LAUNCH
+                .lock()
+                .unwrap_or_else(std::sync::PoisonError::into_inner),
             root,
             bin_dir,
             work_dir,
