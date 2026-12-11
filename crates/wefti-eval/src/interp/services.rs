@@ -59,6 +59,32 @@ impl Interp {
         true
     }
 
+    pub(crate) fn record_var_append(&mut self, name: &[u8], old_len: usize) {
+        let Some(ledger) = &mut self.var_ledger else {
+            return;
+        };
+        let Some((scope_depth, scope_id, directory)) = self.vars.scope_identity(false) else {
+            return;
+        };
+        let Some(new) = self.vars.get(name) else {
+            return;
+        };
+        self.write_seq = self.write_seq.saturating_add(1);
+        ledger.record_at(
+            name,
+            VarWrite {
+                seq: self.write_seq,
+                op: VarOp::Set,
+                scope_depth,
+                scope_id,
+                old_value: new.get(..old_len),
+                new_value: Some(new),
+                backtrace: &self.bt,
+            },
+            directory,
+        );
+    }
+
     pub(crate) fn record_var_write(&mut self, name: &[u8], op: VarOp, new: Option<&[u8]>) {
         self.note_usage_write(name, op, new);
         let Some(ledger) = &mut self.var_ledger else {
