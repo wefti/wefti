@@ -30,6 +30,12 @@
     "workspaceCrates": 43,
     "architectureDecisionRecords": 71
   },
+  "playground": {
+    "version": "0.4.1",
+    "wasmSizeBytes": 5965446,
+    "wasmGzipSizeBytes": 2533693,
+    "sha256": "2e6852980e6d0fc5774d7901ae007024b4f8f7a5d7ea8fa0dffd8b6831735a4e"
+  },
   "install": {
     "platforms": [
       "aarch64-apple-darwin",

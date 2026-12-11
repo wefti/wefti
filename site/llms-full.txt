@@ -25,7 +25,7 @@ The scorecard records the frozen source commit `a9c2289f20dd0cbb4bc6bca880a61e43
 - A new tree with a shared probe cache took 468.3 ms with Wefti and 3,417.6 ms with CMake (7.30x). A leaf edit took Wefti 58.3 ms at the median and 58.6 ms at the 95th percentile. The CMake median was 136.1 ms (2.34x).
 - On DuckDB, OpenCV, Protobuf, Qt Base, and LLVM, geometric mean speedups were 1.31x cold, 2.21x with a warm probe cache, and 2.24x after a leaf edit.
 - The macOS arm64 executable is 18,352,560 bytes (17.50 MiB). It is 0.89 MiB smaller than the v0.3.1 executable of 19,286,032 bytes (18.39 MiB). Its SHA-256 is `7beab5799377c5d715f08ebcaaf59b57f22b4b5f9aa52c249e9dc4c6bb3be3a6`. The macOS arm64 release archive SHA-256 is `0666473bb24a86029f71a33d44b85240c7fa47474d258a06556e505ead3746ce`.
-- The browser WebAssembly file is 6,653,960 bytes (6.35 MiB). Gzip level 9 reduces it to 2,591,802 bytes (2.47 MiB).
+- The v0.4.0 browser WebAssembly file is 6,653,960 bytes (6.35 MiB). Gzip level 9 reduces it to 2,591,802 bytes (2.47 MiB).
 
 | Platform | Suites passed | Cases passed | Pass rate |
 | --- | --- | --- | --- |

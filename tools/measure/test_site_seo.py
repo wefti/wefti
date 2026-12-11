@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+import hashlib
 from html import unescape
 from html.parser import HTMLParser
 import json
@@ -1079,6 +1080,19 @@ class SiteSeoTests(unittest.TestCase):
         self.assertEqual(organization["url"], REPO_URL)
         self.assertEqual(organization["logo"], f"{SITE_ORIGIN}assets/wefti-mark-dark.svg")
         self.assertEqual(app["publisher"], {"@id": organization["@id"]})
+
+    def test_playground_version_and_size_match_the_served_module(self) -> None:
+        facts = json.loads((SITE_DIR / "data/facts.json").read_text(encoding="utf-8"))
+        info = facts["playground"]
+        binary = (SITE_DIR / "wasm/wefti_wasm.wasm").read_bytes()
+        self.assertEqual(info["sha256"], hashlib.sha256(binary).hexdigest())
+        self.assertEqual(info["wasmSizeBytes"], len(binary))
+        page = (SITE_DIR / "playground.html").read_text(encoding="utf-8")
+        self.assertIn(f'The Wefti {info["version"]} module', page)
+        self.assertIn(f'"softwareVersion": "{info["version"]}"', page)
+        for key in ("wasmSizeBytes", "wasmGzipSizeBytes"):
+            size = info[key]
+            self.assertIn(f"{size / 2**20:.2f} MiB ({size:,} bytes)", page)
 
     def test_playground_and_dashboard_jsonld(self) -> None:
         _, pg = parse_page("playground.html")
