@@ -35,7 +35,7 @@ When you call it as `cmake`, `ccmake`, `ctest`, or `cpack`, or set `WEFTI_ORACLE
 
 ## Build with the built-in Ninja executor
 
-`wefti build [<dir>] [<targets>...]` uses the built-in Ninja 1.13.2 executor. By default, it uses the `build` subdirectory if it contains `CMakeCache.txt` or `build.ninja`. Otherwise, it uses the current directory. Omit the targets to build the default targets from the Ninja manifest.
+`wefti build [<dir>] [<targets>...]` uses the built-in Ninja 1.13.2 executor. By default, it uses the `build` subdirectory if it contains `CMakeCache.txt` or `build.ninja`. Otherwise, it uses the current directory. A relative `<dir>` must contain `CMakeCache.txt` or `build.ninja` when the default directory is a build tree. Otherwise, the name is a target, for example `wefti build docs`. Omit the targets to build the default targets from the Ninja manifest.
 
 ```sh
 wefti build build -j 4

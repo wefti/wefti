@@ -235,11 +235,7 @@ fn parse<'a>(
             _ => {
                 if mode == Frontend::Native && dir.is_none() && options.targets.is_empty() {
                     let candidate = path::to_native(raw);
-                    if candidate.is_absolute()
-                        || host
-                            .metadata(&host.initial_cwd().join(&candidate), Follow::Yes)
-                            .is_ok_and(|info| info.kind == FileKind::Dir)
-                    {
+                    if names_build_dir(host, &candidate) {
                         dir = Some(candidate);
                         continue;
                     }
@@ -269,15 +265,35 @@ fn utf8(raw: &[u8]) -> Result<&str, String> {
 }
 
 fn default_dir(host: &dyn Host) -> PathBuf {
-    let build = host.initial_cwd().join("build");
-    if ["CMakeCache.txt", "build.ninja"].iter().any(|file| {
-        host.metadata(&build.join(file), Follow::Yes)
-            .is_ok_and(|meta| meta.kind == FileKind::File)
-    }) {
+    if is_build_tree(host, &host.initial_cwd().join("build")) {
         "build".into()
     } else {
         PathBuf::new()
     }
+}
+
+fn is_build_tree(host: &dyn Host, dir: &Path) -> bool {
+    ["CMakeCache.txt", "build.ninja"].iter().any(|file| {
+        host.metadata(&dir.join(file), Follow::Yes)
+            .is_ok_and(|meta| meta.kind == FileKind::File)
+    })
+}
+
+/// Return whether the first operand of `wefti build` is the build directory.
+///
+/// A build tree has a directory for each `add_subdirectory()`, and a source tree
+/// has directories such as `docs` that often share a name with a target. So a
+/// relative directory is the build directory only when it is a build tree, or
+/// when the default directory is not a build tree.
+fn names_build_dir(host: &dyn Host, candidate: &Path) -> bool {
+    if candidate.is_absolute() {
+        return true;
+    }
+    let cwd = host.initial_cwd();
+    let dir = cwd.join(candidate);
+    host.metadata(&dir, Follow::Yes)
+        .is_ok_and(|info| info.kind == FileKind::Dir)
+        && (is_build_tree(host, &dir) || !is_build_tree(host, &cwd.join(default_dir(host))))
 }
 
 fn configured_manifest(
@@ -313,4 +329,65 @@ fn configured_manifest(
         return Err("The configuration name must be one path component.".into());
     }
     Ok(Some(format!("build-{config}.ninja").into()))
+}
+
+#[cfg(test)]
+mod tests {
+    use std::error::Error;
+
+    use wefti_host::PureHost;
+
+    use super::*;
+
+    fn parse_native(host: &PureHost, args: &[&str]) -> Result<BuildOptions, String> {
+        let args: Vec<BString> = args.iter().copied().map(BString::from).collect();
+        let mut options = BuildOptions::default();
+        parse(host, Frontend::Native, &args, &mut options)?;
+        Ok(options)
+    }
+
+    #[test]
+    fn a_directory_that_is_not_a_build_tree_names_a_target() -> Result<(), Box<dyn Error>> {
+        // The current directory is the build tree, and `docs` is its subdirectory.
+        let host = PureHost::default();
+        host.seed_file(Path::new("/work/build.ninja"), b"")?;
+        host.seed_file(Path::new("/work/docs/cmake_install.cmake"), b"")?;
+        host.seed_file(Path::new("/work/out/CMakeCache.txt"), b"")?;
+        let options = parse_native(&host, &["docs"])?;
+        assert_eq!(options.dir, PathBuf::new());
+        assert_eq!(options.targets, ["docs"]);
+        let options = parse_native(&host, &["out", "docs"])?;
+        assert_eq!(options.dir, Path::new("out"));
+        assert_eq!(options.targets, ["docs"]);
+
+        // The current directory is the source tree, and `build` is the build tree.
+        let host = PureHost::default();
+        host.seed_file(Path::new("/work/build/CMakeCache.txt"), b"")?;
+        host.seed_file(Path::new("/work/docs/CMakeLists.txt"), b"")?;
+        let options = parse_native(&host, &["docs"])?;
+        assert_eq!(options.dir, Path::new("build"));
+        assert_eq!(options.targets, ["docs"]);
+        let options = parse_native(&host, &["build", "docs"])?;
+        assert_eq!(options.dir, Path::new("build"));
+        assert_eq!(options.targets, ["docs"]);
+        Ok(())
+    }
+
+    #[test]
+    fn a_directory_names_the_build_tree_when_no_default_exists() -> Result<(), Box<dyn Error>> {
+        let host = PureHost::default();
+        host.seed_file(Path::new("/work/fresh/notes.txt"), b"")?;
+        let options = parse_native(&host, &["fresh", "app"])?;
+        assert_eq!(options.dir, Path::new("fresh"));
+        assert_eq!(options.targets, ["app"]);
+        let absolute = if cfg!(windows) {
+            "C:/elsewhere"
+        } else {
+            "/elsewhere"
+        };
+        let options = parse_native(&host, &[absolute])?;
+        assert_eq!(options.dir, Path::new(absolute));
+        assert!(options.targets.is_empty());
+        Ok(())
+    }
 }
