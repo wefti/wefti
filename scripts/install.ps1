@@ -261,6 +261,9 @@ function Expand-WeftiArchive {
         $fullStage += [IO.Path]::DirectorySeparatorChar
     }
 
+    $maxExtractedBytes = 512MB
+    $extractedBytes = 0
+    $buffer = New-Object byte[] 81920
     $top = $null
     $zip = [IO.Compression.ZipFile]::OpenRead($ArchivePath)
     try {
@@ -333,7 +336,13 @@ function Expand-WeftiArchive {
                 try {
                     $destination = [IO.File]::Open($destPath, [IO.FileMode]::CreateNew, [IO.FileAccess]::Write)
                     try {
-                        $source.CopyTo($destination)
+                        while (($read = $source.Read($buffer, 0, $buffer.Length)) -gt 0) {
+                            $extractedBytes += $read
+                            if ($extractedBytes -gt $maxExtractedBytes) {
+                                Stop-Install 'The archive expands to more than 512 MiB.'
+                            }
+                            $destination.Write($buffer, 0, $read)
+                        }
                     } finally {
                         $destination.Dispose()
                     }
@@ -621,6 +630,9 @@ if ($Help) {
 
 if ([string]::IsNullOrWhiteSpace($Prefix)) {
     Stop-Install 'Specify -Prefix when LOCALAPPDATA is not set.'
+}
+if ($Prefix -match '[\x00-\x1f\x7f]') {
+    Stop-Install 'The prefix must not contain control characters such as a newline.'
 }
 
 $prefixFull = Resolve-FullPath -Path $Prefix

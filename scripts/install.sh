@@ -95,6 +95,11 @@ while [[ $# -gt 0 ]]; do
   shift
 done
 
+if [[ "$prefix" == *[[:cntrl:]]* ]]; then
+  printf 'The prefix must not contain control characters such as a newline.\n' >&2
+  exit 2
+fi
+
 if [[ -n "$version" ]]; then
   if [[ "$mode" != release || "$uninstall" == true ]]; then
     printf 'Use --version only to download a release.\n' >&2
@@ -128,10 +133,18 @@ is_wefti_link() {
 wire_begin='# >>> wefti >>>'
 wire_end='# <<< wefti <<<'
 
-# Quote a value so that a POSIX shell, zsh, or fish reads it as one literal word.
+# Quote a value so that a POSIX shell or zsh reads it as one literal word.
 shell_quote() {
   printf "'"
   printf '%s' "$1" | sed "s/'/'\\\\''/g"
+  printf "'"
+}
+
+# Quote a value so that fish reads it as one literal word.
+# In fish, a backslash in single quotes escapes a backslash or a quote.
+fish_quote() {
+  printf "'"
+  printf '%s' "$1" | sed -e 's/\\/\\\\/g' -e "s/'/\\\\'/g"
   printf "'"
 }
 
@@ -214,10 +227,10 @@ wire_current_shell() {
       ;;
     */fish|fish)
       printf '\nAdd these lines to ~/.config/fish/config.fish:\n'
-      printf '  fish_add_path %s\n' "$(shell_quote "$root/bin")"
+      printf '  fish_add_path %s\n' "$(fish_quote "$root/bin")"
       file="$root/share/fish/vendor_completions.d/wefti.fish"
       if [[ -f "$file" ]]; then
-        printf '  source %s\n' "$(shell_quote "$file")"
+        printf '  source %s\n' "$(fish_quote "$file")"
       fi
       ;;
     *)
@@ -498,7 +511,7 @@ case "$mode" in
       printf 'Download the latest release checksums.\n'
     fi
     checksum="$work/SHA256SUMS.txt"
-    if ! curl -fsSL --retry 3 --connect-timeout 20 --max-time 600 \
+    if ! curl -fsSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 20 --max-time 600 \
       "$downloads/SHA256SUMS.txt" -o "$checksum"; then
       die "Could not download $downloads/SHA256SUMS.txt. Check the version, or clone the repository and run scripts/install.sh --from-source."
     fi
@@ -513,7 +526,7 @@ case "$mode" in
     fi
     archive="$work/$name"
     printf 'Download %s.\n' "$name"
-    curl -fSL --retry 3 --connect-timeout 20 --max-time 600 --progress-bar \
+    curl -fSL --proto '=https' --proto-redir '=https' --retry 3 --connect-timeout 20 --max-time 600 --progress-bar \
       "$downloads/$name" -o "$archive"
     ;;
 esac
@@ -556,6 +569,21 @@ extra_share_files = (
     Path("share/wefti/completions/wefti.ps1"),
 )
 
+max_extracted_bytes = 512 * 1024 * 1024
+extracted_bytes = 0
+
+
+def extract_file(tar: tarfile.TarFile, member: tarfile.TarInfo, output: Path, mode: int) -> None:
+    global extracted_bytes
+    extracted_bytes += member.size
+    if extracted_bytes > max_extracted_bytes:
+        raise ValueError(f"The archive expands to more than {max_extracted_bytes // (1024 * 1024)} MiB.")
+    output.parent.mkdir(parents=True, exist_ok=True)
+    with tar.extractfile(member) as source, output.open("xb") as destination:
+        shutil.copyfileobj(source, destination)
+    output.chmod(mode)
+
+
 try:
     if checksum:
         lines = Path(checksum).read_text(encoding="ascii").splitlines()
@@ -588,10 +616,7 @@ try:
                 if relative in binaries:
                     output = work / relative
                     if member.isfile():
-                        output.parent.mkdir(parents=True, exist_ok=True)
-                        with tar.extractfile(member) as source, output.open("xb") as destination:
-                            shutil.copyfileobj(source, destination)
-                        output.chmod(0o755 if member.mode & 0o111 else 0o644)
+                        extract_file(tar, member, output, 0o755 if member.mode & 0o111 else 0o644)
                     elif relative == lsp_rel and member.issym():
                         link = PurePosixPath(member.linkname)
                         if (
@@ -611,37 +636,25 @@ try:
                     if member.isdir():
                         output.mkdir(parents=True, exist_ok=True)
                     elif member.isfile():
-                        output.parent.mkdir(parents=True, exist_ok=True)
-                        with tar.extractfile(member) as source, output.open("xb") as destination:
-                            shutil.copyfileobj(source, destination)
-                        output.chmod(0o755 if member.mode & 0o111 else 0o644)
+                        extract_file(tar, member, output, 0o755 if member.mode & 0o111 else 0o644)
                     else:
                         raise ValueError(f"Invalid archive entry {member.name!r}.")
                 elif relative in extra_share_files:
                     if not member.isfile():
                         raise ValueError(f"Invalid archive entry {member.name!r}.")
                     output = work / relative
-                    output.parent.mkdir(parents=True, exist_ok=True)
-                    with tar.extractfile(member) as source, output.open("xb") as destination:
-                        shutil.copyfileobj(source, destination)
-                    output.chmod(0o644)
+                    extract_file(tar, member, output, 0o644)
                 elif relative in doc_files:
                     if not member.isfile():
                         raise ValueError(f"Invalid archive entry {member.name!r}.")
                     output = work / doc_dir / relative
-                    output.parent.mkdir(parents=True, exist_ok=True)
-                    with tar.extractfile(member) as source, output.open("xb") as destination:
-                        shutil.copyfileobj(source, destination)
-                    output.chmod(0o644)
+                    extract_file(tar, member, output, 0o644)
                 elif relative.is_relative_to(licences_dir):
                     output = work / doc_dir / relative
                     if member.isdir():
                         output.mkdir(parents=True, exist_ok=True)
                     elif member.isfile():
-                        output.parent.mkdir(parents=True, exist_ok=True)
-                        with tar.extractfile(member) as source, output.open("xb") as destination:
-                            shutil.copyfileobj(source, destination)
-                        output.chmod(0o644)
+                        extract_file(tar, member, output, 0o644)
                     else:
                         raise ValueError(f"Invalid archive entry {member.name!r}.")
 
@@ -986,7 +999,7 @@ fi
 if ! "$on_path"; then
   if ! "$wire_shell"; then
     printf '\n%s is not on PATH. Add this line to your shell profile (for example ~/.bashrc or ~/.zshrc):\n' "$bin_dir"
-    printf '  export PATH="%s:$PATH"\n' "$bin_dir"
+    printf '  export PATH=%s:"$PATH"\n' "$(shell_quote "$bin_dir")"
   fi
 elif "$alias_cmake"; then
   first="$(command -v cmake || true)"

@@ -488,6 +488,7 @@ class InstallShTests(unittest.TestCase):
         curl = fake_bin / "curl"
         curl.write_text(
             "#!/bin/sh\n"
+            f'printf "%s\\n" "$*" >> "{log}.args"\n'
             'url=""; out=""\n'
             'while [ $# -gt 0 ]; do\n'
             '  case "$1" in\n'
@@ -521,6 +522,15 @@ class InstallShTests(unittest.TestCase):
         res = self.run_install("--version", "0.3.0", path_entries=[str(fake_bin)])
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("Release v0.3.0 has no archive for ", res.stderr)
+
+    def test_release_downloads_allow_only_https(self) -> None:
+        fake_bin, log = self.fake_release(["0.2.0"])
+        res = self.run_install(path_entries=[str(fake_bin)])
+        self.assertEqual(res.returncode, 0, res.stderr)
+        calls = Path(f"{log}.args").read_text(encoding="utf-8").splitlines()
+        self.assertEqual(len(calls), 2)
+        for call in calls:
+            self.assertIn("--proto =https --proto-redir =https", call)
 
     def test_latest_release_uses_the_latest_download_url(self) -> None:
         fake_bin, log = self.fake_release(["0.2.0"])
@@ -716,6 +726,52 @@ class InstallShTests(unittest.TestCase):
         self.assertNotEqual(res.returncode, 0)
         self.assertIn("Invalid archive entry", res.stderr)
         self.assertFalse(os.path.lexists(self.prefix / "bin" / "wefti"))
+
+    def test_prefix_with_a_control_character_is_rejected(self) -> None:
+        archive = _make_fake_archive(self.archives)
+        for prefix in (f"{self.prefix}\nexport X=1", f"{self.prefix}\r", f"{self.prefix}\x1b[2J"):
+            for how in ("option", "environment"):
+                with self.subTest(prefix=prefix, how=how):
+                    if how == "option":
+                        res = self.run_install("--archive", str(archive), "--prefix", prefix)
+                    else:
+                        res = self.run_install("--archive", str(archive), extra_env={"PREFIX": prefix})
+                    self.assertEqual(res.returncode, 2, res.stdout + res.stderr)
+                    self.assertIn("control characters", res.stderr)
+                    self.assertFalse(Path(prefix).exists())
+
+    def test_shell_hints_quote_a_prefix_with_quotes_and_backslashes(self) -> None:
+        archive = _make_fake_archive(self.archives, include_completions_and_man=True)
+        prefix = self.root / "it's a \\ dir"
+        bin_dir = f"{prefix}/bin"
+
+        res = self.run_install("--archive", str(archive), extra_env={"PREFIX": str(prefix)})
+        self.assertEqual(res.returncode, 0, res.stdout + res.stderr)
+        hint = next(line.strip() for line in res.stdout.splitlines() if "export PATH=" in line)
+        shown = subprocess.run(
+            ["/bin/bash", "-c", f'PATH=/rest; {hint}; printf "%s" "$PATH"'],
+            stdout=subprocess.PIPE,
+            text=True,
+            timeout=15,
+        ).stdout
+        self.assertEqual(shown, f"{bin_dir}:/rest")
+
+        output = self.wire(archive, shell="/usr/local/bin/fish", PREFIX=str(prefix)).stdout
+        fish_bin = bin_dir.replace("\\", "\\\\").replace("'", "\\'")
+        self.assertIn(f"fish_add_path '{fish_bin}'", output)
+
+    def test_archive_that_expands_past_the_limit_is_rejected(self) -> None:
+        member = tarfile.TarInfo("wefti-0.1.0-test/share/cmake-4.5/Modules/huge.cmake")
+        member.size = 513 * 1024 * 1024
+        raw = io.BytesIO()
+        with tarfile.open(fileobj=raw, mode="w:gz") as tar:
+            tar.fileobj.write(member.tobuf())
+        archive = self.archives / "huge.tar.gz"
+        archive.write_bytes(raw.getvalue())
+        res = self.run_install("--archive", str(archive))
+        self.assertNotEqual(res.returncode, 0)
+        self.assertIn("expands to more than 512 MiB", res.stderr)
+        self.assertFalse((self.prefix / "share" / "cmake-4.5").exists())
 
     def test_bad_sha256_rejected_and_missing_sidecar_warns(self) -> None:
         bad_archive = _make_fake_archive(self.archives, archive_name="bad.tar.gz", sidecar="bad")
@@ -1746,6 +1802,14 @@ class InstallPs1ShellWiringTests(unittest.TestCase):
                 result = self.run_script("-Uninstall", option)
                 self.assertNotEqual(result.returncode, 0)
                 self.assertIn("Use -Uninstall alone", result.stderr + result.stdout)
+
+    def test_prefix_with_a_control_character_is_rejected(self) -> None:
+        for prefix in (f"{self.prefix}\nX", f"{self.prefix}\r"):
+            with self.subTest(prefix=prefix):
+                result = self.pwsh("-File", str(self.script), "-Prefix", prefix, "-Archive", str(self.archive))
+                self.assertNotEqual(result.returncode, 0)
+                self.assertIn("control characters", result.stderr + result.stdout)
+                self.assertFalse(Path(prefix).exists())
 
 
 if __name__ == "__main__":
