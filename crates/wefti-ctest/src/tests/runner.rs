@@ -307,6 +307,64 @@ fn shows_each_nul_byte_of_test_output_as_a_line_break() -> TestResult {
 }
 
 #[test]
+fn ends_each_output_line_with_a_newline_before_the_regular_expressions() -> TestResult {
+    let host = tree(
+        r#"
+add_test(nul "/work/tool" nul)
+add_test(plain "/work/tool" plain)
+add_test(crlf "/work/tool" crlf)
+add_test(cr "/work/tool" cr)
+add_test(empty "/work/tool" empty)
+add_test(only_nul "/work/tool" only_nul)
+add_test(stderr "/work/tool" stderr)
+set_tests_properties(nul plain PROPERTIES PASS_REGULAR_EXPRESSION "b$")
+set_tests_properties(crlf stderr PROPERTIES PASS_REGULAR_EXPRESSION "^a\nb\n$")
+set_tests_properties(cr PROPERTIES PASS_REGULAR_EXPRESSION "b\r\n$")
+set_tests_properties(empty PROPERTIES PASS_REGULAR_EXPRESSION "^$")
+set_tests_properties(only_nul PROPERTIES PASS_REGULAR_EXPRESSION "^\n$")
+"#,
+    )?;
+    host.seed_file(Path::new("/work/tool"), b"")?;
+    host.set_command_handler(|_, request, _| {
+        let argument = request.pipeline[0].args[0].to_string();
+        let stdout: &[u8] = match argument.as_str() {
+            "nul" => b"a\0b",
+            "plain" => b"ab",
+            "crlf" => b"a\r\nb",
+            "cr" => b"ab\r",
+            "only_nul" => b"\0",
+            _ => b"",
+        };
+        let stderr: &[u8] = if argument == "stderr" { b"a\r\0b" } else { b"" };
+        Ok(RunOutput {
+            stderr: stderr.to_vec(),
+            ..output(ProcessResult::Exited(0), stdout)
+        })
+    })?;
+    assert_eq!(invoke(&host, &[]), 8);
+    // CTest 4.5.1 on macOS fails the first two tests and passes the others.
+    let stdout = String::from_utf8(host.stream_bytes(Stream::Stdout).to_vec())?;
+    let failed: Vec<_> = stdout
+        .lines()
+        .filter(|line| line.contains("***Failed  Required regular expression not found."))
+        .collect();
+    assert_eq!(failed.len(), 2, "{stdout}");
+    assert!(failed[0].contains("#1: nul "), "{stdout}");
+    assert!(failed[1].contains("#2: plain "), "{stdout}");
+    assert!(
+        stdout.contains("71% tests passed, 2 tests failed out of 7"),
+        "{stdout}"
+    );
+    let log = state::last_log(host.as_ref(), Path::new("/work"))?.ok_or("Missing test log")?;
+    let log = String::from_utf8(log)?;
+    assert!(log.contains("\na\nb\n<end of output>"), "{log}");
+    assert!(log.contains("\nab\n<end of output>"), "{log}");
+    assert!(log.contains("\nab\r\n<end of output>"), "{log}");
+    assert!(log.contains("----\n<end of output>"), "{log}");
+    Ok(())
+}
+
+#[test]
 fn label_summary_lists_the_labels_of_tests_that_did_not_run() -> TestResult {
     let host = tree(
         r#"

@@ -510,7 +510,7 @@ impl<'a> RunState<'a> {
                 format!("Test {kind} Reason:\n{reason}\n")
             });
         let footer = format!(
-            "\n<end of output>\nTest time = {:6.2} sec\n{status}\n{reason}",
+            "<end of output>\nTest time = {:6.2} sec\n{status}\n{reason}",
             result.elapsed.as_secs_f64()
         );
         let limit = Limits::default().max_value_bytes;

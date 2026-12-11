@@ -438,7 +438,6 @@ impl<'a> Report<'a> {
                 self.write(format_args!("{}: ", test.number));
                 self.emit(Stream::Stdout, line);
             }
-            self.end_output_line(&result.output);
         }
         let dots = ".".repeat(self.name_width.saturating_sub(test.name.len()).min(4096) + 3);
         let progress_width = self.total.to_string().len();
@@ -459,9 +458,8 @@ impl<'a> Report<'a> {
             width = self.number_width + 1,
         ));
         if !self.options.verbose && result.status.failed() && self.options.output_on_failure {
-            // CTest ends the output with a newline and then writes one more.
+            // The output ends with a newline, and CTest then writes one more.
             self.emit(Stream::Stdout, &result.output);
-            self.end_output_line(&result.output);
             self.emit(Stream::Stdout, b"\n");
         }
     }
@@ -542,12 +540,6 @@ impl<'a> Report<'a> {
             self.emit(Stream::Stderr, format!("{detail}\n").as_bytes());
         } else {
             self.emit(Stream::Stdout, format!("{detail}\n").as_bytes());
-        }
-    }
-
-    fn end_output_line(&self, output: &[u8]) {
-        if output.last().is_some_and(|&byte| byte != b'\n') {
-            self.emit(Stream::Stdout, b"\n");
         }
     }
 

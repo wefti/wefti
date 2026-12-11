@@ -487,14 +487,9 @@ pub(crate) fn execute(
             let snippet = instrument.zip(sample).and_then(|(instrument, sample)| {
                 instrument.test(test, request, (&run, metrics), sample, elapsed)
             });
-            let mut output = run.stdout;
-            output.extend(run.stderr);
-            // CTest reads a NUL byte of test output as a line break.
-            for byte in &mut output {
-                if *byte == 0 {
-                    *byte = b'\n';
-                }
-            }
+            let mut raw = run.stdout;
+            raw.extend(run.stderr);
+            let output = test_output_lines(&raw);
             let mut result = match run.results.first() {
                 Some(ProcessResult::Exited(code)) => ResultLine {
                     exit_code: Some(*code),
@@ -518,6 +513,24 @@ pub(crate) fn execute(
     result.elapsed =
         elapsed.saturating_sub(matched_at.map_or(Duration::ZERO, |at| at.saturating_sub(started)));
     result
+}
+
+/// Reads test output the way CTest does: as lines that end at a newline or a NUL byte.
+/// A CR before the line end is dropped, and each line, the last one included, gets a newline.
+fn test_output_lines(raw: &[u8]) -> Vec<u8> {
+    let mut output = Vec::with_capacity(raw.len() + 1);
+    let mut lines = raw.split(|&byte| byte == b'\n' || byte == 0).peekable();
+    while let Some(line) = lines.next() {
+        if lines.peek().is_some() {
+            output.extend_from_slice(line.strip_suffix(b"\r").unwrap_or(line));
+        } else if line.is_empty() {
+            break;
+        } else {
+            output.extend_from_slice(line);
+        }
+        output.push(b'\n');
+    }
+    output
 }
 
 fn exited(test: &PlannedTest, code: i32, output: &[u8]) -> ResultLine {
