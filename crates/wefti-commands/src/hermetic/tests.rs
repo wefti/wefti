@@ -19,10 +19,19 @@ fn absolute(path: &str) -> PathBuf {
 }
 
 fn setup(mode: HermeticMode) -> HostResult<(Arc<PureHost>, HermeticRuntime)> {
+    setup_on(mode, false)
+}
+
+fn setup_on(mode: HermeticMode, windows: bool) -> HostResult<(Arc<PureHost>, HermeticRuntime)> {
     let source = absolute("/project");
     let build = absolute("/build");
     let tool = absolute("/bin/approved");
     let host = Arc::new(PureHost::new(source.clone(), tool.clone()));
+    if windows {
+        let mut system = host.system();
+        system.sysname = "Windows".into();
+        host.set_system(system)?;
+    }
     host.seed_file(&source.join("CMakeLists.txt"), b"set(READY 1)\n")?;
     host.seed_file(&absolute("/private/data"), b"private file content")?;
     host.create_dir_all(&build)?;
@@ -1865,7 +1874,8 @@ fn child_run(
     program: &str,
     args: &[&str],
 ) -> HostResult<(Result<RunRequest, String>, HermeticRuntime)> {
-    let (inner, runtime) = setup(mode)?;
+    // PureHost reports PureOS by default. The child uses native file URLs.
+    let (inner, runtime) = setup_on(mode, cfg!(windows))?;
     for name in ["cmake", "curl"] {
         inner.symlink(&absolute("/bin/approved"), &absolute("/bin").join(name))?;
     }
