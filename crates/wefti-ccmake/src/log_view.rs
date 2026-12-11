@@ -117,7 +117,7 @@ impl LogView {
         }
         match key {
             Key::Ctrl(b'c') => LogAction::Quit,
-            Key::Char('e' | 'o' | 'q') | Key::Esc => LogAction::Close,
+            Key::Char('e' | 'o') => LogAction::Close,
             Key::Down | Key::Char('j') | Key::Ctrl(b'n') => {
                 let next = (self.scroll.saturating_add(1)).min(max_scroll);
                 if next != self.scroll {
@@ -242,4 +242,20 @@ impl LogView {
 
 const fn viewport_height(rows: u16) -> usize {
     rows.saturating_sub(6) as usize
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn only_e_and_o_close_the_log() {
+        let mut view = LogView::from_log("Configure produced the following output", &[], false);
+        for key in [Key::Char('q'), Key::Esc, Key::Enter, Key::Char('x')] {
+            assert_ne!(view.handle_key(key, 80, 24), LogAction::Close, "{key:?}");
+        }
+        for key in [Key::Char('e'), Key::Char('o')] {
+            assert_eq!(view.handle_key(key, 80, 24), LogAction::Close, "{key:?}");
+        }
+    }
 }
