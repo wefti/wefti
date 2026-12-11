@@ -562,6 +562,32 @@ impl UnitFrame {
         reads.insert(name.into(), value());
         self.read_count += 1;
     }
+
+    fn absorb(&mut self, child: &Self) {
+        for (kind, reads) in ReadKind::ALL.into_iter().zip(&child.reads) {
+            for (name, value) in reads {
+                if self.opaque.is_some() {
+                    return;
+                }
+                match kind {
+                    ReadKind::Cache if self.cache_written.contains(name) => {}
+                    ReadKind::Command if self.commands_defined.contains(name) => {}
+                    ReadKind::DeferQueue if self.deferred_dirs.contains(name.as_slice()) => {
+                        self.opaque
+                            .get_or_insert("deferred-call query after a deferred call".into());
+                    }
+                    _ => self.read(kind, name, || *value),
+                }
+            }
+        }
+        self.cache_written
+            .extend(child.cache_written.iter().cloned());
+        self.commands_defined
+            .extend(child.commands_defined.iter().cloned());
+        self.deferred_dirs
+            .extend(child.deferred_dirs.iter().cloned());
+        self.used.extend(child.used.iter().cloned());
+    }
 }
 
 /// Effects of a validated record, prepared so that applying them cannot fail.
@@ -752,6 +778,18 @@ impl UnitEngine {
         }
     }
 
+    fn innermost(&self, f: impl FnOnce(&mut UnitFrame)) {
+        if self.paused.get() > 0 {
+            return;
+        }
+        if let Ok(mut frames) = self.frames.try_borrow_mut()
+            && let Some(frame) = frames.last_mut()
+            && frame.opaque.is_none()
+        {
+            f(frame);
+        }
+    }
+
     fn mark_opaque(&self, reason: Cow<'static, str>) {
         self.each_frame(|frame| {
             frame.opaque.get_or_insert_with(|| reason.clone());
@@ -934,7 +972,7 @@ impl Interp {
             return;
         };
         let value = || self.project.cache.get(name).map(CacheRecord::digest_of);
-        units.each_frame(|frame| {
+        units.innermost(|frame| {
             if !frame.cache_written.contains(name) {
                 frame.read(ReadKind::Cache, name, value);
             }
@@ -952,7 +990,7 @@ impl Interp {
     /// marks it used without that user.
     pub(crate) fn note_unit_variable_use(&self, name: &[u8]) {
         if let Some(units) = self.units().filter(|units| units.active()) {
-            units.each_frame(|frame| {
+            units.innermost(|frame| {
                 if !frame.used.contains(name) {
                     frame.used.insert(name.into());
                 }
@@ -968,7 +1006,7 @@ impl Interp {
         if units.cache_scope.get() == 0 {
             units.mark_opaque("cache write outside a cache command".into());
         }
-        units.each_frame(|frame| {
+        units.innermost(|frame| {
             if !frame.cache_written.contains(name) {
                 frame.cache_written.insert(name.into());
             }
@@ -1043,7 +1081,7 @@ impl Interp {
         } else {
             name
         };
-        units.each_frame(|frame| {
+        units.innermost(|frame| {
             if !frame.commands_defined.contains(lower) {
                 frame.read(ReadKind::Command, lower, || self.command_digest(lower));
             }
@@ -1053,7 +1091,7 @@ impl Interp {
     /// Record an `if(TARGET)` lookup.
     pub(crate) fn note_unit_target(&self, name: &[u8]) {
         if let Some(units) = self.units().filter(|units| units.active()) {
-            units.each_frame(|frame| {
+            units.innermost(|frame| {
                 frame.read(ReadKind::Target, name, || self.unit_target(name));
             });
         }
@@ -1062,7 +1100,7 @@ impl Interp {
     /// Record a read of global property `name`.
     pub(crate) fn note_unit_global_property(&self, name: &[u8]) {
         if let Some(units) = self.units().filter(|units| units.active()) {
-            units.each_frame(|frame| {
+            units.innermost(|frame| {
                 frame.read(ReadKind::GlobalProperty, name, || {
                     self.unit_global_property(name)
                 });
@@ -1081,7 +1119,7 @@ impl Interp {
     /// Record an `if(TEST)` lookup.
     pub(crate) fn note_unit_test(&self, name: &[u8]) {
         if let Some(units) = self.units().filter(|units| units.active()) {
-            units.each_frame(|frame| {
+            units.innermost(|frame| {
                 frame.read(ReadKind::Test, name, || self.unit_test(name));
             });
         }
@@ -1125,7 +1163,7 @@ impl Interp {
             return;
         };
         let binary = self.dir_binary(dir);
-        units.each_frame(|frame| {
+        units.innermost(|frame| {
             if frame.deferred_dirs.contains(&binary) {
                 frame
                     .opaque
@@ -1142,7 +1180,7 @@ impl Interp {
     pub(crate) fn note_unit_defer_counter(&self) {
         if let Some(units) = self.units().filter(|units| units.active()) {
             let next = self.hooks.next_defer_id;
-            units.each_frame(|frame| {
+            units.innermost(|frame| {
                 frame.read(ReadKind::DeferCounter, &[], || {
                     Some(JournalDigest::hash(&next.to_le_bytes()))
                 });
@@ -1162,9 +1200,9 @@ impl Interp {
         };
         let (id, file, cmd) = call.parts();
         let record = DeferRecord::capture(&binary, id, file, cmd);
-        units.each_frame(|frame| {
-            frame.deferred_dirs.insert(binary.clone());
-            frame.events.push(UnitEffect::Defer(record.clone()));
+        units.each_frame(|frame| frame.events.push(UnitEffect::Defer(record.clone())));
+        units.innermost(|frame| {
+            frame.deferred_dirs.insert(binary);
         });
     }
 
@@ -1192,12 +1230,10 @@ impl Interp {
         // Without an old binding, the definition does not bind `_<lower>`: a later
         // lookup of that name reads the state at unit entry.
         let renamed = renamed.then(|| wefti_base::fold_command_name(&[b"_", lower].concat()));
-        units.each_frame(|frame| {
+        units.each_frame(|frame| frame.events.push(UnitEffect::Command(record.clone())));
+        units.innermost(|frame| {
             frame.commands_defined.insert(lower.into());
-            if let Some(renamed) = &renamed {
-                frame.commands_defined.insert(renamed.clone());
-            }
-            frame.events.push(UnitEffect::Command(record.clone()));
+            frame.commands_defined.extend(renamed);
         });
     }
 
@@ -1324,7 +1360,7 @@ impl Interp {
         }
         // The command can change each named entry through any cache access, so the
         // unit records the final state of each one.
-        units.each_frame(|frame| {
+        units.innermost(|frame| {
             for name in &names {
                 if !frame.cache_written.contains(*name) {
                     frame.cache_written.insert((*name).into());
@@ -2190,6 +2226,14 @@ impl Interp {
             effects.push(UnitEffect::MarkUsed {
                 name: name.to_vec(),
             });
+        }
+        if frame.opaque.is_none()
+            && let Some(units) = self.units()
+            && let Ok(mut frames) = units.frames.try_borrow_mut()
+            && let Some(parent) = frames.last_mut()
+            && parent.opaque.is_none()
+        {
+            parent.absorb(&frame);
         }
         let mut state: Vec<(UnitRead, Option<JournalDigest>)> =
             Vec::with_capacity(vars.reads.len().saturating_add(frame.read_count));
