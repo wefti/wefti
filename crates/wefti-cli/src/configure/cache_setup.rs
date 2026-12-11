@@ -124,7 +124,6 @@ pub(super) fn initialize_generator_cache(
 
 pub(super) fn initialize_standard_cache(
     cx: &mut Cx<'_>,
-    host: &dyn Host,
     src: &Path,
     bin: &Path,
     list_file: &BString,
@@ -173,10 +172,9 @@ pub(super) fn initialize_standard_cache(
         let value = cx.var_or_empty(key);
         cache::insert_internal(cx.cache(), key, value, help);
     }
-    initialize_cache_editor(cx, host);
 }
 
-fn initialize_cache_editor(cx: &mut Cx<'_>, host: &dyn Host) {
+pub(super) fn initialize_cache_editor(cx: &mut Cx<'_>, host: &dyn Host) {
     if !cx
         .project()
         .generator

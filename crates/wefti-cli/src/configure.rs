@@ -796,7 +796,6 @@ impl<'a> ConfigureSession<'a> {
         *interp.cx().cache() = saved;
         cache_setup::initialize_standard_cache(
             &mut interp.cx(),
-            host,
             &self.src,
             &self.bin,
             &self.list_file,
@@ -870,6 +869,7 @@ impl<'a> ConfigureSession<'a> {
         let project = cx.project();
         project.generator = GeneratorKind::from_name(&generator);
         project.generator_spec = spec.clone();
+        cache_setup::initialize_cache_editor(cx, host);
         Ok((generator, spec))
     }
 
@@ -1473,14 +1473,11 @@ fn resolve_directories(
     args: &[DirectoryArg],
     bare_profile_arg: Option<&Path>,
 ) -> (Option<PathBuf>, Option<PathBuf>) {
-    let explicit_binary = args
-        .iter()
-        .any(|arg| matches!(arg, DirectoryArg::Binary(_)));
     let cwd = host.initial_cwd();
     let mut source: Option<&Path> = None;
     let mut binary: Option<&Path> = None;
     // The source comes from a build tree (its `CMAKE_HOME_DIRECTORY`).
-    let mut source_from_cache = false;
+    let mut source_from_cache = None;
     // The current directory is the build directory until `-B` names another one.
     let mut binary_is_cwd = false;
     let mut replaced = Vec::new();
@@ -1496,15 +1493,15 @@ fn resolve_directories(
                     Some("CMakeCache.txt" | "CMakeLists.txt") => pos.parent().unwrap_or(pos),
                     _ => pos.as_path(),
                 };
-                if is_file(host, &path.join("CMakeCache.txt")) && !explicit_binary {
+                if is_file(host, &path.join("CMakeCache.txt")) {
                     binary = Some(path);
-                    source_from_cache = true;
+                    source_from_cache = Some(path);
                 } else if is_file(host, &path.join("CMakeLists.txt")) {
                     replace_source(&mut source, &mut replaced, path);
                     binary_is_cwd |= binary.is_none();
                 } else {
                     let exists = host.metadata(pos, Follow::Yes).is_ok();
-                    let has_source = source.is_some() || source_from_cache;
+                    let has_source = source.is_some() || source_from_cache.is_some();
                     let has_binary = binary.is_some() || binary_is_cwd;
                     match (has_source, has_binary) {
                         (false, false) => {
@@ -1543,7 +1540,16 @@ fn resolve_directories(
     if let Some((path, raw)) = extra {
         warn(path, BString::from(raw));
     }
-    (source.map(Path::to_path_buf), binary.map(Path::to_path_buf))
+    // A later -B replaces the build directory but keeps the source of the
+    // positional build tree. The caller loads the final cache separately.
+    let source = source.map(Path::to_path_buf).or_else(|| {
+        let previous = source_from_cache.filter(|path| Some(*path) != binary)?;
+        let saved = cache::load(host, previous).ok()?;
+        saved
+            .get(HOME_DIR)
+            .map(|entry| path::to_native(&entry.value))
+    });
+    (source, binary.map(Path::to_path_buf))
 }
 
 /// Set the source directory to `path`. Keep a different previous source directory for
@@ -1897,5 +1903,31 @@ fn positional_paths_follow_cmake_directory_selection() {
             .filter_map(|line| line.strip_prefix("   \"")?.strip_suffix('"'))
             .collect();
         assert_eq!(reported, *warnings, "{argv:?}:\n{stderr}");
+    }
+}
+
+#[cfg(all(test, unix))]
+#[test]
+fn the_last_build_directory_wins_and_a_cached_source_survives() {
+    let host = wefti_host::PureHost::default();
+    host.seed_file(
+        Path::new("/work/cached/CMakeCache.txt"),
+        b"CMAKE_HOME_DIRECTORY:INTERNAL=/work/src\n",
+    )
+    .unwrap();
+    for (argv, src, bin) in [
+        (["-B", "new", "cached"], None, "/work/cached"),
+        (["-B", "new", "cached/CMakeCache.txt"], None, "/work/cached"),
+        (["cached", "-B", "new"], Some("/work/src"), "/work/new"),
+    ] {
+        let args = argv.map(BString::from);
+        let options::ParseResult::Run(opts) =
+            options::parse(&args, crate::persona::Persona::Compat, &host)
+        else {
+            panic!("expected valid arguments");
+        };
+        let (source, binary) = resolve_directories(&host, &opts.directories, None);
+        assert_eq!(source.as_deref(), src.map(Path::new), "{argv:?}");
+        assert_eq!(binary.as_deref(), Some(Path::new(bin)), "{argv:?}");
     }
 }

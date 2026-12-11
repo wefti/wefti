@@ -78,7 +78,7 @@ add_custom_target(nested ALL COMMAND "$(MAKE)" -f "nested file.mk" "value=$liter
     assert!(
         recipe
             .to_string()
-            .contains("$(MAKE) -f 'nested file.mk' 'value=$$literal'")
+            .contains(r#"$(MAKE) -f "nested file.mk" "value=\$$literal""#)
     );
     Ok(())
 }
