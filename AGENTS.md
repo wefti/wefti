@@ -2,7 +2,7 @@
 
 Wefti is a Rust replacement for CMake 4.5.1. One binary supplies `cmake`, `ctest`, `cpack`, and `ccmake`, and adds native `wefti` commands. Wefti must behave like the CMake 4.5.1 binary, which this repository calls the oracle. When the two tools give different results, Wefti has the bug. The only exceptions are an oracle crash and an oracle result that changes from run to run.
 
-If `AGENTS.local.md` exists in the repository root, read it before you start. `CLAUDE.md` imports this file and `AGENTS.local.md` for Claude Code. Put personal Claude Code rules in `CLAUDE.local.md`, which is not in Git. It holds machine limits and workflow rules for one workstation, and it is not in Git.
+If `AGENTS.local.md` exists in the repository root, read it before you start. It specifies the limits and workflow for this workstation. `CLAUDE.md` imports this guide and `AGENTS.local.md` for Claude Code. Put personal Claude Code rules in `CLAUDE.local.md`. Git ignores both local files.
 
 [`CONTRIBUTING.md`](CONTRIBUTING.md) is the full contributor guide. This file is the short version for coding agents.
 
@@ -114,7 +114,7 @@ A small number of files carry an explicit `#[allow(...)]` for one of these lints
 
 ## Rules that need your judgment
 
-- **Keep the holdout sealed.** Do not read a sealed holdout manifest, ledger, or per-repository result. This includes the `split = "holdout"` entries of `conformance/corpus/unseen.toml`, a private holdout manifest, and the output of `tools/corpus/unseen_eval.py --show-holdout-details`. Use only the aggregate holdout counts, and debug with the `dev` split.
+- **Keep the holdout sealed.** Do not read a private candidate pool, sealed manifest, qualification ledger, or per-repository holdout result. This includes the `split = "holdout"` entries of `conformance/corpus/unseen.toml`, a private holdout manifest, and the output of `tools/corpus/unseen_eval.py --show-holdout-details`. Use only the aggregate holdout counts, and debug with the `dev` split.
 - **Wefti does not run upstream `cmake`.** No gate checks process execution, so you must keep this rule. The only code that runs the oracle is `wefti-harness`, its `wefti-verify` binary (which `wefti verify` starts), and `tools/`.
 - **Apply the limits.** Use the fields of `wefti_base::Limits` for recursion depth, value size, file reads, and regex steps. Check the time budget in evaluator loops.
 - **Use absolute paths.** Give `Host` filesystem operations an absolute path. Do not read or change the process working directory. Use `Host::initial_cwd()` for the start directory, and set `RunRequest::cwd` for a child process.
