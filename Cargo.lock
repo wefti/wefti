@@ -863,7 +863,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-api"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "indexmap",
  "jiff",
@@ -883,7 +883,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-archive"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bzip2",
  "crc32fast",
@@ -902,7 +902,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-base"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "bstr",
  "encoding_rs",
@@ -915,7 +915,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-build"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "thiserror",
  "wefti-base",
@@ -928,7 +928,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-buildinfo"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "wefti-base",
  "wefti-host",
@@ -937,7 +937,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-ccmake"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "rustix",
  "wefti-base",
@@ -947,7 +947,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-cli"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "jiff",
  "wefti-api",
@@ -986,7 +986,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-commands"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "indexmap",
  "jiff",
@@ -1011,7 +1011,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-cpack"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "thiserror",
  "wefti-archive",
@@ -1026,7 +1026,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-cps"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "thiserror",
  "wefti-base",
@@ -1036,7 +1036,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-ctest"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "thiserror",
  "wefti-base",
@@ -1054,7 +1054,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-cxxmodules"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "thiserror",
  "wefti-base",
@@ -1063,7 +1063,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-dap"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "tokio",
  "wefti-base",
@@ -1076,7 +1076,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-data"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "sha2",
  "tar",
@@ -1088,7 +1088,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-diag"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "thiserror",
  "wefti-base",
@@ -1097,7 +1097,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-eval"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "indexmap",
  "sha2",
@@ -1114,7 +1114,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-expr"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "thiserror",
  "wefti-base",
@@ -1126,7 +1126,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-fetch"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "thiserror",
  "wefti-base",
@@ -1137,14 +1137,14 @@ dependencies = [
 
 [[package]]
 name = "wefti-fortran"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "wefti-base",
 ]
 
 [[package]]
 name = "wefti-fuzz"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "wefti-archive",
  "wefti-base",
@@ -1163,7 +1163,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-gen-common"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "indexmap",
  "jiff",
@@ -1181,7 +1181,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-gen-make"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "wefti-base",
  "wefti-diag",
@@ -1194,7 +1194,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-gen-ninja"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "wefti-base",
  "wefti-cxxmodules",
@@ -1210,7 +1210,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-gen-vs"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "md-5",
  "wefti-base",
@@ -1225,7 +1225,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-gen-xcode"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "sha2",
  "wefti-base",
@@ -1239,7 +1239,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-genex"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "thiserror",
  "wefti-base",
@@ -1249,7 +1249,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-harness"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1265,7 +1265,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-host"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "calcifer-macos-acl",
  "jiff",
@@ -1282,7 +1282,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-instrument"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "nix",
  "rustix",
@@ -1296,7 +1296,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-json"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "thiserror",
  "wefti-base",
@@ -1304,7 +1304,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-language-tools"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "similar",
  "wefti-base",
@@ -1317,7 +1317,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-lsp"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "wefti-api",
  "wefti-base",
@@ -1337,7 +1337,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-model"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "indexmap",
  "thiserror",
@@ -1347,7 +1347,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-ninja"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "wefti-base",
  "wefti-diag",
@@ -1357,7 +1357,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-presets"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "indexmap",
  "thiserror",
@@ -1370,7 +1370,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-regex"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "thiserror",
  "wefti-base",
@@ -1378,7 +1378,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-resolve"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "indexmap",
  "thiserror",
@@ -1394,11 +1394,11 @@ dependencies = [
 
 [[package]]
 name = "wefti-shim"
-version = "0.4.0"
+version = "0.4.1"
 
 [[package]]
 name = "wefti-store"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "sha2",
  "tempfile",
@@ -1410,7 +1410,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-syntax"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "thiserror",
  "wefti-base",
@@ -1419,7 +1419,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-tool-e"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "jiff",
  "wefti-archive",
@@ -1433,7 +1433,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-wasm"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "wefti-api",
  "wefti-base",
@@ -1449,7 +1449,7 @@ dependencies = [
 
 [[package]]
 name = "wefti-winproc"
-version = "0.4.0"
+version = "0.4.1"
 dependencies = [
  "wefti-base",
  "windows",

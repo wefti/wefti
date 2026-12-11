@@ -418,7 +418,7 @@ You get one `compile_commands_<Config>.json` for each configuration, plus a `com
 ```sh
 wefti self-update --check        # show the current and the latest version, change nothing
 wefti self-update                # install the newest release
-wefti self-update --version 0.4.0
+wefti self-update --version 0.4.1
 ```
 
 The command downloads `SHA256SUMS.txt` and the archive for your platform from [GitHub Releases](https://github.com/wefti/wefti/releases) with `curl`, and it checks the SHA-256 digest before it unpacks anything. It then runs the new binary, replaces `bin`, `share/cmake-4.5`, the man pages, and the completions, and runs the installed binary once more. If any step fails, the old files stay or return to their place, and the command exits with code 1. `--force` installs the same version again, installs an older latest release, or replaces `share/cmake-4.5` data that Wefti did not create. Run `gh attestation verify` on the archive for a provenance check.
@@ -499,7 +499,7 @@ The repository has two editor extensions. Both find `wefti-lsp` without any sett
 - **VS Code, Cursor, and Windsurf (`editors/vscode/`).** Syntax highlighting for `CMakeLists.txt`, `*.cmake`, and `*.cmake.in`, all `wefti-lsp` features, the default CMake formatter, and breakpoints for configure runs and `-P` scripts through the `wefti` debugger. Use `wefti.restartLsp` to restart the server, `wefti.selectPreset` to pick a configure preset, and `wefti.syncCompileCommands` to refresh `compile_commands.json`. Settings are `wefti.lspPath`, `wefti.executablePath`, `wefti.buildDirectory`, `wefti.configurePreset`, `wefti.dimInactiveBranches`, and `wefti.syncCompileCommandsOnSave`. Build the package with `npm install && npm run package` in `editors/vscode`. See [editors/vscode/README.md](../editors/vscode/README.md).
 - **Zed (`editors/zed/`).** Tree-sitter highlighting, bracket matching, indentation, outline, and `wefti-lsp`. To find the server, it tries `lsp.wefti-lsp.binary.path`, then `wefti-lsp` on `PATH`, then `wefti lsp --stdio`, and last it downloads the latest GitHub release. Install it with `zed: install dev extension` on the `editors/zed` directory. See [editors/zed/README.md](../editors/zed/README.md).
 
-To install the VS Code package for this release, run `code --install-extension wefti-0.4.0.vsix`. Select the **Explain target** code lens or run **Wefti: Explain Target** (`wefti.explain`) at a target declaration. The extension calls `wefti/explainTarget` and opens a read-only Markdown tab with the saved configure data and available details from the current evaluation.
+To install the VS Code package for this release, run `code --install-extension wefti-0.4.1.vsix`. Select the **Explain target** code lens or run **Wefti: Explain Target** (`wefti.explain`) at a target declaration. The extension calls `wefti/explainTarget` and opens a read-only Markdown tab with the saved configure data and available details from the current evaluation.
 
 Enable inlay hints in Zed to see the evaluated labels. Go to Definition can open the dependency files that the server finds.
 
