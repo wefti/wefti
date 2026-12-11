@@ -4337,6 +4337,97 @@ fn executable_prefetch_records_only_an_identity_bound_to_the_hashed_handle() -> 
     Ok(())
 }
 
+/// The build identity of the probe runtimes that this thread creates, until drop.
+struct BuildIdentity;
+
+impl BuildIdentity {
+    fn set(identity: [u8; 32]) -> Self {
+        super::TEST_BUILD_IDENTITY.with(|cell| cell.set(Some(identity)));
+        Self
+    }
+}
+
+impl Drop for BuildIdentity {
+    fn drop(&mut self) {
+        super::TEST_BUILD_IDENTITY.with(|cell| cell.set(None));
+    }
+}
+
+#[test]
+fn a_build_identity_replaces_the_executable_digest_in_each_mode() -> TestResult {
+    let host = Arc::new(PureHost::new(
+        PathBuf::from("/work"),
+        PathBuf::from("/work/bin/wefti"),
+    ));
+    host.env_set(b"WEFTI_PROBE_CACHE_DIR", Some(b"/work/probe-cache"));
+    let runtime = |mode: ProbeCacheMode| {
+        let mut services = Services::default();
+        services.speed.probe_cache = mode;
+        super::ProbeRuntime::new(
+            host.clone(),
+            Path::new("/work/src"),
+            Path::new("/work/build"),
+            &services,
+            None,
+        )
+        .ok_or("Expected a probe runtime.")
+    };
+    let modes = [ProbeCacheMode::ReadWrite, ProbeCacheMode::Verify];
+    // Without an identity, the digest needs the executable file, which is missing.
+    for mode in modes {
+        assert_eq!(runtime(mode)?.executable_digest(), None, "{mode:?}");
+    }
+    let identity = BuildIdentity::set([0x5a; 32]);
+    for mode in modes {
+        assert_eq!(
+            runtime(mode)?.executable_digest(),
+            Some(wefti_store::Digest::from_bytes([0x5a; 32])),
+            "{mode:?}"
+        );
+    }
+    drop(identity);
+    Ok(())
+}
+
+#[test]
+fn probe_keys_follow_the_build_identity_and_not_the_executable_file() -> TestResult {
+    let fixture = Fixture::new(
+        "try_compile(OK SOURCE_FROM_CONTENT main.c [[int main(void) { return 0; }]] NO_CACHE NO_LOG)\n",
+    )?;
+    // Configure in the new build tree `build`, and return the compiles of the configure.
+    let compiles = |build: &str| -> TestResult<usize> {
+        let before = fixture.runs.load(Ordering::Relaxed);
+        let values = fixture.configure_in(build, ProbeCacheMode::ReadWrite, 1, &[b"OK"])?;
+        assert_eq!(values, [BString::from("TRUE")], "build {build}");
+        Ok(fixture.runs.load(Ordering::Relaxed).saturating_sub(before))
+    };
+    let replace_executable = |bytes: &[u8]| -> HostResult<()> {
+        fixture
+            .inner
+            .seed_file(Path::new("/work/probes/bin/wefti"), bytes)?;
+        fixture.inner.sleep(Duration::from_secs(4));
+        Ok(())
+    };
+
+    // Without an identity, the key binds the bytes of the executable file.
+    assert!(compiles("/work/file-cold")? > 0);
+    assert_eq!(compiles("/work/file-warm")?, 0);
+    replace_executable(b"second wefti build".as_slice())?;
+    assert!(compiles("/work/file-replaced")? > 0);
+
+    // With an identity, the key binds the identity and not the file.
+    let identity = BuildIdentity::set([0x11; 32]);
+    assert!(compiles("/work/identity-cold")? > 0);
+    replace_executable(b"third wefti build".as_slice())?;
+    assert_eq!(compiles("/work/identity-warm")?, 0);
+    drop(identity);
+
+    let other = BuildIdentity::set([0x22; 32]);
+    assert!(compiles("/work/identity-other")? > 0);
+    drop(other);
+    Ok(())
+}
+
 #[test]
 fn async_publish_commits_file_source_probe_and_hits_warm() -> TestResult {
     let source = Path::new("/work/probes/t.c");

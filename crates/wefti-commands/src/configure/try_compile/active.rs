@@ -34,6 +34,24 @@ pub(in crate::configure) mod wrapper;
 /// toolchain files for later processes.
 const FILE_DIGESTS: &str = "file-digests-v1.bin";
 
+/// Return the compile-time build identity that the `wefti` binary registered at
+/// startup (ADR-065).
+pub(super) fn registered_build_identity() -> Option<Digest> {
+    #[cfg(test)]
+    if let Some(identity) = TEST_BUILD_IDENTITY.with(std::cell::Cell::get) {
+        return Some(Digest::from_bytes(identity));
+    }
+    wefti_base::build_id::build_identity().map(Digest::from_bytes)
+}
+
+#[cfg(test)]
+thread_local! {
+    /// The build identity of the runtimes that the test thread creates. The
+    /// process identity is global, and other tests need it unset.
+    static TEST_BUILD_IDENTITY: std::cell::Cell<Option<[u8; 32]>> =
+        const { std::cell::Cell::new(None) };
+}
+
 /// Single-flight session cache for the handle-bound SHA-256 of the running `wefti` binary.
 #[derive(Default)]
 struct ExecutableDigest {
@@ -186,6 +204,9 @@ pub(in crate::configure) struct ProbeRuntime {
     mode: ProbeCacheMode,
     source: PathBuf,
     build: PathBuf,
+    /// The build identity of the engine. When it is known, the probe keys use it,
+    /// and no probe hashes the executable file.
+    identity: Option<Digest>,
     executable: Arc<ExecutableDigest>,
     compiler: compiler::SessionEvidence,
     intervals: Option<Arc<CompileIntervals>>,
@@ -349,6 +370,7 @@ impl ProbeRuntime {
             mode,
             source: source.to_owned(),
             build: build.to_owned(),
+            identity: registered_build_identity(),
             executable: Arc::new(ExecutableDigest::default()),
             compiler: compiler::SessionEvidence::default(),
             remote,
@@ -415,8 +437,7 @@ impl ProbeRuntime {
                 {
                     return None;
                 }
-                let engine =
-                    super::crosstree::engine_identity(self.host.as_ref(), &self.cache.memo)?;
+                let engine = self.executable()?;
                 Some(super::crosstree::CrossTree::new(
                     Arc::clone(&self.host),
                     Arc::clone(&self.cache),
@@ -567,6 +588,7 @@ impl ProbeRuntime {
     /// identification finishes. Cancelled cleanly if the session drops early.
     pub(in crate::configure) fn prefetch_executable(&self) {
         if matches!(self.mode, ProbeCacheMode::Off | ProbeCacheMode::Verify)
+            || self.identity.is_some()
             || !self.parallel_evidence_link
             || self.skip_empty_readonly()
             || self.executable.once.get().is_some()
@@ -654,6 +676,10 @@ impl ProbeRuntime {
     }
 
     fn executable(&self) -> Option<Digest> {
+        // Verification uses the identity too, so that its keys equal the stored keys.
+        if self.identity.is_some() {
+            return self.identity;
+        }
         if self.mode == ProbeCacheMode::Verify {
             // Verification hashes the executable again for each use.
             let exe = self.host.current_exe().ok()?;
@@ -909,12 +935,13 @@ impl PreparedProbe {
                 &env_snapshot,
             )
         };
-        let compiler = if runtime.executable.once.get().is_none() && !dry_run {
-            // The first probe hashes the Wefti executable while it selects the compiler.
-            crate::configure::concurrent::join(|| runtime.executable(), || select(cx)).1
-        } else {
-            select(cx)
-        }?;
+        let compiler =
+            if runtime.identity.is_none() && runtime.executable.once.get().is_none() && !dry_run {
+                // The first probe hashes the Wefti executable while it selects the compiler.
+                crate::configure::concurrent::join(|| runtime.executable(), || select(cx)).1
+            } else {
+                select(cx)
+            }?;
         let cmake_root = path::to_native(&cx.var_or_empty(b"CMAKE_ROOT"));
 
         let source = path::to_native(&cx.var_or_empty(b"CMAKE_SOURCE_DIR"));

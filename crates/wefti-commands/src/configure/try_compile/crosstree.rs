@@ -338,8 +338,8 @@ pub(super) fn oracle_mode(host: &dyn Host) -> bool {
 /// Return the identity of the running engine: the compile-time build identity
 /// of the native CLI, or else the digest of the executable.
 pub(super) fn engine_identity(host: &dyn Host, memo: &TraceMemo) -> Option<Digest> {
-    if let Some(identity) = wefti_base::build_id::build_identity() {
-        return Some(Digest::from_bytes(identity));
+    if let Some(identity) = super::active::registered_build_identity() {
+        return Some(identity);
     }
     let exe = host.current_exe().ok()?;
     memo.file_digest(host, &exe).ok()
