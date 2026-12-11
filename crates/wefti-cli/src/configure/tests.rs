@@ -1716,3 +1716,43 @@ fn untyped_definition_resets_the_cache_type() -> HostResult<()> {
     );
     Ok(())
 }
+
+#[cfg(unix)]
+#[test]
+fn preloads_see_only_an_explicit_multi_config_generator() -> HostResult<()> {
+    let preload = br#"get_property(multi GLOBAL PROPERTY GENERATOR_IS_MULTI_CONFIG)
+message(STATUS "preload-multi=${multi}")
+"#
+    .as_slice();
+    for (args, expected) in [
+        (&["-G", "Ninja Multi-Config", "-C", "init.cmake"][..], "1"),
+        (&["-C", "init.cmake"][..], "0"),
+    ] {
+        let (code, out, err, _, host) = configure_fresh(
+            GENERATOR_PROBE,
+            &[("PreLoad.cmake", preload), ("init.cmake", preload)],
+            &[("CMAKE_GENERATOR", "Ninja Multi-Config")],
+            args,
+        )?;
+        assert_eq!(code, 0, "{err}");
+        assert_eq!(
+            out.matches(&format!("-- preload-multi={expected}")).count(),
+            2,
+            "{out}"
+        );
+        assert!(out.contains("-- GEN=Ninja Multi-Config"), "{out}");
+        let second = ["cmake", "-S", ".", "-B", "out", "-C", "init.cmake"].map(BString::from);
+        assert_eq!(crate::run(&second, host.clone()), 0);
+        let output = host.stream_bytes(Stream::Stdout).to_string();
+        assert_eq!(
+            output
+                .strip_prefix(&out)
+                .unwrap()
+                .matches("-- preload-multi=0")
+                .count(),
+            2,
+            "{output}"
+        );
+    }
+    Ok(())
+}

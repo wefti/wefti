@@ -191,6 +191,8 @@ pub struct Services {
     /// compatibility or oracle mode). Enables opt-in native conveniences such as
     /// provisioning the built-in Ninja shim when `ninja` is not on `PATH`.
     pub native_persona: bool,
+    /// Run an initial cache script before generator selection.
+    pub preload: bool,
     /// Record per-language compiler identification proofs for native drift tracking.
     /// Compatibility personas keep this `false` so build trees match CMake exactly.
     pub track_compiler_identifications: bool,

@@ -154,8 +154,16 @@ impl ConfigureSession<'_> {
             command,
             cmake_root,
             self.argv,
-            Services::default(),
+            Services {
+                preload: true,
+                ..Services::default()
+            },
         );
+        interp.cx().project().generator = self
+            .opts
+            .generator
+            .as_ref()
+            .and_then(|name| wefti_model::GeneratorKind::from_name(name));
         runtime.attach(&mut interp);
         self.profiling.attach(&mut interp);
         if let Some(options) = configure.diag_engine().rich_options() {

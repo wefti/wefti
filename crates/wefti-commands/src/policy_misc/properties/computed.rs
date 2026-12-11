@@ -118,7 +118,10 @@ fn generator_is_multi_config(cx: &mut Cx<'_>) -> bool {
     if let Some(generator) = cx.project().generator {
         return generator.multi_config();
     }
-    // Preload scripts and generators without a model kind use the cache entry.
+    // A preload sees only the explicit generator. The cache can still change.
+    if cx.services().preload {
+        return false;
+    }
     cx.cache().get(b"CMAKE_GENERATOR").is_some_and(|entry| {
         entry.ty == CacheType::Internal
             && (GeneratorKind::from_name(&entry.value).is_some_and(GeneratorKind::multi_config)
