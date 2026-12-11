@@ -152,6 +152,219 @@ impl CompilerEvidence {
         EvidenceStats::count(&self.stats.failed_link_relink);
         self.evidence_link(request, flags, args)
     }
+
+    /// Return the closure of a GNU link that failed only because GNU ld
+    /// found no file for one or more `-l<name>` libraries.
+    ///
+    /// GNU ld writes no `--dependency-file` after this failure. Two private
+    /// links in a new private subdirectory supply the evidence:
+    ///
+    /// 1. The same link with `-Wl,--verbose`. GNU ld prints each file that it
+    ///    tries to open. Each failed attempt becomes a negative search, also
+    ///    in the default directories of the linker script, which
+    ///    `-print-search-dirs` does not list. This link must report the same
+    ///    missing libraries.
+    /// 2. The link without the missing libraries, with unresolved symbols
+    ///    ignored. Its `--dependency-file` gives the files that GNU ld read.
+    ///
+    /// Any other diagnostic, for example an undefined reference or a
+    /// warning, gives `None`.
+    pub(super) fn failed_gnu_link(
+        &self,
+        request: &RunRequest,
+        flags: &Flags,
+        output: &RunOutput,
+    ) -> Option<DependencyClosure> {
+        let missing = (output.results.as_slice() == [ProcessResult::Exited(1)])
+            .then(|| gnu_missing_libraries(output))
+            .flatten();
+        let Some(missing) = missing else {
+            EvidenceStats::count(&self.stats.failed_link_no_evidence);
+            return None;
+        };
+        let command = request.pipeline.first()?;
+        let missing_library = |arg: &BString| {
+            arg.as_slice()
+                .strip_prefix(b"-l")
+                .is_some_and(|name| missing.contains(name))
+        };
+        // Each missing library must come from a plain `-l<name>` argument
+        // that the relink can leave out.
+        for name in &missing {
+            let library = [b"-l".as_slice(), name.as_slice()].concat();
+            if !command.args.iter().any(|arg| arg.as_slice() == library) {
+                return None;
+            }
+        }
+        let mut search = Vec::new();
+        let mut relink = Vec::new();
+        let mut original = command.args.iter();
+        while let Some(arg) = original.next() {
+            if arg == "-o" {
+                original.next()?;
+                continue;
+            }
+            if !missing_library(arg) {
+                relink.push(arg.clone());
+            }
+            search.push(arg.clone());
+        }
+        relink.push("-Wl,--unresolved-symbols=ignore-all".into());
+        EvidenceStats::count(&self.stats.failed_link_relink);
+        let searches = self.timed(|| self.gnu_library_search(request, search, &missing))?;
+        let mut closure = self.evidence_link(request, flags, relink)?;
+        closure.searches.extend(searches);
+        Some(closure)
+    }
+
+    /// Run the link of `args` with `-Wl,--verbose` and return each failed
+    /// open attempt as a negative search.
+    fn gnu_library_search(
+        &self,
+        request: &RunRequest,
+        mut args: Vec<BString>,
+        missing: &BTreeSet<Vec<u8>>,
+    ) -> Option<Vec<SearchObservation>> {
+        let (dir_name, cleanup) = create_evidence_subdir(self.host.as_ref(), &request.cwd)?;
+        args.extend([
+            "-o".into(),
+            format!("{dir_name}/{LINK_EVIDENCE_OUTPUT}").into(),
+            "-Wl,--verbose".into(),
+        ]);
+        let mut searches = Vec::new();
+        for prefix in &self.toolchain.prefixes {
+            let arguments = prefix.iter().chain(&args).cloned().collect::<Vec<_>>();
+            // The C locale keeps the messages of GNU ld in English.
+            let (code, output) = query_in_exited(
+                self.host.as_ref(),
+                &self.toolchain.driver,
+                &arguments,
+                &request.cwd,
+                locale_neutral_environment(&request.env),
+            )?;
+            let (failed, reported) = gnu_verbose_search(&output);
+            if code == 0 || reported != *missing {
+                return None;
+            }
+            // Without a failed attempt for each library, the output format
+            // is not the expected one.
+            for name in missing {
+                let candidates = [".so", ".a"]
+                    .map(|suffix| [b"lib".as_slice(), name.as_slice(), suffix.as_bytes()].concat());
+                if !failed.iter().any(|attempt| {
+                    attempt
+                        .rsplit(|&byte| byte == b'/')
+                        .next()
+                        .is_some_and(|base| {
+                            candidates
+                                .iter()
+                                .any(|candidate| candidate.as_slice() == base)
+                        })
+                }) {
+                    return None;
+                }
+            }
+            for attempt in failed {
+                searches.push(self.failed_attempt(&request.cwd, attempt)?);
+            }
+        }
+        drop(cleanup);
+        Some(searches)
+    }
+
+    /// Return the negative search of a file that GNU ld could not open.
+    ///
+    /// The journal accepts no `..` in a search directory. GCC gives such
+    /// directories to GNU ld, for example
+    /// `/usr/lib/gcc/x86_64-linux-gnu/13/../../../x86_64-linux-gnu`. The
+    /// system resolves `..` after the links before it, so use the canonical
+    /// directory. A directory with `..` that does not exist gives `None`.
+    fn failed_attempt(&self, cwd: &Path, attempt: &[u8]) -> Option<SearchObservation> {
+        let file = cwd.join(path::to_native(attempt));
+        let relative = PathBuf::from(file.file_name()?);
+        let mut root = file.parent()?.to_owned();
+        if root
+            .components()
+            .any(|component| component == Component::ParentDir)
+        {
+            root = self.canonicalize_counted(&root).ok()?;
+        }
+        Some(SearchObservation {
+            root,
+            relative,
+            found: false,
+        })
+    }
+}
+
+/// The last line of a failed GCC link.
+const COLLECT2_FAILURE: &[u8] = b"collect2: error: ld returned 1 exit status";
+
+/// Return the library of a GNU ld `cannot find -l<name>` line.
+///
+/// The line starts with the linker program, for example
+/// `/usr/bin/ld: cannot find -lz`. Newer GNU ld versions add
+/// `: No such file or directory`. The program must be `ld`, `ld.bfd`, or a
+/// target-prefixed name such as `x86_64-linux-gnu-ld`. Thus gold and lld
+/// messages give `None`.
+fn gnu_missing_library(line: &[u8]) -> Option<&[u8]> {
+    const MARK: &[u8] = b": cannot find -l";
+    let at = line.windows(MARK.len()).position(|window| window == MARK)?;
+    let linker = line.get(..at)?;
+    let program = linker.rsplit(|&byte| byte == b'/').next()?;
+    let program = program.strip_suffix(b".bfd").unwrap_or(program);
+    if linker.iter().any(u8::is_ascii_whitespace)
+        || !(program == b"ld" || program.ends_with(b"-ld"))
+    {
+        return None;
+    }
+    let name = line.get(at + MARK.len()..)?;
+    let name = name
+        .strip_suffix(b": No such file or directory")
+        .unwrap_or(name);
+    flags::library_name(name).then_some(name)
+}
+
+/// Return the missing libraries of a failed GNU link.
+///
+/// Each non-empty line must be a [`gnu_missing_library`] line or the
+/// `collect2` summary. Any other line gives `None`.
+fn gnu_missing_libraries(output: &RunOutput) -> Option<BTreeSet<Vec<u8>>> {
+    let mut names = BTreeSet::new();
+    for stream in [&output.stdout, &output.stderr] {
+        for line in stream.split(|&byte| byte == b'\n') {
+            let line = line.trim_ascii();
+            if line.is_empty() || line == COLLECT2_FAILURE {
+                continue;
+            }
+            names.insert(gnu_missing_library(line)?.to_vec());
+        }
+    }
+    (!names.is_empty()).then_some(names)
+}
+
+/// Return the failed open attempts and the missing libraries that a
+/// `-Wl,--verbose` GNU link reports.
+///
+/// GNU ld prints `attempt to open <path> failed` for each candidate file that
+/// it cannot open. The other lines, such as the linker script, are ignored.
+fn gnu_verbose_search(output: &RunOutput) -> (Vec<&[u8]>, BTreeSet<Vec<u8>>) {
+    let mut failed = Vec::new();
+    let mut missing = BTreeSet::new();
+    for stream in [&output.stdout, &output.stderr] {
+        for line in stream.split(|&byte| byte == b'\n') {
+            let line = line.strip_suffix(b"\r").unwrap_or(line);
+            if let Some(attempt) = line
+                .strip_prefix(b"attempt to open ")
+                .and_then(|rest| rest.strip_suffix(b" failed"))
+            {
+                failed.push(attempt);
+            } else if let Some(name) = gnu_missing_library(line.trim_ascii()) {
+                missing.insert(name.to_vec());
+            }
+        }
+    }
+    (failed, missing)
 }
 
 use std::collections::hash_map::RandomState;
@@ -290,14 +503,18 @@ impl CompilerEvidence {
         let output_arg = format!("{dir_name}/{LINK_EVIDENCE_OUTPUT}");
         let trace_arg = format!("{dir_name}/{LINK_EVIDENCE_TRACE}");
         let trace = cleanup.dir.join(LINK_EVIDENCE_TRACE);
-        args.extend([
-            "-o".into(),
-            output_arg.into(),
-            "-Xlinker".into(),
-            "-dependency_info".into(),
-            "-Xlinker".into(),
-            trace_arg.into(),
-        ]);
+        let apple = self.toolchain.family == Family::AppleClang;
+        args.extend(["-o".into(), output_arg.into()]);
+        if apple {
+            args.extend([
+                "-Xlinker".into(),
+                "-dependency_info".into(),
+                "-Xlinker".into(),
+                trace_arg.into(),
+            ]);
+        } else {
+            args.push(format!("-Wl,--dependency-file={trace_arg}").into());
+        }
         let mut files = inputs.iter().cloned().collect::<BTreeSet<_>>();
         let mut searches = Vec::new();
         for prefix in &self.toolchain.prefixes {
@@ -317,7 +534,14 @@ impl CompilerEvidence {
                 .host
                 .read(&trace, ReadRange::All { limit: 1 << 20 })
                 .ok()?;
-            let observed = link_dependencies(&bytes, cwd)?;
+            let observed = if apple {
+                link_dependencies(&bytes, cwd)?
+            } else {
+                DependencyClosure {
+                    files: depfile::make_dependencies(&bytes, cwd)?,
+                    searches: Vec::new(),
+                }
+            };
             files.extend(observed.files);
             searches.extend(observed.searches);
         }
@@ -575,6 +799,75 @@ mod tests {
             ..Default::default()
         };
         assert!(!unknown_apple_linker_option(&mixed));
+    }
+
+    #[test]
+    fn gnu_missing_libraries_admit_only_cannot_find_failures() {
+        let output = |stderr: &str| RunOutput {
+            stderr: stderr.as_bytes().to_vec(),
+            ..Default::default()
+        };
+        let names = |stderr: &str| {
+            gnu_missing_libraries(&output(stderr)).map(|names| {
+                names
+                    .into_iter()
+                    .map(|name| String::from_utf8_lossy(&name).into_owned())
+                    .collect::<Vec<_>>()
+            })
+        };
+        assert_eq!(
+            names(
+                "/usr/bin/ld: cannot find -lwefti_probe_archive: No such file or directory\n\
+                 collect2: error: ld returned 1 exit status\n"
+            ),
+            Some(vec!["wefti_probe_archive".to_owned()])
+        );
+        assert_eq!(
+            names(
+                "/usr/bin/x86_64-linux-gnu-ld.bfd: cannot find -lz\n\
+                 /usr/bin/ld.bfd: cannot find -lm.x\n\
+                 collect2: error: ld returned 1 exit status\n"
+            ),
+            Some(vec!["m.x".to_owned(), "z".to_owned()])
+        );
+        for stderr in [
+            "",
+            "collect2: error: ld returned 1 exit status\n",
+            // An undefined reference depends on more than the library search.
+            "/usr/bin/ld: cannot find -lz\n/usr/bin/ld: probe.o: in function `main':\n",
+            "/usr/bin/ld: warning: libx.so, needed by liby.so, not found\n/usr/bin/ld: cannot find -lz\n",
+            // Other linkers and other library forms.
+            "/usr/bin/ld.gold: error: cannot find -lz\n",
+            "ld.lld: error: unable to find library -lz\n",
+            "/usr/bin/ld: cannot find -l:libz.a: No such file or directory\n",
+            "/usr/bin/ld: cannot find /opt/libz.a: No such file or directory\n",
+            "my ld: cannot find -lz\n",
+        ] {
+            assert_eq!(names(stderr), None, "{stderr}");
+        }
+    }
+
+    #[test]
+    fn gnu_verbose_search_reads_failed_attempts_and_missing_libraries() {
+        let output = RunOutput {
+            stdout: b"GNU ld (GNU Binutils for Ubuntu) 2.42\n\
+                SEARCH_DIR(\"=/usr/local/lib/x86_64-linux-gnu\");\n\
+                attempt to open CMakeFiles/cmTC.dir/probe.c.o succeeded\n\
+                attempt to open /work/lib/libz.so failed\n\
+                attempt to open /usr/local/lib/x86_64-linux-gnu/libz.a failed\r\n"
+                .to_vec(),
+            stderr: b"/usr/bin/ld: cannot find -lz: No such file or directory\n".to_vec(),
+            ..Default::default()
+        };
+        let (failed, missing) = gnu_verbose_search(&output);
+        assert_eq!(
+            failed,
+            [
+                b"/work/lib/libz.so".as_slice(),
+                b"/usr/local/lib/x86_64-linux-gnu/libz.a".as_slice(),
+            ]
+        );
+        assert_eq!(missing, BTreeSet::from([b"z".to_vec()]));
     }
 
     #[test]

@@ -1217,6 +1217,13 @@ impl CompilerEvidence {
             {
                 return self.failed_apple_link(&original, &flags, output);
             }
+            Err(error)
+                if !success
+                    && error.kind == ErrorKind::NotFound
+                    && self.toolchain.family == Family::Gnu =>
+            {
+                return self.failed_gnu_link(&original, &flags, output);
+            }
             Err(_) => return None,
         };
         let mut closure = if self.toolchain.family == Family::AppleClang {
@@ -2262,6 +2269,167 @@ mod tests {
                     ]))
                     .is_none()
             );
+            Ok(())
+        }
+
+        /// The output of a GCC link that cannot find `-lmissing`.
+        const MISSING_LIBRARY: &str = "/usr/bin/ld: cannot find -lmissing: No such file or directory\n\
+            collect2: error: ld returned 1 exit status\n";
+
+        /// The arguments of each process that a [`gnu_link_probe`] runs.
+        type Runs = Arc<Mutex<Vec<Vec<BString>>>>;
+
+        /// A GNU probe whose processes act as GCC and GNU ld for a link that
+        /// cannot find `-lmissing`. A `-Wl,--verbose` link prints `verbose`.
+        fn gnu_link_probe(verbose: &'static str) -> TestResult<(Probe, Runs)> {
+            let mut probe = Probe::new(None)?;
+            let toolchain =
+                Arc::get_mut(&mut probe.evidence.toolchain).ok_or("shared toolchain")?;
+            toolchain.family = Family::Gnu;
+            toolchain.sdk = None;
+            toolchain.sealed.clear();
+            probe
+                .host
+                .seed_file(&Path::new(SCRATCH).join("probe.o"), b"\x7fELF object")?;
+            probe.host.create_dir_all(Path::new("/opt/lib"))?;
+            probe.host.create_dir_all(Path::new("/opt/gcc/13"))?;
+            let runs = Runs::default();
+            let seen = Arc::clone(&runs);
+            probe.host.set_command_handler(move |host, request, _| {
+                let args = request
+                    .pipeline
+                    .first()
+                    .map(|command| command.args.clone())
+                    .unwrap_or_default();
+                seen.lock()
+                    .map_err(|_| wefti_host::HostError::unsupported("Poisoned."))?
+                    .push(args.clone());
+                let failure = |stdout: &str| RunOutput {
+                    results: vec![ProcessResult::Exited(1)],
+                    stdout: stdout.as_bytes().to_vec(),
+                    stderr: MISSING_LIBRARY.as_bytes().to_vec(),
+                };
+                if args.iter().any(|arg| arg == "-Wl,--verbose") {
+                    return Ok(failure(verbose));
+                }
+                if args.iter().any(|arg| arg == "-lmissing") {
+                    return Ok(failure(""));
+                }
+                let trace = args
+                    .iter()
+                    .find_map(|arg| arg.as_slice().strip_prefix(b"-Wl,--dependency-file="))
+                    .ok_or_else(|| wefti_host::HostError::unsupported("Expected a depfile."))?;
+                host.seed_file(
+                    &request.cwd.join(path::to_native(trace)),
+                    b"output: probe.o\n",
+                )?;
+                Ok(RunOutput {
+                    results: vec![ProcessResult::Exited(0)],
+                    ..RunOutput::default()
+                })
+            })?;
+            Ok((probe, runs))
+        }
+
+        /// The failed GCC link of the probe, as `instrument` changed it.
+        fn missing_library_link(probe: &Probe, stderr: &str) -> Option<DependencyClosure> {
+            let request = Probe::plain_request(&[
+                "-L/opt/lib",
+                "probe.o",
+                "-o",
+                "cmTC_00000",
+                "-lmissing",
+                GNU_LINK_TRACE,
+            ]);
+            let output = RunOutput {
+                results: vec![ProcessResult::Exited(1)],
+                stdout: Vec::new(),
+                stderr: stderr.as_bytes().to_vec(),
+            };
+            probe.evidence.dependencies(&request, &output, &[])
+        }
+
+        #[test]
+        fn gnu_missing_library_records_each_failed_attempt_of_a_private_link() -> TestResult {
+            let (probe, runs) = gnu_link_probe(
+                "attempt to open probe.o succeeded\n\
+                 attempt to open /opt/lib/libmissing.so failed\n\
+                 attempt to open /opt/lib/libmissing.a failed\n\
+                 attempt to open /opt/gcc/13/../../lib/libmissing.so failed\n\
+                 attempt to open /usr/local/lib/libmissing.so failed\n\
+                 attempt to open /usr/local/lib/libmissing.a failed\n",
+            )?;
+            let closure =
+                missing_library_link(&probe, MISSING_LIBRARY).ok_or("expected a closure")?;
+            let scratch = Path::new(SCRATCH);
+            assert_eq!(closure.files, BTreeSet::from([scratch.join("probe.o")]));
+            // The default directories of GNU ld, such as `/usr/local/lib`, are
+            // also searches. A directory with `..` becomes its canonical path.
+            let searches = closure
+                .searches
+                .iter()
+                .map(|search| {
+                    assert!(!search.found);
+                    search.root.join(&search.relative)
+                })
+                .collect::<Vec<_>>();
+            assert_eq!(
+                searches,
+                [
+                    "/opt/lib/libmissing.so",
+                    "/opt/lib/libmissing.a",
+                    "/opt/lib/libmissing.so",
+                    "/usr/local/lib/libmissing.so",
+                    "/usr/local/lib/libmissing.a",
+                ]
+                .map(PathBuf::from)
+            );
+            let runs = runs.lock().map_err(|_| "poisoned")?.clone();
+            let [verbose, relink] = runs.as_slice() else {
+                return Err(format!("expected two links, got {runs:?}").into());
+            };
+            let has = |args: &[BString], word: &str| args.iter().any(|arg| arg == word);
+            assert!(has(verbose, "-Wl,--verbose") && has(verbose, "-lmissing"));
+            assert!(!has(relink, "-lmissing"));
+            assert!(has(relink, "-Wl,--unresolved-symbols=ignore-all"));
+            // Both links write only into a private directory, which is removed.
+            for args in [verbose, relink] {
+                assert!(!has(args, "cmTC_00000") && !has(args, GNU_LINK_TRACE));
+            }
+            assert!(
+                probe
+                    .host
+                    .read_dir(scratch)?
+                    .iter()
+                    .all(|entry| !entry.name.starts_with(b".wefti-link-evidence-"))
+            );
+            assert_eq!(
+                probe
+                    .evidence
+                    .stats
+                    .failed_link_relink
+                    .load(Ordering::Relaxed),
+                1
+            );
+            Ok(())
+        }
+
+        #[test]
+        fn gnu_link_failures_without_complete_search_evidence_are_rejected() -> TestResult {
+            const COMPLETE: &str = "attempt to open /opt/lib/libmissing.so failed\n";
+            // Another diagnostic can depend on more than the library search.
+            let (probe, runs) = gnu_link_probe(COMPLETE)?;
+            let undefined =
+                format!("/usr/bin/ld: probe.o: undefined reference to `f'\n{MISSING_LIBRARY}");
+            assert!(missing_library_link(&probe, &undefined).is_none());
+            assert!(runs.lock().map_err(|_| "poisoned")?.is_empty());
+            // The verbose link must show a failed attempt for the library.
+            let (probe, _) = gnu_link_probe("attempt to open /opt/lib/libother.so failed\n")?;
+            assert!(missing_library_link(&probe, MISSING_LIBRARY).is_none());
+            // A directory with `..` must exist to have a canonical path.
+            let (probe, _) =
+                gnu_link_probe("attempt to open /opt/none/../lib/libmissing.so failed\n")?;
+            assert!(missing_library_link(&probe, MISSING_LIBRARY).is_none());
             Ok(())
         }
 
