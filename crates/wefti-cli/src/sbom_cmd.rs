@@ -13,7 +13,10 @@ use wefti_api::{FIND_TRACE_MAX_BYTES, FIND_TRACE_PATH, FindTraceDocument};
 use wefti_base::{BString, parse_source_date_epoch};
 use wefti_buildinfo::{CacheRecord, parse_cache};
 use wefti_eval::find_trace::FindOutcome;
-use wefti_fetch::{LEGACY_LOCK_FILE_NAME, LOCK_FILE_NAME, LockEntry, LockFile, atomic_write};
+use wefti_fetch::{
+    DeclaredEntry, GitEntry, LEGACY_LOCK_FILE_NAME, LOCK_FILE_NAME, LockEntry, LockFile,
+    atomic_write,
+};
 use wefti_gen_common::sbom::{
     cyclonedx::render_cyclonedx,
     project::{Compiler, FetchDependency, FoundPackage, ProjectInventory, render_spdx},
@@ -28,6 +31,11 @@ const CACHE_LIMIT: u64 = 16 << 20;
 const LOCK_LIMIT: u64 = 4 << 20;
 const DIGEST_PATH: &str = "CMakeFiles/wefti/drift-digests-v1.json";
 const DIGEST_LIMIT: u64 = 32 << 10;
+const FETCH_STAMP_DIR: &str = "CMakeFiles/fc-stamp";
+const MAX_FETCH_DIRS: usize = 4096;
+const FETCH_INFO_LIMIT: u64 = 64 << 10;
+const GIT_REF_LIMIT: u64 = 4 << 10;
+const PACKED_REFS_LIMIT: u64 = 1 << 20;
 pub(crate) const JSON_OPTIONS: ReadOptions = ReadOptions {
     allow_comments: false,
     dup_keys_last_wins: false,
@@ -157,7 +165,7 @@ fn generate(host: &dyn Host, options: &Options) -> Result<(), String> {
         source_dir: path::from_native(&tree.source).to_string(),
         build_dir: path::from_native(&tree.build).to_string(),
         generator: tree.value(b"CMAKE_GENERATOR").map(ToString::to_string),
-        dependencies: fetch_dependencies(&lock),
+        dependencies: fetch_dependencies(&lock, &tree.populations(host)?),
         packages: tree.packages(host)?,
         compilers: tree.compilers(host)?,
         source_date_epoch: epoch,
@@ -232,11 +240,92 @@ pub(crate) fn lock_names(lock: &LockFile) -> BTreeSet<String> {
         .collect()
 }
 
-fn fetch_dependencies(lock: &LockFile) -> Vec<FetchDependency> {
-    lock_names(lock)
+/// The source that the last configure used for one FetchContent dependency.
+///
+/// The download step records it in `<name>-gitinfo.txt` or `<name>-urlinfo.txt`.
+#[derive(Clone, Debug, PartialEq, Eq)]
+enum Population {
+    /// A Git checkout, with the commit of the checked-out source when it is known.
+    Git {
+        repository: String,
+        commit: Option<String>,
+    },
+    /// An archive, with its SHA-256 digest when `URL_HASH` gave one.
+    Archive {
+        urls: Vec<String>,
+        sha256: Option<String>,
+    },
+    /// `FETCHCONTENT_SOURCE_DIR_<NAME>` replaced the download with a local directory.
+    Local,
+}
+
+impl Population {
+    /// Return whether a lock entry describes the source that the build used.
+    fn agrees_with(&self, entry: &LockEntry) -> bool {
+        match (self, entry) {
+            (Self::Git { repository, commit }, LockEntry::Git(locked)) => {
+                GitEntry::same_repository(repository, &locked.repository)
+                    && commit
+                        .as_deref()
+                        .is_none_or(|commit| commit.eq_ignore_ascii_case(&locked.commit))
+            }
+            (Self::Archive { urls, sha256 }, LockEntry::Url(locked)) => match sha256 {
+                Some(sha256) => sha256.eq_ignore_ascii_case(&locked.sha256.to_hex()),
+                None => *urls == locked.urls,
+            },
+            _ => false,
+        }
+    }
+
+    /// Return whether the pins that `wefti add` declared hold for the build.
+    fn agrees_with_declared(&self, declared: &DeclaredEntry) -> bool {
+        let same = |pin: Option<&str>, used: Option<&str>| {
+            pin.is_none_or(|pin| used.is_none_or(|used| used.eq_ignore_ascii_case(pin)))
+        };
+        match self {
+            Self::Git { commit, .. } => {
+                declared.sha256.is_none()
+                    && same(declared.pinned_commit.as_deref(), commit.as_deref())
+            }
+            Self::Archive { sha256, .. } => {
+                declared.pinned_commit.is_none()
+                    && same(declared.sha256.as_deref(), sha256.as_deref())
+            }
+            Self::Local => false,
+        }
+    }
+}
+
+/// Return a source that is safe to publish: the source itself, or only its
+/// scheme and host when it holds credentials.
+fn public_source(source: &str) -> Option<String> {
+    if LockEntry::is_portable_source(source) {
+        Some(source.to_owned())
+    } else {
+        LockEntry::display_endpoint(source)
+    }
+}
+
+fn fetch_dependencies(
+    lock: &LockFile,
+    populations: &BTreeMap<String, Population>,
+) -> Vec<FetchDependency> {
+    let mut names: BTreeMap<String, String> = lock_names(lock)
         .into_iter()
-        .map(|name| {
-            let declared = lock.declared.get(&name);
+        .map(|name| (name.to_ascii_lowercase(), name))
+        .collect();
+    for name in populations.keys() {
+        names.entry(name.clone()).or_insert_with(|| name.clone());
+    }
+    names
+        .into_iter()
+        .map(|(key, name)| {
+            // The build record is the truth. Lock data that contradicts it is stale.
+            let population = populations.get(&key);
+            let declared = lock.declared.get(&key);
+            let entry = lock
+                .get(&name)
+                .filter(|entry| population.is_none_or(|used| used.agrees_with(entry)));
             let mut dependency = FetchDependency {
                 name: name.clone(),
                 ..FetchDependency::default()
@@ -244,15 +333,17 @@ fn fetch_dependencies(lock: &LockFile) -> Vec<FetchDependency> {
             if let Some(declared) = declared {
                 dependency.name.clone_from(&declared.name);
                 dependency.spec = Some(declared.spec.clone());
-                dependency.tag.clone_from(&declared.tag);
-                dependency.commit_sha.clone_from(&declared.pinned_commit);
-                dependency.sha256.clone_from(&declared.sha256);
                 dependency.link_target.clone_from(&declared.link_target);
-                if declared.sha256.is_some() && declared.spec.starts_with("https://") {
-                    dependency.url = Some(declared.spec.clone());
+                if population.is_none_or(|used| used.agrees_with_declared(declared)) {
+                    dependency.tag.clone_from(&declared.tag);
+                    dependency.commit_sha.clone_from(&declared.pinned_commit);
+                    dependency.sha256.clone_from(&declared.sha256);
+                    if declared.sha256.is_some() && declared.spec.starts_with("https://") {
+                        dependency.url = Some(declared.spec.clone());
+                    }
                 }
             }
-            match lock.get(&name) {
+            match entry {
                 Some(LockEntry::Git(entry)) => {
                     dependency.url = Some(entry.repository.clone());
                     dependency.commit_sha = Some(entry.commit.to_ascii_lowercase());
@@ -264,6 +355,21 @@ fn fetch_dependencies(lock: &LockFile) -> Vec<FetchDependency> {
                     dependency.size = Some(entry.size);
                 }
                 None => {}
+            }
+            match population {
+                Some(Population::Git { repository, commit }) => {
+                    dependency.url = public_source(repository);
+                    if let Some(commit) = commit {
+                        dependency.commit_sha = Some(commit.clone());
+                    }
+                }
+                Some(Population::Archive { urls, sha256 }) => {
+                    dependency.url = urls.first().and_then(|url| public_source(url));
+                    if let Some(sha256) = sha256 {
+                        dependency.sha256 = Some(sha256.clone());
+                    }
+                }
+                Some(Population::Local) | None => {}
             }
             let source = dependency.url.as_deref().or(dependency.spec.as_deref());
             dependency.purl =
@@ -392,6 +498,52 @@ impl ProjectTree {
             .collect())
     }
 
+    /// Read the FetchContent sources that the last configure used.
+    ///
+    /// Look in `CMakeFiles/fc-stamp/<name>` for direct population (CMP0168 NEW)
+    /// and in `<FETCHCONTENT_BASE_DIR>/<name>-subbuild` for sub-builds. A
+    /// non-empty `FETCHCONTENT_SOURCE_DIR_<NAME>` cache entry replaces both.
+    fn populations(&self, host: &dyn Host) -> Result<BTreeMap<String, Population>, String> {
+        let mut populations = BTreeMap::new();
+        let stamps = self.build.join(FETCH_STAMP_DIR);
+        for name in subdirectories(host, &stamps)? {
+            if let Some(population) = read_population(host, &stamps.join(&name), &name)? {
+                populations.insert(name, population);
+            }
+        }
+        let base = self
+            .value(b"FETCHCONTENT_BASE_DIR")
+            .map(|dir| path::to_native(dir))
+            .filter(|dir| dir.is_absolute())
+            .unwrap_or_else(|| self.build.join("_deps"));
+        for subbuild in subdirectories(host, &base)? {
+            let Some(name) = subbuild.strip_suffix("-subbuild") else {
+                continue;
+            };
+            let prefix = format!("{name}-populate");
+            let stamp = base
+                .join(&subbuild)
+                .join(format!("{prefix}-prefix"))
+                .join("src")
+                .join(format!("{prefix}-stamp"));
+            if !populations.contains_key(name)
+                && let Some(population) = read_population(host, &stamp, &prefix)?
+            {
+                populations.insert(name.to_owned(), population);
+            }
+        }
+        for (key, entry) in &self.cache {
+            if let Some(upper) = key.strip_prefix(b"FETCHCONTENT_SOURCE_DIR_".as_slice())
+                && !upper.is_empty()
+                && !entry.value.is_empty()
+                && let Ok(upper) = std::str::from_utf8(upper)
+            {
+                populations.insert(upper.to_ascii_lowercase(), Population::Local);
+            }
+        }
+        Ok(populations)
+    }
+
     fn compilers(&self, host: &dyn Host) -> Result<Vec<Compiler>, String> {
         let receipt = optional_json(host, &self.build.join(crate::drift::RECEIPT), 1 << 20)?;
         let languages = receipt
@@ -475,6 +627,109 @@ impl ProjectTree {
     }
 }
 
+/// List the names of the subdirectories of `dir`. A missing directory has none.
+fn subdirectories(host: &dyn Host, dir: &Path) -> Result<Vec<String>, String> {
+    match host.read_dir_bounded(dir, MAX_FETCH_DIRS) {
+        Ok((entries, _)) => Ok(entries
+            .into_iter()
+            .filter(|entry| entry.kind == FileKind::Dir)
+            .filter_map(|entry| std::str::from_utf8(&entry.name).ok().map(str::to_owned))
+            .collect()),
+        Err(error) if error.kind == ErrorKind::NotFound => Ok(Vec::new()),
+        Err(error) => Err(format!("Cannot read {}. {error}", dir.display())),
+    }
+}
+
+/// Read `<prefix>-gitinfo.txt` or `<prefix>-urlinfo.txt` in a download stamp directory.
+fn read_population(
+    host: &dyn Host,
+    stamp: &Path,
+    prefix: &str,
+) -> Result<Option<Population>, String> {
+    for (suffix, git) in [("gitinfo", true), ("urlinfo", false)] {
+        let file = stamp.join(format!("{prefix}-{suffix}.txt"));
+        let Some(bytes) = read_optional(host, &file, FETCH_INFO_LIMIT)? else {
+            continue;
+        };
+        let text = String::from_utf8_lossy(&bytes);
+        let field = |key: &str| {
+            text.lines()
+                .filter_map(|line| line.trim_start().split_once('='))
+                .find(|(name, _)| *name == key)
+                .map(|(_, value)| value.trim_end())
+                .filter(|value| !value.is_empty())
+        };
+        let population = if git {
+            let Some(repository) = field("repository") else {
+                continue;
+            };
+            let commit = field("source_dir")
+                .map(|dir| path::to_native(dir.as_bytes()))
+                .filter(|dir| dir.is_absolute())
+                .and_then(|dir| checked_out_commit(host, &dir));
+            Population::Git {
+                repository: repository.to_owned(),
+                commit,
+            }
+        } else {
+            let urls: Vec<String> = field("url(s)")
+                .unwrap_or_default()
+                .split(';')
+                .filter(|url| !url.is_empty())
+                .map(str::to_owned)
+                .collect();
+            if urls.is_empty() {
+                continue;
+            }
+            let sha256 = field("hash")
+                .and_then(|hash| hash.split_once('='))
+                .filter(|(algorithm, hex)| {
+                    algorithm.eq_ignore_ascii_case("SHA256")
+                        && hex.len() == 64
+                        && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
+                })
+                .map(|(_, hex)| hex.to_ascii_lowercase());
+            Population::Archive { urls, sha256 }
+        };
+        return Ok(Some(population));
+    }
+    Ok(None)
+}
+
+/// Return the commit of `HEAD` in a checked-out Git source without running Git.
+///
+/// Read a detached `HEAD`, a loose branch ref, or `packed-refs`. Return `None`
+/// for any other layout, for example a `.git` file of a worktree.
+fn checked_out_commit(host: &dyn Host, source: &Path) -> Option<String> {
+    let commit = |text: &str| {
+        let text = text.trim();
+        (text.len() == 40 && text.bytes().all(|byte| byte.is_ascii_hexdigit()))
+            .then(|| text.to_ascii_lowercase())
+    };
+    let git = source.join(".git");
+    let head = host.read_regular(&git.join("HEAD"), GIT_REF_LIMIT).ok()?;
+    let head = String::from_utf8(head).ok()?;
+    if let Some(commit) = commit(&head) {
+        return Some(commit);
+    }
+    let reference = head.trim().strip_prefix("ref: ")?;
+    if !reference.starts_with("refs/") || reference.contains("..") || reference.contains('\\') {
+        return None;
+    }
+    if let Ok(bytes) = host.read_regular(&git.join(reference), GIT_REF_LIMIT)
+        && let Some(commit) = String::from_utf8(bytes).ok().as_deref().and_then(commit)
+    {
+        return Some(commit);
+    }
+    let packed = host
+        .read_regular(&git.join("packed-refs"), PACKED_REFS_LIMIT)
+        .ok()?;
+    String::from_utf8_lossy(&packed).lines().find_map(|line| {
+        let (id, name) = line.split_once(' ')?;
+        (name == reference).then(|| commit(id)).flatten()
+    })
+}
+
 fn optional_json(host: &dyn Host, path: &Path, limit: u64) -> Result<Option<Value>, String> {
     read_optional(host, path, limit)?
         .map(|bytes| {
@@ -544,6 +799,155 @@ mod tests {
         };
         let tree = ProjectTree::load(&host, &explicit).expect("tree");
         assert_eq!(tree.source, cwd.join("other"));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn fetched_sources_come_from_the_build_record() {
+        use wefti_fetch::UrlEntry;
+
+        let host = PureHost::default();
+        let cwd = host.initial_cwd();
+        let build = cwd.join("build");
+        let seed = |file: &Path, data: &[u8]| host.seed_file(file, data).expect("seed");
+        let commit = "c109f9ac6c4cba4cb3f76a5d711d7ceffa05a56a";
+        let other = "0123456789abcdef0123456789abcdef01234567";
+        seed(
+            &build.join(CACHE_NAME),
+            format!(
+                "CMAKE_HOME_DIRECTORY:INTERNAL={}\nFETCHCONTENT_SOURCE_DIR_LOCALDEP:PATH=/src/localdep\nFETCHCONTENT_SOURCE_DIR_UNUSED:PATH=\n",
+                cwd.display()
+            )
+            .as_bytes(),
+        );
+        // Direct population: a detached Git checkout and an archive.
+        let gitdep = build.join("_deps/gitdep-src");
+        seed(
+            &build.join("CMakeFiles/fc-stamp/gitdep/gitdep-gitinfo.txt"),
+            format!(
+                "# Generated.\n\nmethod=git\nsource_dir={}\nrepository=https://github.com/acme/gitdep.git\nremote=origin\n",
+                gitdep.display()
+            )
+            .as_bytes(),
+        );
+        seed(&gitdep.join(".git/HEAD"), format!("{commit}\n").as_bytes());
+        let digest = "ab".repeat(32);
+        seed(
+            &build.join("CMakeFiles/fc-stamp/arch/arch-urlinfo.txt"),
+            format!(
+                "method=url\nurl(s)=https://mirror.invalid/arch.tgz;https://example.invalid/arch.tgz\nhash=SHA256={}\n      no_extract=\n",
+                digest.to_ascii_uppercase()
+            )
+            .as_bytes(),
+        );
+        let sized =
+            UrlEntry::from_bytes(vec!["https://example.invalid/sized.tgz".into()], b"bytes");
+        seed(
+            &build.join("CMakeFiles/fc-stamp/sized/sized-urlinfo.txt"),
+            format!(
+                "url(s)=https://other.invalid/sized.tgz\nhash=SHA256={}\n",
+                sized.sha256.to_hex()
+            )
+            .as_bytes(),
+        );
+        // Sub-build population: a branch in packed-refs and a credential in the URL.
+        let oldgit = build.join("_deps/oldgit-src");
+        seed(
+            &build.join("_deps/oldgit-subbuild/oldgit-populate-prefix/src/oldgit-populate-stamp/oldgit-populate-gitinfo.txt"),
+            format!(
+                "repository=https://user:secret@example.invalid/oldgit.git\nsource_dir={}\n",
+                oldgit.display()
+            )
+            .as_bytes(),
+        );
+        seed(&oldgit.join(".git/HEAD"), b"ref: refs/heads/main\n");
+        seed(
+            &oldgit.join(".git/packed-refs"),
+            format!("# pack-refs with: peeled\n{commit} refs/heads/main\n").as_bytes(),
+        );
+
+        let git = |repository: &str, commit: &str| {
+            LockEntry::Git(GitEntry {
+                repository: repository.into(),
+                tag: Some("v1".into()),
+                commit: commit.into(),
+            })
+        };
+        let mut lock = LockFile::default();
+        for (name, entry) in [
+            ("gitdep", git("https://github.com/acme/other.git", other)),
+            (
+                "arch",
+                LockEntry::Url(UrlEntry::from_bytes(
+                    vec!["https://example.invalid/arch.tgz".into()],
+                    b"other",
+                )),
+            ),
+            ("sized", LockEntry::Url(sized)),
+            (
+                "localdep",
+                git("https://github.com/acme/localdep.git", other),
+            ),
+            (
+                "lockonly",
+                git("https://github.com/acme/lockonly.git", other),
+            ),
+        ] {
+            lock.insert(name, entry).expect("lock entry");
+        }
+
+        let tree = ProjectTree::load(&host, &TreeOptions::default()).expect("tree");
+        let populations = tree.populations(&host).expect("populations");
+        assert!(!populations.contains_key("unused"));
+        let dependencies = fetch_dependencies(&lock, &populations);
+        let get = |name: &str| {
+            dependencies
+                .iter()
+                .find(|dependency| dependency.name == name)
+                .expect("dependency")
+        };
+        assert_eq!(dependencies.len(), 6);
+
+        let gitdep = get("gitdep");
+        assert_eq!(
+            gitdep.url.as_deref(),
+            Some("https://github.com/acme/gitdep.git")
+        );
+        assert_eq!(gitdep.commit_sha.as_deref(), Some(commit));
+        assert_eq!(gitdep.tag, None);
+        assert_eq!(
+            gitdep.purl.as_deref(),
+            Some(format!("pkg:github/acme/gitdep@{commit}").as_str())
+        );
+
+        let arch = get("arch");
+        assert_eq!(arch.url.as_deref(), Some("https://mirror.invalid/arch.tgz"));
+        assert_eq!(arch.sha256.as_deref(), Some(digest.as_str()));
+        assert_eq!(arch.size, None);
+
+        let sized = get("sized");
+        assert_eq!(
+            sized.url.as_deref(),
+            Some("https://other.invalid/sized.tgz")
+        );
+        assert_eq!(sized.size, Some(5));
+
+        let oldgit = get("oldgit");
+        assert_eq!(oldgit.url.as_deref(), Some("https://example.invalid"));
+        assert_eq!(oldgit.commit_sha.as_deref(), Some(commit));
+
+        let localdep = get("localdep");
+        assert_eq!(
+            (localdep.url.as_ref(), localdep.commit_sha.as_ref()),
+            (None, None)
+        );
+
+        let lockonly = get("lockonly");
+        assert_eq!(
+            lockonly.url.as_deref(),
+            Some("https://github.com/acme/lockonly.git")
+        );
+        assert_eq!(lockonly.commit_sha.as_deref(), Some(other));
     }
 
     #[test]
