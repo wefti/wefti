@@ -167,4 +167,4 @@ A fixed CMake 4.5.1 binary is the reference that Wefti is tested against, called
 | 6 | Fuzzing and ecosystem (`wefti-fuzz`, `ecosystem_eval.py`, `vcpkg`) | Zero panics across 14 parsers and package-manager build parity |
 | 7 | Sealed 240-repository unseen holdout (`unseen_eval.py`) | Aggregate parity measured once on the frozen release binary |
 
-Xcode and Visual Studio diffs compare canonical forms produced by `tools/measure/pbxproj_canon.py` and `tools/measure/vs_canon.py`. Benchmark and soundness checks run via `bench_eval.py`, `bench_configure.py`, `bench_giants.py`, `determinism.py`, `probe_cache_eval.py`, and `mutation_eval.py`.
+Xcode and Visual Studio diffs compare canonical forms produced by `tools/measure/pbxproj_canon.py` and `tools/measure/vs_canon.py`. Benchmark and soundness checks run via `bench_eval.py`, `bench_configure.py`, `bench_giants.py`, `bench_ninja.py`, `determinism.py`, `probe_cache_eval.py`, and `mutation_eval.py`.
