@@ -1,6 +1,8 @@
 use wefti_base::{BString, ByteSlice};
 use wefti_eval::{CmdError, CmdResult, Cx};
-use wefti_json::{JsonError, ReadOptions, Value, parse, write_compact, write_styled};
+use wefti_json::{
+    JsonError, ParseBudget, ReadOptions, Value, parse_bounded, write_compact, write_styled,
+};
 
 use super::{append, check_size, set, trim_start};
 
@@ -93,13 +95,14 @@ fn evaluate<'a>(cx: &Cx<'_>, args: &'a [&'a [u8]]) -> Result<'a, BString> {
         return Ok(write_compact(&Value::string(*input)));
     }
 
-    let mut root = read(input)?;
+    let budget = parse_budget(cx);
+    let mut root = read(input, &budget)?;
     let output = match *mode {
         b"EQUAL" | b"PARTIAL_EQUAL" => {
             let second = path
                 .first()
                 .ok_or_else(|| Failure::new("missing second json string argument"))?;
-            let right = read(second)?;
+            let right = read(second, &budget)?;
             let equal = if *mode == b"EQUAL" {
                 root == right
             } else {
@@ -114,7 +117,7 @@ fn evaluate<'a>(cx: &Cx<'_>, args: &'a [&'a [u8]]) -> Result<'a, BString> {
             let (key, parent) = path
                 .split_last()
                 .ok_or_else(|| Failure::new("missing member name to add"))?;
-            let new = read(value)?;
+            let new = read(value, &budget)?;
             match lookup(&mut root, parent)? {
                 Value::Object(map) => {
                     map.insert(BString::from(*key), new);
@@ -187,7 +190,21 @@ fn evaluate<'a>(cx: &Cx<'_>, args: &'a [&'a [u8]]) -> Result<'a, BString> {
     Ok(output)
 }
 
-fn read<'a>(source: &[u8]) -> Result<'a, Value> {
+/// Fewest input bytes for each value of a JSON document that `string(JSON)` reads.
+const BYTES_PER_NODE: usize = 8;
+
+fn parse_budget(cx: &Cx<'_>) -> ParseBudget {
+    let max_value_bytes = cx.limits().max_value_bytes;
+    ParseBudget {
+        max_input_bytes: max_value_bytes,
+        max_nodes: max_value_bytes / BYTES_PER_NODE + 16,
+        max_string_bytes: max_value_bytes,
+        max_total_string_bytes: max_value_bytes,
+        ..ParseBudget::UNLIMITED
+    }
+}
+
+fn read<'a>(source: &[u8], budget: &ParseBudget) -> Result<'a, Value> {
     const OPTIONS: ReadOptions = ReadOptions {
         allow_comments: true,
         dup_keys_last_wins: true,
@@ -198,11 +215,11 @@ fn read<'a>(source: &[u8]) -> Result<'a, Value> {
             "failed parsing json string:\nA JSON document cannot be empty",
         ));
     }
-    if let Ok(value) = parse(source, &OPTIONS) {
+    if let Ok(value) = parse_bounded(source, &OPTIONS, budget) {
         return Ok(value);
     }
     let normalized = normalize(source);
-    let err = match parse(&normalized, &OPTIONS) {
+    let err = match parse_bounded(&normalized, &OPTIONS, budget) {
         Ok(value) => return Ok(value),
         Err(error) => error,
     };

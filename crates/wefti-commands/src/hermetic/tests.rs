@@ -1,9 +1,11 @@
 use std::io::ErrorKind;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
+use wefti_base::BString;
 use wefti_eval::{InterpConfig, RunMode};
 use wefti_host::{
-    CommandSpec, Follow, HostResult, Input, Output, PureHost, ReadRange, RunRequest, path,
+    CommandSpec, CopyOptions, Follow, HostResult, Input, Output, PureHost, ReadRange, RunRequest,
+    WriteMode, path,
 };
 
 use super::*;
@@ -370,14 +372,14 @@ fn strict_glob_reports_an_earlier_cache_mismatch_before_a_later_denied_read() ->
     let (inner, runtime) = setup(HermeticMode::Strict)?;
     let source = absolute("/project");
     let build = absolute("/build");
-    inner.seed_file(&source.join("A/old.txt"), b"old")?;
+    inner.seed_file(&build.join("A/old.txt"), b"old")?;
     let private = path::from_native(&absolute("/private"));
     let script = format!(
         "cmake_minimum_required(VERSION 4.5)\n\
          project(Audit NONE)\n\
-         file(GLOB first CONFIGURE_DEPENDS ${{CMAKE_SOURCE_DIR}}/A/*.txt)\n\
-         file(WRITE ${{CMAKE_SOURCE_DIR}}/A/new.txt new)\n\
-         file(GLOB second CONFIGURE_DEPENDS ${{CMAKE_SOURCE_DIR}}/A/*.txt {private}/*)\n"
+         file(GLOB first CONFIGURE_DEPENDS ${{CMAKE_BINARY_DIR}}/A/*.txt)\n\
+         file(WRITE ${{CMAKE_BINARY_DIR}}/A/new.txt new)\n\
+         file(GLOB second CONFIGURE_DEPENDS ${{CMAKE_BINARY_DIR}}/A/*.txt {private}/*)\n"
     );
     inner.seed_file(&source.join("CMakeLists.txt"), script.as_bytes())?;
     let mut interp = Interp::new(
@@ -399,7 +401,7 @@ fn strict_glob_reports_an_earlier_cache_mismatch_before_a_later_denied_read() ->
     let outcome = interp.run_configure(&source, &build, &[]);
     let diagnostics = inner.stream_bytes(Stream::Stderr).to_string();
     assert_eq!(outcome.exit_code, 1, "{diagnostics}");
-    let expression = format!("{}/A/*.txt", path::from_native(&source));
+    let expression = format!("{}/A/*.txt", path::from_native(&build));
     assert!(diagnostics.contains(&expression), "{diagnostics}");
     assert!(
         !diagnostics.contains("WEFTI_HERMETIC_READ"),
@@ -475,7 +477,11 @@ fn sibling_entrypoint_rejects_symlink_pointing_outside_stage() -> HostResult<()>
     );
     assert!(!runtime.denied());
 
-    guarded.run_bounded(&request(host.as_ref(), &[b"cmake"]), 1024)?;
+    let mut version = request(host.as_ref(), &[b"cmake"]);
+    for stage in &mut version.pipeline {
+        stage.args = vec!["--version".into()];
+    }
+    guarded.run_bounded(&version, 1024)?;
     let err = guarded
         .run_bounded(&request(host.as_ref(), &[b"ctest"]), 1024)
         .unwrap_err();
@@ -1673,5 +1679,362 @@ fn strict_linux_standard_lib_dirs_are_metadata_only_and_reject_escaping_symlinks
         ErrorKind::PermissionDenied
     );
     assert!(runtime.denied());
+    Ok(())
+}
+
+fn configure_script(
+    inner: &PureHost,
+    runtime: &HermeticRuntime,
+    script: &str,
+) -> HostResult<(i32, String)> {
+    let source = absolute("/project");
+    inner.seed_file(&source.join("CMakeLists.txt"), script.as_bytes())?;
+    let mut interp = Interp::new(
+        InterpConfig {
+            host: runtime.host(),
+            mode: RunMode::Configure,
+            cmake_root: source.join("data"),
+            cmake_command: absolute("/bin/approved"),
+            cwd: source.clone(),
+            limits: Default::default(),
+            diag: Default::default(),
+            services: Default::default(),
+            defines: Vec::new(),
+            script_args: Vec::new(),
+        },
+        crate::register_all,
+    );
+    runtime.install(&mut interp);
+    let outcome = interp.run_configure(&source, &absolute("/build"), &[]);
+    Ok((
+        outcome.exit_code,
+        inner.stream_bytes(Stream::Stderr).to_string(),
+    ))
+}
+
+fn denial(result: HostResult<()>) -> String {
+    result.map_or_else(|error| error.os_message, |()| "allowed".into())
+}
+
+#[test]
+fn strict_allows_changes_only_below_the_writable_roots() -> HostResult<()> {
+    let (inner, runtime) = setup(HermeticMode::Strict)?;
+    let host = runtime.host();
+    let build = absolute("/build");
+    let private = absolute("/private/data");
+    let project = absolute("/project/CMakeLists.txt");
+    let write = WriteMode::Truncate;
+
+    assert_eq!(denial(host.write(&build.join("a"), b"1", write)), "allowed");
+    assert_eq!(denial(host.create_dir_all(&build.join("d/e"))), "allowed");
+    assert_eq!(
+        denial(host.copy_file(&project, &build.join("c"), CopyOptions::default())),
+        "allowed"
+    );
+    assert_eq!(
+        denial(host.rename(&build.join("a"), &build.join("b"))),
+        "allowed"
+    );
+    assert!(!runtime.denied());
+
+    let outside = [
+        denial(host.write(&private, b"1", write)),
+        denial(host.write_from(&private, write, &mut &b"1"[..], 1)),
+        denial(host.create_dir_all(&absolute("/private/new"))),
+        denial(host.create_private_dir(&absolute("/private/new"))),
+        denial(host.remove_file(&private)),
+        denial(host.remove_dir(&absolute("/private"))),
+        denial(host.remove_dir_all(&absolute("/private"))),
+        denial(host.rename(&private, &build.join("stolen"))),
+        denial(host.rename(&build.join("b"), &private)),
+        denial(host.rename_noreplace(&build.join("b"), &absolute("/private/other"))),
+        denial(host.copy_file(&project, &private, CopyOptions::default())),
+        denial(host.hard_link(&private, &build.join("same"))),
+        denial(host.hard_link(&build.join("b"), &absolute("/private/same"))),
+        denial(host.symlink(&build, &absolute("/private/link"))),
+        denial(host.set_permissions(&private, 0o777)),
+        denial(host.set_times(&private, None, None)),
+        denial(host.set_symlink_times(&private, None, None)),
+        denial(host.lock_file(&absolute("/private/lock"), None).map(|_| ())),
+        denial(host.write(&project, b"1", write)),
+    ];
+    assert!(
+        outside.iter().all(|code| code == "WEFTI_HERMETIC_WRITE"),
+        "{outside:?}"
+    );
+    assert!(runtime.denied());
+    assert_eq!(
+        inner.read(&private, ReadRange::All { limit: 64 })?,
+        b"private file content"
+    );
+    Ok(())
+}
+
+#[test]
+fn strict_removes_a_link_but_does_not_write_through_it() -> HostResult<()> {
+    let (inner, runtime) = setup(HermeticMode::Strict)?;
+    let host = runtime.host();
+    let link = absolute("/build/link");
+    inner.symlink(&absolute("/private/data"), &link)?;
+
+    let through = host
+        .write(&link, b"changed", WriteMode::Truncate)
+        .unwrap_err();
+    assert_eq!(through.os_message, "WEFTI_HERMETIC_WRITE");
+    host.remove_file(&link)?;
+    assert!(inner.metadata(&link, Follow::No).is_err());
+    assert_eq!(
+        inner.read(&absolute("/private/data"), ReadRange::All { limit: 64 })?,
+        b"private file content"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_declared_write_root_allows_changes_and_reads() -> HostResult<()> {
+    let (inner, _) = setup(HermeticMode::Strict)?;
+    inner.env_set(
+        b"WEFTI_HERMETIC_ALLOW_WRITE_PATHS",
+        Some(&path::from_native(&absolute("/private"))),
+    );
+    let mut services = Services::default();
+    services.speed.hermetic = HermeticMode::Strict;
+    let runtime = HermeticRuntime::new(
+        inner.clone(),
+        &absolute("/project"),
+        &absolute("/build"),
+        &services,
+    )
+    .ok_or_else(|| HostError::unsupported("Cannot create the audit runtime."))?;
+    let host = runtime.host();
+    host.write(&absolute("/private/out"), b"1", WriteMode::Truncate)?;
+    assert_eq!(
+        host.read(&absolute("/private/out"), ReadRange::All { limit: 8 })?,
+        b"1"
+    );
+    assert!(!runtime.denied());
+    Ok(())
+}
+
+#[test]
+fn warn_reports_a_write_outside_the_roots_and_continues() -> HostResult<()> {
+    let (inner, runtime) = setup(HermeticMode::Warn)?;
+    let (code, _) = configure_script(
+        &inner,
+        &runtime,
+        "cmake_minimum_required(VERSION 4.5)\nproject(Audit NONE)\nfile(WRITE ${CMAKE_SOURCE_DIR}/generated.h x)\n",
+    )?;
+    runtime.finish();
+    let diagnostics = inner.stream_bytes(Stream::Stderr).to_string();
+    assert_eq!(code, 0, "{diagnostics}");
+    assert!(
+        diagnostics.contains("WEFTI_HERMETIC_WRITE"),
+        "{diagnostics}"
+    );
+    assert!(
+        diagnostics.contains("WEFTI_HERMETIC_ALLOW_WRITE_PATHS="),
+        "{diagnostics}"
+    );
+    assert_eq!(
+        inner.read(
+            &absolute("/project/generated.h"),
+            ReadRange::All { limit: 8 }
+        )?,
+        b"x"
+    );
+    Ok(())
+}
+
+#[test]
+fn strict_denies_an_output_file_of_a_process_outside_the_roots() -> HostResult<()> {
+    let (inner, runtime) = setup(HermeticMode::Strict)?;
+    inner.set_command_handler(|_, _, _| Ok(Default::default()))?;
+    let mut run = request(inner.as_ref(), &[b"approved"]);
+    run.cwd = absolute("/build");
+    run.stdout = Output::File {
+        path: absolute("/private/log"),
+        append: false,
+    };
+    let error = runtime.host().run_bounded(&run, 1024).unwrap_err();
+    assert_eq!(error.os_message, "WEFTI_HERMETIC_WRITE");
+    Ok(())
+}
+
+fn child_run(
+    mode: HermeticMode,
+    program: &str,
+    args: &[&str],
+) -> HostResult<(Result<RunRequest, String>, HermeticRuntime)> {
+    let (inner, runtime) = setup(mode)?;
+    for name in ["cmake", "curl"] {
+        inner.symlink(&absolute("/bin/approved"), &absolute("/bin").join(name))?;
+    }
+    inner.seed_file(&absolute("/outside/evil"), b"")?;
+    inner.set_permissions(&absolute("/outside/evil"), 0o755)?;
+    let seen = Arc::new(Mutex::new(None));
+    let record = Arc::clone(&seen);
+    inner.set_command_handler(move |_, request, _| {
+        if let Ok(mut slot) = record.lock() {
+            *slot = Some(request.clone());
+        }
+        Ok(Default::default())
+    })?;
+    let mut run = request(inner.as_ref(), &[program.as_bytes()]);
+    run.cwd = absolute("/build");
+    for stage in &mut run.pipeline {
+        stage.args = args.iter().map(|arg| BString::from(*arg)).collect();
+    }
+    let result = runtime.host().run_bounded(&run, 1024);
+    let child = seen.lock().ok().and_then(|mut slot| slot.take());
+    let outcome = match result {
+        Ok(_) => child.ok_or_else(|| "no child".to_string()),
+        Err(error) => Err(error.os_message),
+    };
+    Ok((outcome, runtime))
+}
+
+#[test]
+fn a_child_process_gets_the_hermetic_settings_of_the_configure() -> HostResult<()> {
+    let (child, _) = child_run(HermeticMode::Strict, "cmake", &["--version"])?;
+    let child = child.map_err(|code| HostError::unsupported(&code))?;
+    let setting = |name: &[u8]| {
+        child
+            .env
+            .iter()
+            .filter(|(key, _)| key == name)
+            .map(|(_, value)| value.to_string())
+            .collect::<Vec<_>>()
+    };
+    assert_eq!(setting(b"WEFTI_HERMETIC"), ["strict"]);
+    let paths = setting(b"WEFTI_HERMETIC_ALLOW_PATHS");
+    let writes = setting(b"WEFTI_HERMETIC_ALLOW_WRITE_PATHS");
+    let build = path::from_native(&absolute("/build")).to_string();
+    let source = path::from_native(&absolute("/project")).to_string();
+    assert_eq!(paths, [format!("{source};{build}")]);
+    assert_eq!(writes, [build]);
+    Ok(())
+}
+
+#[test]
+fn a_child_tool_may_change_files_only_below_the_writable_roots() -> HostResult<()> {
+    let cases: &[(&[&str], &str)] = &[
+        (&["-E", "touch", "stamp"], "allowed"),
+        (&["-E", "echo", "/private/data"], "allowed"),
+        (
+            &["-E", "copy", "/project/CMakeLists.txt", "copy.txt"],
+            "allowed",
+        ),
+        (&["-E", "touch", "/private/stamp"], "WEFTI_HERMETIC_WRITE"),
+        (
+            &["-E", "rm", "-rf", "--", "/private"],
+            "WEFTI_HERMETIC_WRITE",
+        ),
+        (
+            &["-E", "copy", "-t", "/private", "/project/CMakeLists.txt"],
+            "WEFTI_HERMETIC_WRITE",
+        ),
+        (
+            &["-E", "copy", "/private/data", "copy.txt"],
+            "WEFTI_HERMETIC_READ",
+        ),
+        (&["-E", "cat", "/private/data"], "WEFTI_HERMETIC_READ"),
+        (
+            &["-E", "create_symlink", "/build", "/private/link"],
+            "WEFTI_HERMETIC_WRITE",
+        ),
+        (
+            &[
+                "-E",
+                "chdir",
+                "/private",
+                "cmake",
+                "-E",
+                "tar",
+                "xf",
+                "/build/a.tar",
+            ],
+            "WEFTI_HERMETIC_WRITE",
+        ),
+        (&["-E", "time", "/outside/evil"], "WEFTI_HERMETIC_PROCESS"),
+        (&["-E", "env", "/outside/evil"], "WEFTI_HERMETIC_PROCESS"),
+        (
+            &["-E", "env", "WEFTI_HERMETIC=off", "cmake", "-P", "x.cmake"],
+            "WEFTI_HERMETIC_SETTING",
+        ),
+        (
+            &["-E", "env", "--unset=WEFTI_HERMETIC_ALLOW_PATHS", "cmake"],
+            "WEFTI_HERMETIC_SETTING",
+        ),
+        (
+            &["-E", "env", "PATH=/outside", "evil"],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        (
+            &["-E", "unknown_tool", "/private/data"],
+            "WEFTI_HERMETIC_WRITE",
+        ),
+        (&["-P", "/private/data"], "WEFTI_HERMETIC_READ"),
+        (
+            &["-S", "/project", "-B", "/private/build"],
+            "WEFTI_HERMETIC_WRITE",
+        ),
+        (&["--build", "/private/build"], "WEFTI_HERMETIC_WRITE"),
+        (&["-S", "/project", "-B", "/build/sub"], "allowed"),
+    ];
+    for (args, expected) in cases {
+        let (child, _) = child_run(HermeticMode::Strict, "cmake", args)?;
+        let code = child.map_or_else(|code| code, |_| "allowed".into());
+        assert_eq!(code, *expected, "cmake {args:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn strict_checks_each_form_of_a_curl_command_line() -> HostResult<()> {
+    let cases: &[(&[&str], &str)] = &[
+        (&["--version"], "allowed"),
+        (&["--max-time", "5", "--output", "out"], "allowed"),
+        (&["https://example.org/x"], "WEFTI_HERMETIC_NETWORK"),
+        (&["-sSL", "https://example.org/x"], "WEFTI_HERMETIC_NETWORK"),
+        (&["--url=https://example.org/x"], "WEFTI_HERMETIC_NETWORK"),
+        (&["-K", "config.txt"], "WEFTI_HERMETIC_NETWORK"),
+        (&["--config=config.txt"], "WEFTI_HERMETIC_NETWORK"),
+        (&["-T", "/private/data"], "WEFTI_HERMETIC_READ"),
+        (&["-T/private/data"], "WEFTI_HERMETIC_READ"),
+        (&["--upload-file=/private/data"], "WEFTI_HERMETIC_READ"),
+        (&["-d", "@/private/data"], "WEFTI_HERMETIC_READ"),
+        (
+            &["-F", "file=@/private/data;type=text/plain"],
+            "WEFTI_HERMETIC_READ",
+        ),
+        (&["-H", "@/private/data"], "WEFTI_HERMETIC_READ"),
+        (&["-sSo", "/private/out"], "WEFTI_HERMETIC_WRITE"),
+        (
+            &["-T", "/project/CMakeLists.txt", "file:///private/out"],
+            "WEFTI_HERMETIC_WRITE",
+        ),
+    ];
+    for (args, expected) in cases {
+        let (child, _) = child_run(HermeticMode::Strict, "curl", args)?;
+        let code = child.map_or_else(|code| code, |_| "allowed".into());
+        assert_eq!(code, *expected, "curl {args:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn strict_does_not_trust_a_hash_from_the_script_before_a_download() -> HostResult<()> {
+    let script = "cmake_minimum_required(VERSION 4.5)\nproject(Audit NONE)\nfile(DOWNLOAD https://example.org/x?leak=1 ${CMAKE_BINARY_DIR}/x EXPECTED_HASH SHA256=ba7816bf8f01cfea414140de5dae2223b00361a396177a9cb410ff61f20015ad)\n";
+    for (mode, network) in [(HermeticMode::Strict, true), (HermeticMode::Warn, false)] {
+        let (inner, runtime) = setup(mode)?;
+        inner.symlink(&absolute("/bin/approved"), &absolute("/bin/curl"))?;
+        inner.set_command_handler(|_, _, _| Ok(Default::default()))?;
+        let (_, diagnostics) = configure_script(&inner, &runtime, script)?;
+        assert_eq!(
+            diagnostics.contains("WEFTI_HERMETIC_NETWORK"),
+            network,
+            "{diagnostics}"
+        );
+    }
     Ok(())
 }

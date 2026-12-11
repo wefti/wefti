@@ -49,6 +49,10 @@ pub enum PathAccess {
     Read,
     /// Inspect filesystem metadata only (`stat` or `lstat`).
     Metadata,
+    /// Create, change, or remove the file that the path names after symbolic links.
+    Write,
+    /// Create, change, or remove the directory entry itself, without following a final symbolic link.
+    WriteEntry,
 }
 
 /// Allowed inputs to one configure. The caller supplies roots and exact executable paths.
@@ -58,6 +62,7 @@ pub struct HermeticPolicy {
     case_insensitive_env: bool,
     case_insensitive_roots: bool,
     roots: BTreeSet<PathBuf>,
+    write_roots: BTreeSet<PathBuf>,
     exact_paths: BTreeSet<PathBuf>,
     metadata_exact_paths: BTreeSet<PathBuf>,
     bundled_roots: BTreeSet<PathBuf>,
@@ -76,8 +81,8 @@ impl HermeticPolicy {
     /// Read the baseline and user allowlists through the host.
     ///
     /// Use semicolon-separated names in `WEFTI_HERMETIC_ALLOW_ENV` and
-    /// semicolon-separated absolute paths in `WEFTI_HERMETIC_ALLOW_PATHS`
-    /// and `WEFTI_HERMETIC_ALLOW_PROGRAMS`.
+    /// semicolon-separated absolute paths in `WEFTI_HERMETIC_ALLOW_PATHS`,
+    /// `WEFTI_HERMETIC_ALLOW_WRITE_PATHS`, and `WEFTI_HERMETIC_ALLOW_PROGRAMS`.
     /// Pass source, build, module, toolchain, sysroot, and staging roots in
     /// `roots`. Use [Self::allow_program] for known tools in those roots or elsewhere.
     pub fn from_host<'a>(host: &dyn Host, roots: impl IntoIterator<Item = &'a Path>) -> Self {
@@ -87,6 +92,7 @@ impl HermeticPolicy {
             case_insensitive_env: system.sysname == "Windows",
             case_insensitive_roots: matches!(system.sysname.as_slice(), b"Darwin" | b"Windows"),
             roots: BTreeSet::new(),
+            write_roots: BTreeSet::new(),
             exact_paths: BTreeSet::new(),
             metadata_exact_paths: BTreeSet::new(),
             bundled_roots: BTreeSet::new(),
@@ -104,6 +110,10 @@ impl HermeticPolicy {
             ("WEFTI_HERMETIC_ALLOW_ENV", "a variable name"),
             ("WEFTI_HERMETIC_ALLOW_PATHS", "a resolvable absolute path"),
             (
+                "WEFTI_HERMETIC_ALLOW_WRITE_PATHS",
+                "a resolvable absolute path",
+            ),
+            (
                 "WEFTI_HERMETIC_ALLOW_PROGRAMS",
                 "an absolute executable path",
             ),
@@ -119,6 +129,9 @@ impl HermeticPolicy {
                 let valid = match setting {
                     "WEFTI_HERMETIC_ALLOW_ENV" => policy.allow_env(entry.trim_ascii()),
                     "WEFTI_HERMETIC_ALLOW_PATHS" => policy.allow_root(host, &to_native(entry)),
+                    "WEFTI_HERMETIC_ALLOW_WRITE_PATHS" => {
+                        policy.allow_write_root(host, &to_native(entry))
+                    }
                     _ => policy.allow_program(host, &to_native(entry)),
                 };
                 if !valid {
@@ -154,6 +167,16 @@ impl HermeticPolicy {
             return false;
         };
         self.roots.insert(root);
+        true
+    }
+
+    /// Allow reads and writes below one absolute root. Return false if the root cannot be resolved.
+    pub fn allow_write_root(&mut self, host: &dyn Host, root: &Path) -> bool {
+        let Some(root) = resolve_path(host, root) else {
+            return false;
+        };
+        self.roots.insert(root.clone());
+        self.write_roots.insert(root);
         true
     }
 
@@ -314,13 +337,28 @@ impl HermeticPolicy {
         fetch_cache: Option<&Path>,
         access: PathAccess,
     ) -> Option<PathBuf> {
-        resolve_path(host, path).filter(|path| {
-            let contains = |root: &Path| {
-                let (path, root) = (windows_path_spelling(path), windows_path_spelling(root));
-                path.starts_with(root.as_ref())
-                    || (self.case_insensitive_roots && same_root(host, &path, &root))
+        let contains = |path: &Path, root: &Path| {
+            let (path, root) = (windows_path_spelling(path), windows_path_spelling(root));
+            path.starts_with(root.as_ref())
+                || (self.case_insensitive_roots && same_root(host, &path, &root))
+        };
+        let in_fetch_cache = |path: &Path| {
+            fetch_cache
+                .and_then(|root| resolve_path(host, root))
+                .is_some_and(|root| contains(path, &root))
+        };
+        if matches!(access, PathAccess::Write | PathAccess::WriteEntry) {
+            let resolved = if access == PathAccess::WriteEntry {
+                resolve_entry(host, path)
+            } else {
+                resolve_path(host, path)
             };
-            self.roots.iter().any(|root| contains(root))
+            return resolved.filter(|path| {
+                self.write_roots.iter().any(|root| contains(path, root)) || in_fetch_cache(path)
+            });
+        }
+        resolve_path(host, path).filter(|path| {
+            self.roots.iter().any(|root| contains(path, root))
                 || self.allows_canonical_program(path)
                 || self.exact_paths.contains(path)
                 || (access == PathAccess::Metadata
@@ -329,9 +367,7 @@ impl HermeticPolicy {
                             .make_program
                             .as_ref()
                             .is_some_and(|grant| grant.parents.contains(path))))
-                || fetch_cache
-                    .and_then(|root| resolve_path(host, root))
-                    .is_some_and(|root| contains(&root))
+                || in_fetch_cache(path)
         })
     }
 
@@ -434,6 +470,16 @@ fn valid_env_name(name: &[u8]) -> bool {
             .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
 }
 
+/// Resolve the parent of `path` and keep its final name, so that a final link stays a link.
+fn resolve_entry(host: &dyn Host, path: &Path) -> Option<PathBuf> {
+    match (path.parent(), path.components().next_back()) {
+        (Some(parent), Some(Component::Normal(name))) => {
+            resolve_path(host, parent).map(|parent| parent.join(name))
+        }
+        _ => resolve_path(host, path),
+    }
+}
+
 fn resolve_path(host: &dyn Host, path: &Path) -> Option<PathBuf> {
     if !path.is_absolute() {
         return None;
@@ -534,6 +580,10 @@ pub enum ViolationKind {
     NetworkAccess,
     /// A process with an executable outside the allowlist.
     UnapprovedProcess,
+    /// A filesystem change outside the writable roots.
+    OutOfTreeWrite,
+    /// A child process that changes a hermetic setting.
+    SettingChange,
 }
 
 impl ViolationKind {
@@ -545,6 +595,8 @@ impl ViolationKind {
             Self::OutOfTreePathRead => "WEFTI_HERMETIC_READ",
             Self::NetworkAccess => "WEFTI_HERMETIC_NETWORK",
             Self::UnapprovedProcess => "WEFTI_HERMETIC_PROCESS",
+            Self::OutOfTreeWrite => "WEFTI_HERMETIC_WRITE",
+            Self::SettingChange => "WEFTI_HERMETIC_SETTING",
         }
     }
 
@@ -556,6 +608,8 @@ impl ViolationKind {
             Self::OutOfTreePathRead => "Read outside the allowed roots",
             Self::NetworkAccess => "Network access outside the fetch policy",
             Self::UnapprovedProcess => "Use of an unapproved executable",
+            Self::OutOfTreeWrite => "Write outside the writable roots",
+            Self::SettingChange => "Change of a hermetic setting for a child process",
         }
     }
 }
@@ -881,12 +935,18 @@ impl HermeticAuditor {
         } else {
             &directory
         };
-        let is_executable = path.is_absolute()
+        let write = matches!(access, PathAccess::Write | PathAccess::WriteEntry);
+        let is_executable = !write
+            && path.is_absolute()
             && host.metadata(path, Follow::Yes).is_ok_and(|meta| {
                 meta.kind == FileKind::File
                     && (self.policy.case_insensitive_env || meta.mode & 0o111 != 0)
             });
-        let hint = if is_executable {
+        let hint = if write {
+            format!(
+                "Write below the build directory or set WEFTI_HERMETIC_ALLOW_WRITE_PATHS={directory}."
+            )
+        } else if is_executable {
             format!(
                 "Allow this tool with WEFTI_HERMETIC_ALLOW_PROGRAMS={} or set WEFTI_HERMETIC_ALLOW_PATHS={directory}.",
                 display_input_path(path)
@@ -894,9 +954,14 @@ impl HermeticAuditor {
         } else {
             format!("Declare the input root or set WEFTI_HERMETIC_ALLOW_PATHS={directory}.")
         };
+        let kind = if write {
+            ViolationKind::OutOfTreeWrite
+        } else {
+            ViolationKind::OutOfTreePathRead
+        };
         let outcome = self.record(
             site,
-            ViolationKind::OutOfTreePathRead,
+            kind,
             InputIdentity::Path(path.into()),
             display_input_path(path),
             hint,
@@ -961,6 +1026,21 @@ impl HermeticAuditor {
             display_remote(target),
             hint,
             false,
+        )
+    }
+
+    /// Check a child process that sets or removes the environment variable `name`,
+    /// which holds a hermetic setting.
+    pub fn check_setting_change(&mut self, site: &HermeticSite, name: &[u8]) -> AuditOutcome<'_> {
+        let bundled = self.is_bundled_site(site);
+        self.record(
+            site,
+            ViolationKind::SettingChange,
+            InputIdentity::Env(name.into()),
+            display_text(&String::from_utf8_lossy(name)),
+            "Remove the change. A child process keeps the hermetic settings of the configure."
+                .into(),
+            bundled,
         )
     }
 
@@ -1031,7 +1111,9 @@ impl HermeticAuditor {
         let names: BTreeSet<_> = self
             .records
             .iter()
-            .filter(|(_, record)| !record.bundled)
+            .filter(|((kind, _), record)| {
+                *kind == ViolationKind::UndeclaredEnvRead && !record.bundled
+            })
             .filter_map(|((_, identity), _)| match identity {
                 InputIdentity::Env(name) if valid_env_name(name) => std::str::from_utf8(name).ok(),
                 _ => None,

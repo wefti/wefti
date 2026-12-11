@@ -21,6 +21,7 @@ use wefti_host::{
     FileKind, Follow, Host, HostError, HostResult, Stream, discover_cmake_root, path,
 };
 
+mod child;
 mod host;
 mod report;
 mod transfer;
@@ -113,6 +114,7 @@ impl HermeticRuntime {
         let (exe, modules) = discover_cmake_root(host.as_ref(), None);
         let roots = [source, build].into_iter().chain(modules.as_deref());
         let mut policy = HermeticPolicy::from_host(host.as_ref(), roots);
+        policy.allow_write_root(host.as_ref(), build);
         policy.allow_program(host.as_ref(), &exe);
         policy.allow_exact_path(host.as_ref(), &exe);
         allow_sibling_entrypoints(&mut policy, host.as_ref(), &exe, windows);
@@ -129,6 +131,7 @@ impl HermeticRuntime {
         Some(Self {
             host: Arc::new(HermeticHost {
                 windows,
+                child_settings: child::settings(host.as_ref(), mode, source, build),
                 inner: host,
                 mode,
                 context,
@@ -538,9 +541,17 @@ fn allow_standard_lib_metadata(policy: &mut HermeticPolicy, host: &dyn Host, pat
     }
 }
 
+#[derive(Clone, Copy)]
+struct Spawn<'a> {
+    cwd: &'a Path,
+    env: &'a [(wefti_base::BString, wefti_base::BString)],
+    stdin: &'a wefti_host::Input,
+}
+
 struct HermeticHost {
     inner: Arc<dyn Host>,
     mode: HermeticMode,
+    child_settings: Vec<(wefti_base::BString, wefti_base::BString)>,
     context: HermeticContext,
     sources: HermeticSources,
     state: Mutex<AuditState>,
@@ -626,6 +637,14 @@ impl HermeticHost {
         self.guard_path_access(path, PathAccess::Metadata)
     }
 
+    fn guard_write_path<'path>(&self, path: &'path Path) -> HostResult<Cow<'path, Path>> {
+        self.guard_path_access(path, PathAccess::Write)
+    }
+
+    fn guard_write_entry<'path>(&self, path: &'path Path) -> HostResult<Cow<'path, Path>> {
+        self.guard_path_access(path, PathAccess::WriteEntry)
+    }
+
     fn guard_path_access<'path>(
         &self,
         path: &'path Path,
@@ -644,9 +663,17 @@ impl HermeticHost {
             resolved = checked_path;
             outcome
         });
-        require_allowed(decision, ViolationKind::OutOfTreePathRead)?;
+        let write = matches!(access, PathAccess::Write | PathAccess::WriteEntry);
+        let kind = if write {
+            ViolationKind::OutOfTreeWrite
+        } else {
+            ViolationKind::OutOfTreePathRead
+        };
+        require_allowed(decision, kind)?;
         if let Some(resolved) = resolved {
-            self.state().inputs.path(InputKind::Path, &resolved);
+            if !write {
+                self.state().inputs.path(InputKind::Path, &resolved);
+            }
             if self.mode == HermeticMode::Strict {
                 return Ok(Cow::Owned(resolved));
             }
@@ -734,8 +761,32 @@ fn require_allowed(decision: AuditDecision, kind: ViolationKind) -> HostResult<(
     }
 }
 
-pub(crate) fn check_network(cx: &Cx<'_>, url: &str, pinned: bool) -> Result<(), CmdError> {
-    transfer::check(cx, url, pinned, None)
+#[derive(Clone, Copy, Debug, Eq, PartialEq)]
+pub(crate) enum Pin {
+    None,
+    Script,
+    Lock,
+}
+
+impl Pin {
+    /// Return `true` if the pin lets a transfer go out before its hash is checked.
+    /// Strict mode does not trust a hash from the script: the request itself can
+    /// send data.
+    fn authorizes(self, mode: HermeticMode) -> bool {
+        match self {
+            Self::Lock => true,
+            Self::Script => mode != HermeticMode::Strict,
+            Self::None => false,
+        }
+    }
+}
+
+pub(crate) fn check_network(cx: &Cx<'_>, url: &str, pin: Pin) -> Result<(), CmdError> {
+    transfer::check(cx, url, pin, None)
+}
+
+pub(crate) fn check_upload(cx: &Cx<'_>, url: &str) -> Result<(), CmdError> {
+    transfer::check_upload(cx, url)
 }
 
 #[cfg(all(feature = "native", any(unix, windows)))]
@@ -806,10 +857,10 @@ pub(crate) fn allow_fetch_cache(
 pub(crate) fn check_fetch_network(
     cx: &Cx<'_>,
     url: &str,
-    pinned: bool,
+    pin: Pin,
     dependency: &str,
 ) -> Result<(), CmdError> {
-    transfer::check(cx, url, pinned, Some(dependency))
+    transfer::check(cx, url, pin, Some(dependency))
 }
 
 #[cfg(test)]

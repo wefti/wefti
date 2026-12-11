@@ -203,8 +203,12 @@ pub(super) fn render(state: &AuditState, mode: HermeticMode, denied: bool) -> Ve
         .map(|record| {
             let file = state.inputs.path_label(record.site.file());
             let value = match record.kind {
-                ViolationKind::UndeclaredEnvRead | ViolationKind::NetworkAccess => &record.value,
-                ViolationKind::OutOfTreePathRead => "<external path>",
+                ViolationKind::UndeclaredEnvRead
+                | ViolationKind::NetworkAccess
+                | ViolationKind::SettingChange => &record.value,
+                ViolationKind::OutOfTreePathRead | ViolationKind::OutOfTreeWrite => {
+                    "<external path>"
+                }
                 ViolationKind::UnapprovedProcess => "<unapproved executable>",
                 ViolationKind::RegistryRead => "Windows registry",
             };

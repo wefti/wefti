@@ -10,11 +10,11 @@ use wefti_eval::HermeticMode;
 use wefti_eval::hermetic::{AuditDecision, ViolationKind};
 use wefti_host::{
     CopyOptions, DirEntry, FileKind, FileLockGuard, FileTime, Follow, GracefulTimeout, Host,
-    HostResult, Input, Metadata, ReadRange, RunOutput, RunRequest, Stream, SystemInfo, WriteMode,
-    path,
+    HostResult, Input, Metadata, Output, ReadRange, RunOutput, RunRequest, Stream, SystemInfo,
+    WriteMode, path,
 };
 
-use super::{HermeticHost, InputKind, require_allowed, transfer};
+use super::{HermeticHost, InputKind, Spawn, child, require_allowed, transfer};
 
 impl Host for HermeticHost {
     fn metadata(&self, path: &Path, follow: Follow) -> HostResult<Metadata> {
@@ -57,7 +57,7 @@ impl Host for HermeticHost {
     }
 
     fn write(&self, path: &Path, data: &[u8], mode: WriteMode) -> HostResult<()> {
-        self.inner.write(path, data, mode)
+        self.inner.write(&self.guard_write_path(path)?, data, mode)
     }
 
     fn read_dir(&self, path: &Path) -> HostResult<Vec<DirEntry>> {
@@ -71,33 +71,34 @@ impl Host for HermeticHost {
     }
 
     fn create_dir_all(&self, path: &Path) -> HostResult<()> {
-        self.inner.create_dir_all(path)
+        self.inner.create_dir_all(&self.guard_write_path(path)?)
     }
 
     fn create_private_dir(&self, path: &Path) -> HostResult<()> {
-        self.inner.create_private_dir(path)
+        self.inner
+            .create_private_dir(&self.guard_write_entry(path)?)
     }
 
     fn remove_file(&self, path: &Path) -> HostResult<()> {
-        self.inner.remove_file(path)
+        self.inner.remove_file(&self.guard_write_entry(path)?)
     }
 
     fn remove_dir(&self, path: &Path) -> HostResult<()> {
-        self.inner.remove_dir(path)
+        self.inner.remove_dir(&self.guard_write_entry(path)?)
     }
 
     fn remove_dir_all(&self, path: &Path) -> HostResult<()> {
-        self.inner.remove_dir_all(path)
+        self.inner.remove_dir_all(&self.guard_write_entry(path)?)
     }
 
     fn rename(&self, from: &Path, to: &Path) -> HostResult<()> {
-        self.guard_path(from)?;
-        self.inner.rename(from, to)
+        self.inner
+            .rename(&self.guard_write_entry(from)?, &self.guard_write_entry(to)?)
     }
 
     fn rename_noreplace(&self, from: &Path, to: &Path) -> HostResult<()> {
-        self.guard_path(from)?;
-        self.inner.rename_noreplace(from, to)
+        self.inner
+            .rename_noreplace(&self.guard_write_entry(from)?, &self.guard_write_entry(to)?)
     }
 
     fn lock_file(
@@ -105,20 +106,23 @@ impl Host for HermeticHost {
         path: &Path,
         timeout: Option<Duration>,
     ) -> HostResult<Box<dyn FileLockGuard>> {
-        self.inner.lock_file(path, timeout)
+        self.inner.lock_file(&self.guard_write_path(path)?, timeout)
     }
 
     fn copy_file(&self, from: &Path, to: &Path, opts: CopyOptions) -> HostResult<()> {
-        self.inner.copy_file(&self.guard_path(from)?, to, opts)
+        self.inner
+            .copy_file(&self.guard_path(from)?, &self.guard_write_path(to)?, opts)
     }
 
     fn symlink(&self, target: &Path, link: &Path) -> HostResult<()> {
-        self.inner.symlink(target, link)
+        self.inner.symlink(target, &self.guard_write_entry(link)?)
     }
 
     fn hard_link(&self, source: &Path, destination: &Path) -> HostResult<()> {
-        self.guard_path(source)?;
-        self.inner.hard_link(source, destination)
+        // The new name shares the file, so a later write through it changes the source.
+        self.guard_write_path(source)?;
+        self.inner
+            .hard_link(source, &self.guard_write_entry(destination)?)
     }
 
     fn read_link(&self, path: &Path) -> HostResult<PathBuf> {
@@ -143,7 +147,8 @@ impl Host for HermeticHost {
     }
 
     fn set_permissions(&self, path: &Path, mode: u32) -> HostResult<()> {
-        self.inner.set_permissions(path, mode)
+        self.inner
+            .set_permissions(&self.guard_write_path(path)?, mode)
     }
 
     fn set_times(
@@ -152,7 +157,8 @@ impl Host for HermeticHost {
         atime: Option<FileTime>,
         mtime: Option<FileTime>,
     ) -> HostResult<()> {
-        self.inner.set_times(path, atime, mtime)
+        self.inner
+            .set_times(&self.guard_write_path(path)?, atime, mtime)
     }
 
     fn set_symlink_times(
@@ -161,7 +167,8 @@ impl Host for HermeticHost {
         atime: Option<FileTime>,
         mtime: Option<FileTime>,
     ) -> HostResult<()> {
-        self.inner.set_symlink_times(path, atime, mtime)
+        self.inner
+            .set_symlink_times(&self.guard_write_entry(path)?, atime, mtime)
     }
 
     fn env_get(&self, key: &[u8]) -> Option<BString> {
@@ -218,7 +225,7 @@ impl Host for HermeticHost {
     }
 
     fn scratch_file_in(&self, dir: &Path) -> HostResult<Box<dyn wefti_host::ScratchFile + '_>> {
-        self.inner.scratch_file_in(&self.guard_path(dir)?)
+        self.inner.scratch_file_in(&self.guard_write_path(dir)?)
     }
 
     fn write_from(
@@ -228,7 +235,8 @@ impl Host for HermeticHost {
         input: &mut dyn std::io::Read,
         len: u64,
     ) -> HostResult<()> {
-        self.inner.write_from(p, mode, input, len)
+        self.inner
+            .write_from(&self.guard_write_path(p)?, mode, input, len)
     }
 
     fn run_controlled(
@@ -340,13 +348,20 @@ impl HermeticHost {
         if let Input::File(input) = &mut request.stdin {
             *input = self.guard_path(input)?.into_owned();
         }
+        for output in [&mut request.stdout, &mut request.stderr] {
+            if let Output::File { path, .. } = output {
+                *path = self.guard_write_path(path)?.into_owned();
+            }
+        }
         let fetch = self.context.fetch_cache().is_some();
         {
             let state = self.state();
             request.env.retain(|(key, _)| {
-                state.auditor.allows_process_env(key) || (fetch && trusted_git_env(key))
+                (state.auditor.allows_process_env(key) || (fetch && trusted_git_env(key)))
+                    && !child::is_setting(key, self.windows)
             });
         }
+        request.env.extend(self.child_settings.iter().cloned());
         self.seed_source_date_epoch(&mut request.env);
         let path_value = request.env.iter().rev().find_map(|(name, value)| {
             (name == b"PATH" || (self.windows && name.eq_ignore_ascii_case(b"PATH")))
@@ -367,18 +382,22 @@ impl HermeticHost {
             let executable = self
                 .resolve_executable(&program, &request.cwd, path_value)
                 .unwrap_or_else(|| program.clone());
-            transfer::check_curl(
-                self,
-                &site,
-                &program,
-                &executable,
-                &stage.args,
-                &request.cwd,
-                &request.env,
-            )?;
+            let spawn = Spawn {
+                cwd: &request.cwd,
+                env: &request.env,
+                stdin: &request.stdin,
+            };
+            transfer::check_curl(self, &site, [&program, &executable], &stage.args, &spawn)?;
             let decision = self
                 .audit(|audit, site| audit.check_process(self.inner.as_ref(), site, &executable));
             require_allowed(decision, ViolationKind::UnapprovedProcess)?;
+            child::check(
+                self,
+                [&program, &executable],
+                &stage.args,
+                &spawn,
+                path_value,
+            )?;
             if decision == AuditDecision::Allow || decision == AuditDecision::Warn {
                 self.state().inputs.path(InputKind::Program, &executable);
                 if !executable.is_absolute() {
@@ -498,7 +517,7 @@ impl HermeticHost {
         })
     }
 
-    fn resolve_executable(
+    pub(super) fn resolve_executable(
         &self,
         program: &Path,
         cwd: &Path,

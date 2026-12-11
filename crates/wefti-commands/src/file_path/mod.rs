@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use wefti_base::BString;
+use wefti_base::{BString, ByteSlice};
 use wefti_eval::{CmdError, CmdFlags, Cx, Flow, Registry};
 
 #[cfg(feature = "archive")]
@@ -78,6 +78,34 @@ fn status(cx: &Cx<'_>, message: &[u8]) {
     }
 }
 
+fn curl_protocol_flags(url: &[u8]) -> Vec<BString> {
+    // Without `://`, curl reads `host:port/path` as an address and guesses the protocol.
+    let Some(scheme) = url
+        .find(b"://")
+        .and_then(|end| url.get(..end))
+        .filter(|scheme| {
+            !scheme.is_empty()
+                && scheme
+                    .iter()
+                    .all(|&byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
+        })
+        .map(<[u8]>::to_ascii_lowercase)
+    else {
+        return Vec::new();
+    };
+    let protocols: BString = if scheme == b"http" {
+        "=http,https".into()
+    } else {
+        [b"=".as_slice(), &scheme].concat().into()
+    };
+    vec![
+        "--proto".into(),
+        protocols.clone(),
+        "--proto-redir".into(),
+        protocols,
+    ]
+}
+
 fn curl_compat_file_url(url: &[u8]) -> BString {
     if !url.starts_with(b"file://") {
         return url.into();
@@ -91,4 +119,27 @@ fn curl_compat_file_url(url: &[u8]) -> BString {
         }
     }
     encoded
+}
+
+#[cfg(test)]
+mod protocol_tests {
+    #[test]
+    fn curl_transfers_keep_the_protocol_of_the_url() {
+        let flags = |url: &str| {
+            super::curl_protocol_flags(url.as_bytes())
+                .iter()
+                .map(ToString::to_string)
+                .collect::<Vec<_>>()
+        };
+        assert_eq!(
+            flags("HTTP://example.invalid/a"),
+            ["--proto", "=http,https", "--proto-redir", "=http,https"]
+        );
+        assert_eq!(
+            flags("file:///tmp/a"),
+            ["--proto", "=file", "--proto-redir", "=file"]
+        );
+        assert!(flags("example.invalid/a").is_empty());
+        assert!(flags("example.invalid:8080/a").is_empty());
+    }
 }

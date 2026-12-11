@@ -434,6 +434,39 @@ fn math_precedence_and_formats() {
 }
 
 #[test]
+fn json_documents_stop_at_the_value_limit() {
+    let host = Arc::new(PureHost::new(
+        PathBuf::from("/work"),
+        PathBuf::from("/bin/cmake"),
+    ));
+    let values = vec!["1"; 100].join(",");
+    let script = format!(
+        "string(JSON small LENGTH \"[1,2,3]\")\n\
+         string(JSON large ERROR_VARIABLE error LENGTH \"[{values}]\")\n"
+    );
+    assert!(
+        host.seed_file(Path::new("/work/test.cmake"), script.as_bytes())
+            .is_ok()
+    );
+    let mut config = InterpConfig::new(
+        host.clone(),
+        RunMode::Script,
+        PathBuf::from("/share/cmake"),
+        PathBuf::from("/bin/cmake"),
+        PathBuf::from("/work"),
+    );
+    config.limits.max_value_bytes = 400;
+    let mut interp = Interp::new(config, crate::register_all);
+    run(&mut interp, &host);
+    check(&mut interp, &[("small", b"3"), ("large", b"NOTFOUND")]);
+    let error = interp.cx().var(b"error").unwrap_or_default();
+    assert!(
+        error.contains_str("Exceeded the JSON value limit of 66."),
+        "{error}"
+    );
+}
+
+#[test]
 fn command_errors() {
     for (script, diagnostic) in [
         ("math(EXPR x \"2/0\")", "divide by zero"),
