@@ -363,37 +363,33 @@ fn check_fragile(arg: &Argument, src: &[u8], role: FragileRole, analysis: &mut C
     }
 }
 
-fn strip_outer_parens(mut clause: &[Argument]) -> &[Argument] {
-    while clause.len() >= 2
-        && clause
-            .first()
-            .is_some_and(|a| a.kind == ArgKind::Unquoted && a.text.as_slice() == b"(")
-        && clause
-            .last()
-            .is_some_and(|a| a.kind == ArgKind::Unquoted && a.text.as_slice() == b")")
-    {
-        // Verify the leading '(' actually matches the trailing ')'.
-        let mut depth = 0usize;
-        let mut matches_end = true;
-        for (idx, a) in clause.iter().enumerate() {
-            if a.kind == ArgKind::Unquoted {
-                if a.text.as_slice() == b"(" {
-                    depth += 1;
-                } else if a.text.as_slice() == b")" {
-                    depth = depth.saturating_sub(1);
-                    if depth == 0 && idx + 1 < clause.len() {
-                        matches_end = false;
-                        break;
-                    }
-                }
-            }
-        }
-        if !matches_end || depth != 0 {
-            break;
-        }
-        clause = clause.get(1..clause.len() - 1).unwrap_or(clause);
+fn is_paren(arg: &Argument, paren: &[u8]) -> bool {
+    arg.kind == ArgKind::Unquoted && arg.text.as_slice() == paren
+}
+
+fn strip_outer_parens(clause: &[Argument]) -> &[Argument] {
+    let leading = clause.iter().take_while(|arg| is_paren(arg, b"(")).count();
+    if leading == 0 {
+        return clause;
     }
-    clause
+    let mut close_of = vec![None; leading];
+    let mut open = Vec::new();
+    for (idx, arg) in clause.iter().enumerate() {
+        if is_paren(arg, b"(") {
+            open.push(idx);
+        } else if is_paren(arg, b")")
+            && let Some(slot) = open.pop().and_then(|start| close_of.get_mut(start))
+        {
+            *slot = Some(idx);
+        }
+    }
+    let last = clause.len().saturating_sub(1);
+    let pairs = close_of
+        .iter()
+        .enumerate()
+        .take_while(|&(depth, close)| *close == Some(last - depth))
+        .count();
+    clause.get(pairs..clause.len() - pairs).unwrap_or(clause)
 }
 
 fn extract_clause_guards(

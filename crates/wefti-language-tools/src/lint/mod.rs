@@ -873,4 +873,43 @@ mod tests {
             res.dependencies.included_files
         );
     }
+
+    #[test]
+    fn deeply_nested_condition_lints_in_linear_time() {
+        let depth = 8000;
+        let src = format!(
+            "if({}NOT CMAKE_BUILD_TYPE{})\n  set(CMAKE_BUILD_TYPE Release)\nendif()\n",
+            "(".repeat(depth),
+            ")".repeat(depth),
+        );
+        let clock = wefti_host::NativeHost::new().unwrap();
+        let start = wefti_host::Host::monotonic(&clock);
+        let findings = lint_single("/work/CMakeLists.txt", &src);
+        let elapsed = wefti_host::Host::monotonic(&clock) - start;
+        assert!(
+            elapsed < std::time::Duration::from_secs(2),
+            "lint took {elapsed:?}"
+        );
+        assert!(
+            findings.iter().all(|f| f.rule != "unguarded-build-type"),
+            "the enclosing parentheses hide the guard: {findings:?}"
+        );
+    }
+
+    #[test]
+    fn only_parentheses_that_enclose_the_whole_clause_are_removed() {
+        let guarded = "if(((NOT CMAKE_BUILD_TYPE)))\n  set(CMAKE_BUILD_TYPE Release)\nendif()\n";
+        let findings = lint_single("/work/CMakeLists.txt", guarded);
+        assert!(
+            findings.iter().all(|f| f.rule != "unguarded-build-type"),
+            "{findings:?}"
+        );
+        let unguarded =
+            "if(((NOT CMAKE_BUILD_TYPE) OR A))\n  set(CMAKE_BUILD_TYPE Release)\nendif()\n";
+        let findings = lint_single("/work/CMakeLists.txt", unguarded);
+        assert!(
+            findings.iter().any(|f| f.rule == "unguarded-build-type"),
+            "{findings:?}"
+        );
+    }
 }
