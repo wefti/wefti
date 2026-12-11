@@ -44,13 +44,15 @@ fn restored_modes_apply_the_umask_and_keep_existing_directories() -> TestResult 
     add_entry(&mut builder, "implicit/", EntryType::Directory, 0o700)?;
     host.seed_file(archive, &builder.into_inner()?)?;
     extract_archive(&host, archive, &extract_options())?;
+    // Extraction applies no umask on Windows. `PureHost` creates the implicit directory as 0o755.
+    let umask = if cfg!(windows) { 0 } else { 0o022 };
     for (path, mode) in [
         ("/extract/old", 0o700),
-        ("/extract/new", 0o755),
-        ("/extract/new/run", 0o755),
+        ("/extract/new", 0o777 & !umask),
+        ("/extract/new/run", 0o777 & !umask),
         ("/extract/new/private", 0o600),
         ("/extract/implicit", 0o755),
-        ("/extract/implicit/data", 0o644),
+        ("/extract/implicit/data", 0o666 & !umask),
     ] {
         assert_eq!(
             host.metadata(Path::new(path), Follow::No)?.mode,
