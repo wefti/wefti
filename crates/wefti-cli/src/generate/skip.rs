@@ -960,7 +960,7 @@ pub(crate) fn apply(
             &changed_filegen,
             &expected_outputs,
         ) {
-            Ok(paths) => {
+            Some(paths) => {
                 sidecar.digests = new_digests.clone();
                 for &idx in &changed_filegen {
                     if let (Some(dst), Some(src)) = (
@@ -972,7 +972,7 @@ pub(crate) fn apply(
                 }
                 paths
             }
-            Err(()) => {
+            None => {
                 return Err(refused(
                     "filegen-subset",
                     sidecar.generator,

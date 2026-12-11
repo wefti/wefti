@@ -24,7 +24,7 @@ use wefti_resolve::{GenerationResult, InstallActionKind, InstallManifest, Resolv
 use crate::profile::{PhaseTimer, ProfilePhase};
 
 mod checks;
-mod file_generate;
+use wefti_api::file_generate;
 mod install_index;
 mod instrument;
 pub(crate) mod skip;
@@ -1170,7 +1170,12 @@ fn write_common(
             )?;
         }
     }
-    file_generate::write(interp.cx().project(), result, host, observer)
+    let on_commit = |active| {
+        if let Some(observer) = observer {
+            observer.set_filegen_commit(active);
+        }
+    };
+    file_generate::write(interp.cx().project(), result, host, Some(&on_commit))
 }
 
 fn write_exports(

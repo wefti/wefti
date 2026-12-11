@@ -818,7 +818,10 @@ fn stage_inner(
     extract_archive(
         host,
         &archive,
-        options.with_confined_links().without_names(),
+        options
+            .with_confined_links()
+            .without_external_filters()
+            .without_names(),
     )
     .map_err(|error| format!("Cannot extract the archive. {}", error.message))?;
     let package = extract_dir.join(release.package_dir(platform));

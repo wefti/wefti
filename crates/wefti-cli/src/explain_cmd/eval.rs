@@ -128,7 +128,7 @@ pub(super) fn run(argv0: Option<&BString>, options: &EvalOptions, host: &Arc<dyn
         command_config: options.command_config.clone(),
         output_config: options.output_config.clone(),
         step_limit: if options.no_steps { 0 } else { 1024 },
-        module_root: super::module_root(host.as_ref(), argv0),
+        module_root: result.module_root.clone(),
     };
     let report = match result.evaluate_genex(&eval) {
         Ok(report) => report,

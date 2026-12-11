@@ -341,7 +341,7 @@ pub(crate) fn run(argv0: Option<&BString>, args: &[BString], host: Arc<dyn Host>
         links: options.links,
         vars: options.vars,
         include_optional: options.include_optional,
-        module_root: explain_cmd::module_root(host.as_ref(), argv0),
+        module_root: result.module_root.clone(),
     };
     let mut read_source = |file: &[u8], limit: usize| {
         host.read(

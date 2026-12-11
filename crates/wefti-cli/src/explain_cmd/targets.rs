@@ -467,11 +467,7 @@ fn evaluate_request(
     ) {
         return Err(("Configure was cancelled.".to_owned(), 1));
     }
-    let provisional = result.completion.provisional_outside(
-        super::module_root(host.as_ref(), argv0)
-            .as_deref()
-            .map(Vec::as_slice),
-    );
+    let provisional = result.is_provisional();
     let complete = !provisional;
 
     let available_configs = extract_configs(&result);

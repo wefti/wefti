@@ -99,11 +99,7 @@ fn reevaluate(
     match run_configure(request) {
         Ok(result) => {
             super::report_partial(host.as_ref(), &result, false);
-            let provisional = result.completion.provisional_outside(
-                super::module_root(host.as_ref(), argv0)
-                    .as_deref()
-                    .map(|root| root.as_slice()),
-            );
+            let provisional = result.is_provisional();
             // A result that is not provisional ran to its end with every denial covered.
             Ok(Evidence {
                 store: result.facts.find_traces.unwrap_or_default(),

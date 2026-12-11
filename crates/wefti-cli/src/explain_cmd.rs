@@ -174,20 +174,13 @@ fn typed_filter_empty(report: &ExplainReport, config: Option<&BString>) -> bool 
         .any(|entry| !entry.entries.is_empty())
 }
 
-/// Return the bundled CMake module directory, for attributing denied subprocesses.
-pub(super) fn module_root(host: &dyn Host, argv0: Option<&BString>) -> Option<BString> {
-    wefti_host::discover_cmake_root(host, argv0)
-        .1
-        .map(|root| path::from_native_cmake(&root))
-}
-
 /// Print the partial-configure notice for an overlay result.
 pub(super) fn report_partial(host: &dyn Host, result: &wefti_api::ConfigureResult, verbose: bool) {
     if let CompletionState::Partial {
         denied_processes,
         omitted_denials,
         module_denials,
-        project_denial_sites,
+        stopped,
         cancelled,
         ..
     } = &result.completion
@@ -199,9 +192,14 @@ pub(super) fn report_partial(host: &dyn Host, result: &wefti_api::ConfigureResul
                 Stream::Stderr,
                 b"Partial configure. Configure was cancelled.\n",
             );
-        } else if unconfirmed > 0 {
+        } else if *stopped || count == 0 {
+            host.write_out(
+                Stream::Stderr,
+                b"Partial configure. Configure stopped before it completed.\n",
+            );
+        } else if result.is_provisional() {
             let source_root = &result.model.dir(wefti_model::DirId::ROOT).source_dir;
-            let sites = format_denial_sites(source_root, project_denial_sites);
+            let sites = format_denial_sites(source_root, result.denial_sites_outside_modules());
             let plural = if unconfirmed == 1 { "" } else { "s" };
             let message = if sites.is_empty() {
                 format!(
@@ -213,16 +211,9 @@ pub(super) fn report_partial(host: &dyn Host, result: &wefti_api::ConfigureResul
                 )
             };
             host.write_out(Stream::Stderr, message.as_bytes());
-        } else if count > 0 {
-            if verbose {
-                let message = cached_probes_note(count);
-                host.write_out(Stream::Stderr, message.as_bytes());
-            }
-        } else {
-            host.write_out(
-                Stream::Stderr,
-                b"Partial configure. Configure stopped before it completed.\n",
-            );
+        } else if verbose && unconfirmed == 0 {
+            let message = cached_probes_note(count);
+            host.write_out(Stream::Stderr, message.as_bytes());
         }
     }
 }
@@ -396,7 +387,10 @@ fn write_report(host: &dyn Host, options: &Options, report: &ExplainReport) -> i
     }
 }
 
-fn format_denial_sites(source_root: &[u8], sites: &[(BString, u32)]) -> String {
+fn format_denial_sites<'a>(
+    source_root: &[u8],
+    sites: impl Iterator<Item = (&'a [u8], u32)>,
+) -> String {
     use wefti_base::path_lex::Lexical;
     let root = (!source_root.is_empty()).then(|| Lexical::new(source_root).normalize());
     let mut rendered = Vec::new();
@@ -407,7 +401,7 @@ fn format_denial_sites(source_root: &[u8], sites: &[(BString, u32)]) -> String {
             .and_then(|root| Lexical::new(&normalized).relative(Lexical::new(root)))
             .filter(|rel| rel != ".." && !rel.starts_with(b"../"))
             .unwrap_or(normalized);
-        let site = if *line != 0 {
+        let site = if line != 0 {
             format!("{}:{line}", String::from_utf8_lossy(&display))
         } else {
             String::from_utf8_lossy(&display).into_owned()
