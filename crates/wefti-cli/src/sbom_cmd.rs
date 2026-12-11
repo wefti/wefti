@@ -32,8 +32,10 @@ const LOCK_LIMIT: u64 = 4 << 20;
 const DIGEST_PATH: &str = "CMakeFiles/wefti/drift-digests-v1.json";
 const DIGEST_LIMIT: u64 = 32 << 10;
 const FETCH_STAMP_DIR: &str = "CMakeFiles/fc-stamp";
+const FETCH_TMP_DIR: &str = "CMakeFiles/fc-tmp";
 const MAX_FETCH_DIRS: usize = 4096;
 const FETCH_INFO_LIMIT: u64 = 64 << 10;
+const SUBBUILD_LIMIT: u64 = 1 << 20;
 const GIT_REF_LIMIT: u64 = 4 << 10;
 const PACKED_REFS_LIMIT: u64 = 1 << 20;
 pub(crate) const JSON_OPTIONS: ReadOptions = ReadOptions {
@@ -507,7 +509,18 @@ impl ProjectTree {
         let mut populations = BTreeMap::new();
         let stamps = self.build.join(FETCH_STAMP_DIR);
         for name in subdirectories(host, &stamps)? {
-            if let Some(population) = read_population(host, &stamps.join(&name), &name)? {
+            let script = self
+                .build
+                .join(FETCH_TMP_DIR)
+                .join(&name)
+                .join("download.cmake");
+            let current = read_optional(host, &script, FETCH_INFO_LIMIT)?
+                .map_or(CurrentDownload::Unknown, |bytes| {
+                    CurrentDownload::Script(String::from_utf8_lossy(&bytes).into_owned())
+                });
+            if let Some(population) =
+                read_population(host, &stamps.join(&name), &name, &current)?
+            {
                 populations.insert(name, population);
             }
         }
@@ -520,15 +533,20 @@ impl ProjectTree {
             let Some(name) = subbuild.strip_suffix("-subbuild") else {
                 continue;
             };
+            if populations.contains_key(name) {
+                continue;
+            }
             let prefix = format!("{name}-populate");
-            let stamp = base
-                .join(&subbuild)
+            let dir = base.join(&subbuild);
+            let stamp = dir
                 .join(format!("{prefix}-prefix"))
                 .join("src")
                 .join(format!("{prefix}-stamp"));
-            if !populations.contains_key(name)
-                && let Some(population) = read_population(host, &stamp, &prefix)?
-            {
+            let current = read_optional(host, &dir.join("CMakeLists.txt"), SUBBUILD_LIMIT)?
+                .map_or(CurrentDownload::Unknown, |bytes| {
+                    CurrentDownload::Declared(declared_method(&String::from_utf8_lossy(&bytes)))
+                });
+            if let Some(population) = read_population(host, &stamp, &prefix, &current)? {
                 populations.insert(name.to_owned(), population);
             }
         }
@@ -640,47 +658,168 @@ fn subdirectories(host: &dyn Host, dir: &Path) -> Result<Vec<String>, String> {
     }
 }
 
-/// Read `<prefix>-gitinfo.txt` or `<prefix>-urlinfo.txt` in a download stamp directory.
+/// A download method that writes an info file which this reader understands.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+enum Method {
+    /// `GIT_REPOSITORY`, recorded in `<prefix>-gitinfo.txt`.
+    Git,
+    /// `URL`, recorded in `<prefix>-urlinfo.txt`.
+    Url,
+}
+
+/// The record of the last configure that tells which download method is current.
+///
+/// A reconfigure with a different method writes a new info file and keeps the
+/// old one. `configure_file` also keeps the time stamp of an unchanged file, so
+/// the time stamps cannot tell which info file is current.
+enum CurrentDownload {
+    /// The download step script of direct population, `fc-tmp/<name>/download.cmake`.
+    Script(String),
+    /// The method that the generated sub-build `CMakeLists.txt` selects, if
+    /// it is a method with an info file.
+    Declared(Option<Method>),
+    /// No current record. An info file is used only when it is the only one.
+    Unknown,
+}
+
+impl CurrentDownload {
+    /// Return whether an info file describes the current download step.
+    fn selects(&self, method: Method, info: &str) -> bool {
+        match self {
+            Self::Script(script) => info_field(info, "command")
+                .is_some_and(|command| script_runs(script, command)),
+            Self::Declared(current) => *current == Some(method),
+            Self::Unknown => true,
+        }
+    }
+}
+
+/// Return whether a direct-population download script runs `command`, the
+/// download command that an info file records.
+///
+/// The script includes each `-P` script of the command. ExternalProject writes
+/// a command without a `-P` script, for example the copy of a local `URL`
+/// directory, as `execute_process` arguments in bracket form.
+fn script_runs(script: &str, command: &str) -> bool {
+    let parts: Vec<&str> = command.split(';').collect();
+    let mut scripts = parts
+        .windows(2)
+        .filter_map(|pair| match pair {
+            ["-P", file] => Some(*file),
+            _ => None,
+        })
+        .peekable();
+    if scripts.peek().is_some() {
+        scripts.all(|file| script.contains(&format!("include(\"{file}\")")))
+    } else {
+        parts
+            .iter()
+            .filter(|part| **part != "COMMAND")
+            .all(|part| script.contains(&format!("[====[{part}]====]")))
+    }
+}
+
+/// Return the method that the `ExternalProject_Add` call of a generated
+/// sub-build `CMakeLists.txt` selects.
+///
+/// FetchContent writes each declared option as a quoted argument.
+/// ExternalProject uses the first method in this order. A custom
+/// `DOWNLOAD_COMMAND`, CVS, Subversion and Mercurial have no info file that
+/// this reader uses.
+fn declared_method(text: &str) -> Option<Method> {
+    // The template names the command in a comment before the call.
+    let call = text
+        .lines()
+        .skip_while(|line| !line.trim_start().starts_with("ExternalProject_Add("))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let (_, call) = call.split_once("ExternalProject_Add(")?;
+    let args = quoted_arguments(call);
+    [
+        ("DOWNLOAD_COMMAND", None),
+        ("CVS_REPOSITORY", None),
+        ("SVN_REPOSITORY", None),
+        ("GIT_REPOSITORY", Some(Method::Git)),
+        ("HG_REPOSITORY", None),
+        ("URL", Some(Method::Url)),
+    ]
+    .into_iter()
+    .find(|(key, _)| args.iter().any(|arg| arg == key))
+    .and_then(|(_, method)| method)
+}
+
+/// Return the quoted arguments of a command call, up to its closing parenthesis.
+fn quoted_arguments(call: &str) -> Vec<String> {
+    let mut args = Vec::new();
+    let mut chars = call.chars();
+    while let Some(ch) = chars.next() {
+        match ch {
+            ')' => break,
+            '"' => {
+                let mut arg = String::new();
+                while let Some(ch) = chars.next() {
+                    match ch {
+                        '"' => break,
+                        '\\' => arg.extend(chars.next()),
+                        _ => arg.push(ch),
+                    }
+                }
+                args.push(arg);
+            }
+            _ => {}
+        }
+    }
+    args
+}
+
+/// Return the value of `key=` in an info file. An empty value is absent.
+fn info_field<'a>(text: &'a str, key: &str) -> Option<&'a str> {
+    text.lines()
+        .filter_map(|line| line.trim_start().split_once('='))
+        .find(|(name, _)| *name == key)
+        .map(|(_, value)| value.trim_end())
+        .filter(|value| !value.is_empty())
+}
+
+/// Read the current `<prefix>-gitinfo.txt` or `<prefix>-urlinfo.txt` in a download stamp directory.
 fn read_population(
     host: &dyn Host,
     stamp: &Path,
     prefix: &str,
+    current: &CurrentDownload,
 ) -> Result<Option<Population>, String> {
-    for (suffix, git) in [("gitinfo", true), ("urlinfo", false)] {
+    let mut infos = Vec::new();
+    for (suffix, method) in [("gitinfo", Method::Git), ("urlinfo", Method::Url)] {
         let file = stamp.join(format!("{prefix}-{suffix}.txt"));
-        let Some(bytes) = read_optional(host, &file, FETCH_INFO_LIMIT)? else {
-            continue;
-        };
-        let text = String::from_utf8_lossy(&bytes);
-        let field = |key: &str| {
-            text.lines()
-                .filter_map(|line| line.trim_start().split_once('='))
-                .find(|(name, _)| *name == key)
-                .map(|(_, value)| value.trim_end())
-                .filter(|value| !value.is_empty())
-        };
-        let population = if git {
-            let Some(repository) = field("repository") else {
-                continue;
-            };
-            let commit = field("source_dir")
+        if let Some(bytes) = read_optional(host, &file, FETCH_INFO_LIMIT)? {
+            infos.push((method, String::from_utf8_lossy(&bytes).into_owned()));
+        }
+    }
+    if matches!(current, CurrentDownload::Unknown) && infos.len() > 1 {
+        return Ok(None);
+    }
+    let Some((method, text)) = infos
+        .into_iter()
+        .find(|(method, text)| current.selects(*method, text))
+    else {
+        return Ok(None);
+    };
+    let field = |key: &str| info_field(&text, key);
+    Ok(match method {
+        Method::Git => field("repository").map(|repository| Population::Git {
+            repository: repository.to_owned(),
+            commit: field("source_dir")
                 .map(|dir| path::to_native(dir.as_bytes()))
                 .filter(|dir| dir.is_absolute())
-                .and_then(|dir| checked_out_commit(host, &dir));
-            Population::Git {
-                repository: repository.to_owned(),
-                commit,
-            }
-        } else {
+                .and_then(|dir| checked_out_commit(host, &dir)),
+        }),
+        Method::Url => {
             let urls: Vec<String> = field("url(s)")
                 .unwrap_or_default()
                 .split(';')
                 .filter(|url| !url.is_empty())
                 .map(str::to_owned)
                 .collect();
-            if urls.is_empty() {
-                continue;
-            }
             let sha256 = field("hash")
                 .and_then(|hash| hash.split_once('='))
                 .filter(|(algorithm, hex)| {
@@ -689,11 +828,9 @@ fn read_population(
                         && hex.bytes().all(|byte| byte.is_ascii_hexdigit())
                 })
                 .map(|(_, hex)| hex.to_ascii_lowercase());
-            Population::Archive { urls, sha256 }
-        };
-        return Ok(Some(population));
-    }
-    Ok(None)
+            (!urls.is_empty()).then_some(Population::Archive { urls, sha256 })
+        }
+    })
 }
 
 /// Return the commit of `HEAD` in a checked-out Git source without running Git.
@@ -948,6 +1085,139 @@ mod tests {
             Some("https://github.com/acme/lockonly.git")
         );
         assert_eq!(lockonly.commit_sha.as_deref(), Some(other));
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn the_current_download_record_selects_the_info_file() {
+        let host = PureHost::default();
+        let cwd = host.initial_cwd();
+        let build = cwd.join("build");
+        let seed = |file: &Path, data: &str| host.seed_file(file, data.as_bytes()).expect("seed");
+        seed(
+            &build.join(CACHE_NAME),
+            &format!("CMAKE_HOME_DIRECTORY:INTERNAL={}\n", cwd.display()),
+        );
+        let repository = "https://github.com/acme/old.git";
+        let url = "https://example.invalid/new.tgz";
+        let digest = "ab".repeat(32);
+        let git_info = |script: &Path| {
+            format!(
+                "method=git\ncommand=/bin/cmake;-DCMAKE_MESSAGE_LOG_LEVEL=VERBOSE;-P;{}\nrepository={repository}\n",
+                script.display()
+            )
+        };
+        let url_info = |verify: &Path, extract: &Path| {
+            format!(
+                "method=url\ncommand=/bin/cmake;-P;{};COMMAND;/bin/cmake;-P;{}\nurl(s)={url}\nhash=SHA256={digest}\n",
+                verify.display(),
+                extract.display()
+            )
+        };
+        let include = |scripts: &[&Path]| {
+            scripts
+                .iter()
+                .map(|script| format!("include(\"{}\")\n", script.display()))
+                .collect::<String>()
+        };
+        // Each reconfigure keeps the info file of the previous method.
+        // `download.cmake` of direct population runs the current one.
+        for (name, current) in [
+            ("forward", Some(Method::Url)),
+            ("reverse", Some(Method::Git)),
+            ("custom", None),
+        ] {
+            let stamp = build.join(FETCH_STAMP_DIR).join(name);
+            let tmp = build.join(FETCH_TMP_DIR).join(name);
+            let clone = tmp.join(format!("{name}-gitclone.cmake"));
+            let verify = stamp.join(format!("verify-{name}.cmake"));
+            let extract = stamp.join(format!("extract-{name}.cmake"));
+            seed(&stamp.join(format!("{name}-gitinfo.txt")), &git_info(&clone));
+            seed(
+                &stamp.join(format!("{name}-urlinfo.txt")),
+                &url_info(&verify, &extract),
+            );
+            let script = match current {
+                Some(Method::Git) => include(&[clone.as_path()]),
+                Some(Method::Url) => include(&[verify.as_path(), extract.as_path()]),
+                None => "execute_process(COMMAND [====[/bin/true]====])\n".to_owned(),
+            };
+            seed(&tmp.join("download.cmake"), &script);
+        }
+        // A local URL directory is copied with `execute_process` arguments.
+        let stamp = build.join(FETCH_STAMP_DIR).join("copied");
+        seed(
+            &stamp.join("copied-gitinfo.txt"),
+            &git_info(&stamp.join("copied-gitclone.cmake")),
+        );
+        seed(
+            &stamp.join("copied-urlinfo.txt"),
+            "command=/bin/cmake;-E;rm;-rf;/src;COMMAND;/bin/cmake;-E;copy_directory;/dir;/src\nurl(s)=/dir\n",
+        );
+        seed(
+            &build.join(FETCH_TMP_DIR).join("copied/download.cmake"),
+            "execute_process(\n  COMMAND  [====[/bin/cmake]====] [====[-E]====] [====[rm]====] [====[-rf]====] [====[/src]====]\n)\nexecute_process(\n  COMMAND  [====[/bin/cmake]====] [====[-E]====] [====[copy_directory]====] [====[/dir]====] [====[/src]====]\n)\n",
+        );
+        // Without a current record, two info files are ambiguous.
+        let stamp = build.join(FETCH_STAMP_DIR).join("unknown");
+        seed(
+            &stamp.join("unknown-gitinfo.txt"),
+            &git_info(&stamp.join("unknown-gitclone.cmake")),
+        );
+        seed(
+            &stamp.join("unknown-urlinfo.txt"),
+            &url_info(&stamp.join("verify.cmake"), &stamp.join("extract.cmake")),
+        );
+        // A sub-build takes the method from its generated `CMakeLists.txt`.
+        for (name, key, value) in [
+            ("subforward", "URL", url),
+            ("subreverse", "GIT_REPOSITORY", repository),
+        ] {
+            let dir = build.join(format!("_deps/{name}-subbuild"));
+            let stamp = dir.join(format!(
+                "{name}-populate-prefix/src/{name}-populate-stamp"
+            ));
+            let prefix = format!("{name}-populate");
+            seed(
+                &stamp.join(format!("{prefix}-gitinfo.txt")),
+                &git_info(&stamp.join("gitclone.cmake")),
+            );
+            seed(
+                &stamp.join(format!("{prefix}-urlinfo.txt")),
+                &url_info(&stamp.join("verify.cmake"), &stamp.join("extract.cmake")),
+            );
+            seed(
+                &dir.join("CMakeLists.txt"),
+                &format!(
+                    "# We name the target for the ExternalProject_Add() call.\nproject({prefix} NONE)\ninclude(ExternalProject)\nExternalProject_Add({prefix}\n  \"UPDATE_DISCONNECTED\" \"False\" \"{key}\" \"{value}\"\n  SOURCE_DIR \"/src\"\n  CONFIGURE_COMMAND \"\"\n)\n"
+                ),
+            );
+        }
+
+        let tree = ProjectTree::load(&host, &TreeOptions::default()).expect("tree");
+        let populations = tree.populations(&host).expect("populations");
+        let git = Population::Git {
+            repository: repository.to_owned(),
+            commit: None,
+        };
+        let archive = Population::Archive {
+            urls: vec![url.to_owned()],
+            sha256: Some(digest.clone()),
+        };
+        let copied = Population::Archive {
+            urls: vec!["/dir".to_owned()],
+            sha256: None,
+        };
+        assert_eq!(
+            populations,
+            BTreeMap::from([
+                ("copied".to_owned(), copied),
+                ("forward".to_owned(), archive.clone()),
+                ("reverse".to_owned(), git.clone()),
+                ("subforward".to_owned(), archive),
+                ("subreverse".to_owned(), git),
+            ])
+        );
     }
 
     #[test]
