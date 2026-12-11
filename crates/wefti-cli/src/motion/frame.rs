@@ -6,14 +6,60 @@ use wefti_host::Host;
 
 use super::canvas::Canvas;
 use super::generated_art::{self as art, PERCH, Role, TINY};
-use super::{TICK, setting};
+use super::{TICK, kitten, pixels, scenery, setting};
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Art {
+    Cat,
+    Cabin,
+    Train,
+    Weaver,
+    Perch,
+}
+
+impl Art {
+    fn compact(self, tick: usize, ending: Option<bool>) -> &'static str {
+        let phase = tick % 30;
+        match (self, ending) {
+            (Self::Cat, Some(true)) => "=(O.O)!",
+            (Self::Cat, Some(false)) => "=(-.-)z",
+            (Self::Cat, None) => match phase {
+                3 | 4 => "=(-.-)=",
+                12..=15 => "=(o.o)/o",
+                16..=19 => "=(o.o) o",
+                _ => "=(o.o)=",
+            },
+            (Self::Cabin, Some(true)) => "*/_\\ !",
+            (Self::Cabin, Some(false)) => "*/_\\ *",
+            (Self::Cabin, None) => match phase % 10 {
+                0..=2 => ". /_\\",
+                3..=5 => " o/_\\",
+                _ => "  /_\\ .",
+            },
+            (Self::Train, Some(true)) => "[=]o> !",
+            (Self::Train, Some(false)) => "[=]o> *",
+            (Self::Train, None) if phase % 6 < 3 => "o [=]o>",
+            (Self::Train, None) => " .[=]O>",
+            (_, Some(true)) => "=(')?",
+            (_, Some(false)) => "=(^)> *",
+            _ => match phase {
+                0 | 1 => "=(-)>",
+                10..=13 => "\\(')>-~",
+                14..=17 => "/(')>-~",
+                18..=20 => "=(.)>_",
+                29 => "=(')> !",
+                _ => "=(')>",
+            },
+        }
+    }
+}
 
 pub(super) struct Style {
     pub(super) color: bool,
     pub(super) basic: bool,
     pub(super) light: bool,
     pub(super) ascii: bool,
-    perch: bool,
+    art: Art,
 }
 
 #[derive(Clone, Copy)]
@@ -47,7 +93,13 @@ impl Style {
             color: host.env_get(b"NO_COLOR").is_none(),
             light,
             ascii: progress == "ascii" || matches!(locale.as_str(), "c" | "posix"),
-            perch: progress == "perch",
+            art: match progress.as_str() {
+                "cabin" => Art::Cabin,
+                "train" => Art::Train,
+                "weaver" | "ascii" => Art::Weaver,
+                "perch" => Art::Perch,
+                _ => Art::Cat,
+            },
         }
     }
 
@@ -88,14 +140,18 @@ impl Style {
         failed: bool,
         width: usize,
     ) -> String {
-        let (tone, bird, status) = if failed {
-            (Tone::Fail, "=(')?", "failed")
-        } else if self.ascii {
-            (Tone::Pass, "=(^)> *", "done")
+        let (tone, status) = if failed {
+            (Tone::Fail, "failed")
         } else {
-            (Tone::Pass, "=(^)> ✦", "done")
+            (Tone::Pass, "done")
         };
-        let line = fit(&format!("{bird}  {task} {status}  {done}/{total}"), width);
+        let icon = self.art.compact(0, Some(failed));
+        let result = format!("{task} {status}  {done}/{total}");
+        let line = if icon.len() + 2 + result.len() <= width {
+            format!("{icon}  {result}")
+        } else {
+            fit(&result, width)
+        };
         format!("{}\n", self.paint(tone, &line))
     }
 }
@@ -192,18 +248,13 @@ impl Frame<'_> {
     }
 
     fn tiny(&self, style: &Style) -> Vec<String> {
-        let bird = match self.step() % 40 {
-            0 | 1 => "=(-)>",
-            10..=13 => "\\(')>-~",
-            14..=17 => "/(')>-~",
-            18..=20 => "=(.)>_",
-            29 => "=(')> !",
-            _ => "=(')>",
-        };
-        let start = self.scaled(self.width.saturating_sub(8));
+        let icon = style
+            .art
+            .compact(self.step(), self.ending.map(|(failed, _)| failed));
+        let start = self.scaled(self.width.saturating_sub(icon.len()));
         vec![
             self.header(style, self.width),
-            format!("{}{}", " ".repeat(start), style.paint(Tone::Gold, bird)),
+            format!("{}{}", " ".repeat(start), style.paint(Tone::Gold, icon)),
             self.rail(style, self.width),
             self.detail(self.width),
         ]
@@ -213,10 +264,51 @@ impl Frame<'_> {
         if style.ascii {
             return self.tiny(style);
         }
-        if !style.perch && self.width >= 74 && self.height >= 14 {
-            return self.weaver(style);
+        match style.art {
+            Art::Weaver if self.width >= 74 && self.height >= 14 => self.weaver(style),
+            Art::Weaver | Art::Perch => self.perch(style),
+            _ if self.width >= pixels::WIDTH && self.height >= pixels::ROWS + 3 => {
+                self.picture(style)
+            }
+            _ => self.tiny(style),
         }
-        self.perch(style)
+    }
+
+    fn picture(&self, style: &Style) -> Vec<String> {
+        let mut canvas = pixels::Pixels::new();
+        let tick = ((self.elapsed.as_millis() / 100) % 3600) as i32;
+        let progress = self.scaled(100) as i32;
+        let ending = self.ending.map(|(failed, _)| failed);
+        match style.art {
+            Art::Cat => kitten::draw(&mut canvas, tick, self.ending),
+            Art::Cabin => scenery::cabin(&mut canvas, tick, progress, ending),
+            Art::Train => scenery::train(&mut canvas, tick, progress, ending),
+            Art::Weaver | Art::Perch => return self.perch(style),
+        }
+        let mut rows = canvas.lines(style);
+        let width = self.width.saturating_sub(pixels::WIDTH + 3);
+        let detail = |w| match ending {
+            Some(true) => style.paint(Tone::Fail, "Failed"),
+            Some(false) => style.paint(Tone::Pass, "Done  ✦"),
+            None => style.paint(Tone::Muted, &self.detail(w)),
+        };
+        if width >= 24 {
+            for (i, row) in rows.iter_mut().enumerate() {
+                let text = match i {
+                    2 => self.header(style, width),
+                    4 => self.rail(style, width),
+                    6 => detail(width),
+                    _ => continue,
+                };
+                row.push_str("   ");
+                row.push_str(&text);
+            }
+        } else {
+            rows.push(self.header(style, pixels::WIDTH));
+            rows.push(self.rail(style, pixels::WIDTH));
+            rows.push(detail(pixels::WIDTH));
+        }
+        rows
     }
 }
 
@@ -491,14 +583,33 @@ mod tests {
 
     #[test]
     fn frames_fit_the_terminal_and_cannot_print_control_bytes_from_labels() {
-        for (width, height) in [(24, 4), (46, 6), (73, 14), (74, 14), (85, 20), (120, 40)] {
-            for ascii in [false, true] {
+        for (width, height) in [
+            (24, 4),
+            (46, 6),
+            (51, 13),
+            (52, 12),
+            (52, 13),
+            (78, 13),
+            (79, 13),
+            (73, 14),
+            (74, 14),
+            (85, 20),
+            (120, 40),
+        ] {
+            for (art, ascii) in [
+                (Art::Cat, false),
+                (Art::Cabin, false),
+                (Art::Train, false),
+                (Art::Weaver, false),
+                (Art::Perch, false),
+                (Art::Weaver, true),
+            ] {
                 let style = Style {
                     color: false,
                     basic: false,
                     light: false,
                     ascii,
-                    perch: false,
+                    art,
                 };
                 for tick in 0..96 {
                     let scene = frame(width, height, (tick % 13) as usize, tick);
@@ -519,13 +630,43 @@ mod tests {
     }
 
     #[test]
+    fn each_picture_moves_without_changing_the_completed_job_count() {
+        let host = wefti_host::PureHost::default();
+        host.env_set(b"COLORTERM", Some(b"truecolor"));
+        host.env_set(b"LANG", Some(b"en_US.UTF-8"));
+        let default = frame(80, 24, 4, 2).render(&Style::new(&host));
+        let mut pictures = Vec::new();
+        for name in ["cat", "cabin", "train"] {
+            host.env_set(b"WEFTI_PROGRESS", Some(name.as_bytes()));
+            let style = Style::new(&host);
+            let mut f = frame(80, 24, 4, 2);
+            let rows = f.render(&style);
+            assert_eq!(rows.len(), pixels::ROWS);
+            assert_eq!(rows == default, name == "cat");
+            assert!(rows.join("").contains("4/12"));
+            assert!(!pictures.contains(&rows));
+            let rail = f.rail(&style, 24);
+            f.elapsed += Duration::from_millis(750);
+            assert_ne!(rows, f.render(&style));
+            assert_eq!(rail, f.rail(&style, 24));
+            pictures.push(rows);
+            f.ending = Some((true, 2));
+            let error = f.render(&style).join("");
+            assert!(error.contains("Failed") && error.contains("246;136;117"));
+            f.ending = Some((false, 2));
+            let success = f.render(&style).join("");
+            assert!(success.contains("Done") && !success.contains("246;136;117"));
+        }
+    }
+
+    #[test]
     fn only_a_successful_build_or_test_hatches_the_chick() {
         let style = Style {
             color: false,
             basic: false,
             light: false,
             ascii: false,
-            perch: false,
+            art: Art::Weaver,
         };
         let mut scene = frame(80, 22, 12, 50);
         let render = |scene: &Frame<'_>| scene.render(&style).join("\n");
@@ -543,7 +684,7 @@ mod tests {
             basic: false,
             light: false,
             ascii: false,
-            perch: false,
+            art: Art::Weaver,
         };
         for (w, h) in [(60, 6), (98, 28)] {
             let one = frame(w, h, 3, 0);

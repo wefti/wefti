@@ -47,9 +47,19 @@ Use `-j N` to limit parallel jobs and `-k N` to stop after N failures. Use `0` w
 
 ### Terminal progress
 
-During `wefti build` and `wefti test`, a weaver bird adds strands to a nest as commands or tests finish. In a small terminal, the bird follows a progress bar. The bird can move while a single job runs. The build total can change if Ninja calculates a new plan.
+During `wefti build` and `wefti test`, a kitten plays with a ball of yarn. It falls asleep when the work is complete. Use `WEFTI_PROGRESS` to select a scene.
 
-The animation uses standard error. It starts after 150 ms and stops for interactive build commands. A dry run, a redirected standard error stream, `CI`, or `TERM=dumb` disables it. Use `--no-motion` for one run or set `WEFTI_NO_MOTION=1` for all runs. To keep the bird and remove the colors, set `NO_COLOR=1`.
+```sh
+WEFTI_PROGRESS=cat wefti build
+WEFTI_PROGRESS=cabin wefti test
+WEFTI_PROGRESS=train wefti build
+```
+
+The cabin windows light up as work finishes. The train lays track and stops at a red signal if a job fails. Use `weaver` for the bird that builds a nest or `perch` for a small bird. Small terminals show a compact scene. Use `ascii` for ASCII art.
+
+The scene can move while a single job runs. The progress bar shows completed commands or tests. The build total can change if Ninja calculates a new plan.
+
+The animation uses standard error. It starts after 150 ms and stops for interactive build commands. A dry run, a redirected standard error stream, `CI`, or `TERM=dumb` disables it. Use `--no-motion` for one run or set `WEFTI_NO_MOTION=1` for all runs. To keep the animation and remove the colors, set `NO_COLOR=1`.
 
 For Ninja and Ninja Multi-Config, native `wefti --build` uses the built-in executor if the configured Ninja executable is unset or unavailable. `cmake --build` keeps the CMake 4.5.1 behavior. To call the built-in executor through `ninja`, install the optional [Ninja shim](#run-cmake-through-shims-with-wefti-shim).
 

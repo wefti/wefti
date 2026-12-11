@@ -11,6 +11,9 @@ use wefti_instrument::interrupt::is_interrupted;
 mod canvas;
 mod frame;
 mod generated_art;
+mod kitten;
+mod pixels;
+mod scenery;
 
 const GRACE: Duration = Duration::from_millis(150);
 pub(crate) const TICK: Duration = Duration::from_millis(80);
