@@ -7,7 +7,7 @@ name: CI
   workflow_dispatch:
     inputs:
       full_measurement_gates:
-        description: "Run the full replay and probe-cache gates."
+        description: "Run the replay, probe cache, terminal, and package tests."
         type: boolean
         default: false
 
@@ -225,7 +225,16 @@ jobs:
           PYTHONPATH=tools/measure python3 -m unittest -v tools/measure/test_path_swap_eval.py
           python3 tools/measure/path_swap_eval.py --smoke --wefti-bin target/stage/bin/wefti \
             --timeout 30 --out "$reports/path-swap.json"
-      # Require the full replay and probe-cache gates when the configure path enables both.
+      - name: Test the terminal display and installers
+        if: runner.os == 'Linux' && inputs.full_measurement_gates
+        timeout-minutes: 12
+        run: |
+          source env/env.sh
+          python3 tools/gen/gen_motion_art.py --check
+          PYTHONPATH=.:tools/measure python3 -m unittest -v \
+            tools.measure.test_native_motion tools.measure.test_release_workflow \
+            tools.measure.test_install_scripts.InstallPs1Tests \
+            tools.measure.test_install_scripts.InstallPs1ShellWiringTests
       - name: Run full measurement gates
         if: runner.os == 'Linux' && inputs.full_measurement_gates
         timeout-minutes: 35
