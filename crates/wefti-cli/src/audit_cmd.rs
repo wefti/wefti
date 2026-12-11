@@ -494,9 +494,8 @@ fn lock_mismatch(
             })
             .map(|repository| {
                 format!(
-                    "The Git repository {} differs from the locked repository {} of {name}.",
-                    LockEntry::source_endpoint(repository),
-                    LockEntry::source_endpoint(&entry.repository),
+                    "The Git repository {repository} differs from the locked repository {} of {name}.",
+                    entry.repository,
                 )
             })
             .or_else(|| commit_differs(&entry.commit)),
@@ -520,15 +519,8 @@ fn lock_mismatch(
                 && urls != entry.urls)
                 .then(|| {
                     format!(
-                        "The URLs {:?} differ from the locked URLs {:?} of {name}.",
-                        urls.iter()
-                            .map(|url| LockEntry::source_endpoint(url))
-                            .collect::<Vec<_>>(),
-                        entry
-                            .urls
-                            .iter()
-                            .map(|url| LockEntry::source_endpoint(url))
-                            .collect::<Vec<_>>(),
+                        "The URLs {urls:?} differ from the locked URLs {:?} of {name}.",
+                        entry.urls,
                     )
                 })
         }),
