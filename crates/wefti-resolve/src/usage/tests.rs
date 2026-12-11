@@ -442,6 +442,194 @@ fn link_only_skips_compile_usage_and_keeps_link_usage() {
 }
 
 #[test]
+fn executable_without_enable_exports_is_a_plain_link_name() {
+    let mut model = model("Linux");
+    let app = add(&mut model, "app", TargetKind::Executable);
+    let lib = add(&mut model, "lib", TargetKind::StaticLibrary);
+    let tool = add(&mut model, "tool", TargetKind::Executable);
+    let xtool = add(&mut model, "xtool", TargetKind::Executable);
+    let genex_tool = add(&mut model, "gtool", TargetKind::Executable);
+    prop(&mut model, xtool, "ENABLE_EXPORTS", "ON");
+    prop(&mut model, genex_tool, "ENABLE_EXPORTS", "$<1:ON>");
+    for (id, name) in [(tool, "TOOL"), (xtool, "XTOOL"), (genex_tool, "GTOOL")] {
+        usage(
+            &mut model,
+            id,
+            UsageField::InterfaceCompileDefinitions,
+            name,
+        );
+    }
+    link(&mut model, tool, true, &["m"]);
+    link(&mut model, app, false, &["lib"]);
+    link(&mut model, lib, true, &["tool", "xtool", "gtool"]);
+    let ctx = EvalContext::default();
+    let mut resolver = UsageResolver::new(&model);
+
+    assert_eq!(
+        values(
+            &resolver
+                .collect(app, UsageField::CompileDefinitions, &ctx)
+                .unwrap()
+                .entries
+        ),
+        "XTOOL"
+    );
+    let items = resolver.collect_link_items(app, &ctx).unwrap();
+    assert_eq!(link_line(&items), "lib;tool;xtool;gtool");
+    let kinds: Vec<_> = items.iter().map(|item| item.kind.clone()).collect();
+    assert_eq!(
+        kinds,
+        [
+            ResolvedLinkKind::Library(lib),
+            ResolvedLinkKind::Raw,
+            ResolvedLinkKind::Library(xtool),
+            ResolvedLinkKind::Raw,
+        ]
+    );
+}
+
+#[test]
+fn imported_link_interface_libraries_apply_without_interface_link_libraries() {
+    let mut model = model("Linux");
+    let imported = |model: &mut ProjectModel, name: &str, kind, props: &[(&str, &str)]| {
+        let id = add_in(
+            model,
+            name,
+            kind,
+            TargetOrigin::Imported(ImportedVisibility::Global),
+            DirId::ROOT,
+        );
+        for (key, value) in props {
+            prop(model, id, key, value);
+        }
+        id
+    };
+    let legacy = "IMPORTED_LINK_INTERFACE_LIBRARIES";
+    let dep = imported(&mut model, "dep", TargetKind::InterfaceLibrary, &[]);
+    usage(
+        &mut model,
+        dep,
+        UsageField::InterfaceCompileDefinitions,
+        "DEP",
+    );
+    let shared = TargetKind::SharedLibrary;
+    let location = ("IMPORTED_LOCATION", "/opt/lib.so");
+    let cases = [
+        ("i1", shared, vec![location, (legacy, "dep;leg1")]),
+        (
+            "i2",
+            shared,
+            vec![
+                location,
+                (legacy, "gen2"),
+                ("IMPORTED_LINK_INTERFACE_LIBRARIES_RELEASE", "rel2"),
+            ],
+        ),
+        ("i3", shared, vec![location, (legacy, "leg3")]),
+        (
+            "i4",
+            shared,
+            vec![
+                ("IMPORTED_CONFIGURATIONS", "FOO"),
+                ("IMPORTED_LOCATION_FOO", "/opt/lib.so"),
+                ("MAP_IMPORTED_CONFIG_RELEASE", "FOO"),
+                ("MAP_IMPORTED_CONFIG_DEBUG", "FOO"),
+                ("IMPORTED_LINK_INTERFACE_LIBRARIES_FOO", "foo4"),
+                (legacy, "gen4"),
+            ],
+        ),
+        ("i5", shared, vec![location, (legacy, "leg5")]),
+        (
+            "i8",
+            shared,
+            vec![
+                ("IMPORTED_CONFIGURATIONS", "FOO"),
+                ("IMPORTED_LOCATION_FOO", "/opt/lib.so"),
+                ("MAP_IMPORTED_CONFIG_RELEASE", "FOO"),
+                ("MAP_IMPORTED_CONFIG_DEBUG", "FOO"),
+                (legacy, "gen8"),
+            ],
+        ),
+        (
+            "i9",
+            shared,
+            vec![
+                location,
+                ("IMPORTED_LOCATION_RELEASE", "/opt/libr.so"),
+                ("IMPORTED_LINK_INTERFACE_LIBRARIES_RELEASE", "rel9"),
+                (legacy, "gen9"),
+            ],
+        ),
+        ("i10", TargetKind::InterfaceLibrary, vec![(legacy, "leg10")]),
+        (
+            "i12",
+            shared,
+            vec![location, (legacy, "$<$<CONFIG:Release>:cfg12>")],
+        ),
+    ];
+    let mut apps = Vec::new();
+    for (name, kind, props) in &cases {
+        let id = imported(&mut model, name, *kind, props);
+        let app = add(&mut model, &format!("app_{name}"), TargetKind::Executable);
+        link(&mut model, app, false, &[name]);
+        apps.push((*name, app));
+        match *name {
+            "i3" => link(&mut model, id, true, &["new3"]),
+            "i5" => model.target_mut(id).unwrap().usage.interface_link_libraries = Some(Vec::new()),
+            _ => {}
+        }
+    }
+    let lines = |config: &str| {
+        let ctx = EvalContext {
+            config: ConfigId(config.into()),
+            ..Default::default()
+        };
+        let mut resolver = UsageResolver::new(&model);
+        let lines: Vec<_> = apps
+            .iter()
+            .map(|(name, app)| {
+                let items = resolver.collect_link_items(*app, &ctx).unwrap();
+                format!("{name}={}", link_line(&items))
+            })
+            .collect();
+        lines.join(" ")
+    };
+
+    assert_eq!(
+        lines("Release"),
+        "i1=i1;leg1 i2=i2;gen2 i3=i3;new3 i4=i4;foo4 i5=i5 i8=i8;gen8 i9=i9;rel9 i10= i12=i12;cfg12"
+    );
+    assert_eq!(
+        lines("Debug"),
+        "i1=i1;leg1 i2=i2;gen2 i3=i3;new3 i4=i4;foo4 i5=i5 i8=i8;gen8 i9=i9;gen9 i10= i12=i12"
+    );
+    let app = apps.first().unwrap().1;
+    let ctx = EvalContext {
+        head: Some(handle(app)),
+        ..Default::default()
+    };
+    let mut resolver = UsageResolver::new(&model);
+    assert_eq!(
+        values(
+            &resolver
+                .collect(app, UsageField::CompileDefinitions, &ctx)
+                .unwrap()
+                .entries
+        ),
+        "DEP"
+    );
+    assert_eq!(
+        eval(
+            &mut resolver,
+            b"$<TARGET_PROPERTY:i1,INTERFACE_LINK_LIBRARIES>",
+            &ctx
+        )
+        .unwrap(),
+        ""
+    );
+}
+
+#[test]
 fn two_pass_evaluation_and_head_sensitive_memoization() {
     let mut model = model("Linux");
     let a = add(&mut model, "a", TargetKind::Executable);
@@ -1116,6 +1304,186 @@ fn artifacts_objects_policies_and_toolchain_definitions() {
     );
 }
 
+fn naming_model(system: &str) -> (ProjectModel, Vec<(&'static str, TargetId)>) {
+    let mut model = model(system);
+    for (key, value) in [
+        ("CMAKE_SHARED_LIBRARY_PREFIX", "lib"),
+        ("CMAKE_SHARED_LIBRARY_SUFFIX", ".dylib"),
+        ("CMAKE_SHARED_MODULE_PREFIX", "lib"),
+        ("CMAKE_SHARED_MODULE_SUFFIX", ".so"),
+    ] {
+        model.global.props.set(key.into(), value.into());
+    }
+    let imported = TargetOrigin::Imported(ImportedVisibility::Global);
+    type Spec<'a> = (&'a str, TargetKind, TargetOrigin, &'a [(&'a str, &'a str)]);
+    let specs: [Spec<'_>; 11] = [
+        (
+            "fw",
+            TargetKind::SharedLibrary,
+            TargetOrigin::Normal,
+            &[("FRAMEWORK", "TRUE")],
+        ),
+        (
+            "fwo",
+            TargetKind::SharedLibrary,
+            TargetOrigin::Normal,
+            &[
+                ("FRAMEWORK", "TRUE"),
+                ("OUTPUT_NAME", "Other"),
+                ("DEBUG_POSTFIX", "_d"),
+            ],
+        ),
+        (
+            "sfw",
+            TargetKind::StaticLibrary,
+            TargetOrigin::Normal,
+            &[("FRAMEWORK", "TRUE")],
+        ),
+        (
+            "bun",
+            TargetKind::ModuleLibrary,
+            TargetOrigin::Normal,
+            &[("BUNDLE", "TRUE"), ("DEBUG_POSTFIX", "_d")],
+        ),
+        (
+            "bunx",
+            TargetKind::ModuleLibrary,
+            TargetOrigin::Normal,
+            &[
+                ("BUNDLE", "TRUE"),
+                ("BUNDLE_EXTENSION", "plugin"),
+                ("PREFIX", "pre"),
+                ("SUFFIX", ".suf"),
+            ],
+        ),
+        ("mod", TargetKind::ModuleLibrary, TargetOrigin::Normal, &[]),
+        (
+            "app",
+            TargetKind::Executable,
+            TargetOrigin::Normal,
+            &[("MACOSX_BUNDLE", "TRUE")],
+        ),
+        (
+            "appx",
+            TargetKind::Executable,
+            TargetOrigin::Normal,
+            &[
+                ("MACOSX_BUNDLE", "TRUE"),
+                ("OUTPUT_NAME", "Xapp"),
+                ("SUFFIX", ".bin"),
+            ],
+        ),
+        (
+            "unk",
+            TargetKind::UnknownLibrary,
+            imported,
+            &[
+                ("IMPORTED_LOCATION", "/opt/libunk.a"),
+                ("PREFIX", "x"),
+                ("SUFFIX", ".y"),
+            ],
+        ),
+        (
+            "ish",
+            TargetKind::SharedLibrary,
+            imported,
+            &[("IMPORTED_LOCATION", "/opt/libish.dylib")],
+        ),
+        (
+            "ifw",
+            TargetKind::SharedLibrary,
+            imported,
+            &[
+                ("IMPORTED_LOCATION", "/opt/ifw.framework/ifw"),
+                ("FRAMEWORK", "TRUE"),
+            ],
+        ),
+    ];
+    let mut ids = Vec::new();
+    for (name, kind, origin, props) in specs {
+        let id = add_in(&mut model, name, kind, origin, DirId::ROOT);
+        for (key, value) in props {
+            prop(&mut model, id, key, value);
+        }
+        ids.push((name, id));
+    }
+    (model, ids)
+}
+
+#[test]
+fn file_prefix_and_suffix_follow_bundle_framework_and_unknown_naming() {
+    let (model, ids) = naming_model("Darwin");
+    let config = ConfigId("Debug".into());
+    let ctx = EvalContext {
+        config: config.clone(),
+        ..Default::default()
+    };
+    let mut resolver = UsageResolver::new(&model);
+    let mut lines = Vec::new();
+    for (name, _) in &ids {
+        let expression = format!(
+            "{name}: P=[$<TARGET_FILE_PREFIX:{name}>] S=[$<TARGET_FILE_SUFFIX:{name}>] N=[$<TARGET_FILE_NAME:{name}>] B=[$<TARGET_FILE_BASE_NAME:{name}>]"
+        );
+        lines.push(eval(&mut resolver, expression.as_bytes(), &ctx).unwrap());
+    }
+    for name in ["fw", "fwo", "sfw", "ish", "unk"] {
+        let expression = format!(
+            "{name}: LP=[$<TARGET_LINKER_FILE_PREFIX:{name}>] LS=[$<TARGET_LINKER_FILE_SUFFIX:{name}>]"
+        );
+        lines.push(eval(&mut resolver, expression.as_bytes(), &ctx).unwrap());
+    }
+    lines.push(
+        eval(
+            &mut resolver,
+            b"fw: LLP=[$<TARGET_LINKER_LIBRARY_FILE_PREFIX:fw>] LLS=[$<TARGET_LINKER_LIBRARY_FILE_SUFFIX:fw>]",
+            &ctx,
+        )
+        .unwrap(),
+    );
+    let expected = [
+        "fw: P=[fw.framework/] S=[] N=[fw] B=[fw]",
+        "fwo: P=[Other.framework/] S=[] N=[Other] B=[Other]",
+        "sfw: P=[sfw.framework/] S=[] N=[sfw] B=[sfw]",
+        "bun: P=[bun.bundle/Contents/MacOS/] S=[] N=[bun_d] B=[bun_d]",
+        "bunx: P=[bunx.plugin/Contents/MacOS/] S=[] N=[bunx] B=[bunx]",
+        "mod: P=[lib] S=[.so] N=[libmod.so] B=[mod]",
+        "app: P=[] S=[] N=[app] B=[app]",
+        "appx: P=[] S=[.bin] N=[Xapp.bin] B=[Xapp]",
+        "unk: P=[] S=[] N=[libunk.a] B=[unk]",
+        "ish: P=[lib] S=[.dylib] N=[libish.dylib] B=[ish]",
+        "ifw: P=[lib] S=[.dylib] N=[ifw] B=[ifw]",
+        "fw: LP=[fw.framework/] LS=[]",
+        "fwo: LP=[Other.framework/] LS=[]",
+        "sfw: LP=[sfw.framework/] LS=[]",
+        "ish: LP=[lib] LS=[.dylib]",
+        "unk: LP=[] LS=[]",
+        "fw: LLP=[fw.framework/] LLS=[]",
+    ];
+    assert_eq!(lines, expected);
+    assert_eq!(
+        eval(&mut resolver, b"$<TARGET_FILE:bun>", &ctx).unwrap(),
+        "/build/bun.bundle/Contents/MacOS/bun_d"
+    );
+    for (name, id) in &ids {
+        if ["fw", "bun"].contains(name) {
+            let (_, naming) = resolver.ide_artifacts(*id, &config).unwrap();
+            assert_eq!((naming.prefix, naming.suffix), ("".into(), "".into()));
+        }
+    }
+
+    let (model, _) = naming_model("iOS");
+    let mut resolver = UsageResolver::new(&model);
+    assert_eq!(
+        eval(
+            &mut resolver,
+            b"$<TARGET_FILE_PREFIX:fw>;$<TARGET_FILE_PREFIX:bun>",
+            &ctx
+        )
+        .unwrap(),
+        "fw.framework/;bun.bundle/"
+    );
+}
+
 #[test]
 fn context_sensitive_diamonds_share_one_interface_value_per_target() {
     let mut model = model("Linux");
@@ -1718,4 +2086,42 @@ fn pdb_name_recursion_of_empty1_keeps_the_name_that_cmake_stores() {
     );
     let finished = Some(BString::from(".pdb.pdb"));
     assert_eq!(names, [finished.clone(), finished]);
+}
+
+#[test]
+fn linker_language_read_in_usage_requirements_follows_linked_archives() {
+    let mut model = model("Linux");
+    let app = add(&mut model, "app", TargetKind::Executable);
+    sources(&mut model, app, "m.c");
+    let cxxlib = add(&mut model, "cxxlib", TargetKind::StaticLibrary);
+    sources(&mut model, cxxlib, "l.cpp");
+    let other = add(&mut model, "other", TargetKind::StaticLibrary);
+    sources(&mut model, other, "o.c");
+    link(&mut model, app, false, &["cxxlib"]);
+    let query = "$<TARGET_PROPERTY:app,LINKER_LANGUAGE>";
+    usage(
+        &mut model,
+        app,
+        UsageField::CompileDefinitions,
+        &format!("LL={query}"),
+    );
+    usage(
+        &mut model,
+        other,
+        UsageField::CompileDefinitions,
+        &format!("OL={query}"),
+    );
+    let ctx = EvalContext::default();
+    let mut resolver = UsageResolver::new(&model);
+    let mut definitions = |id| {
+        values(
+            &resolver
+                .collect(id, UsageField::CompileDefinitions, &ctx)
+                .unwrap()
+                .entries,
+        )
+    };
+
+    assert_eq!(definitions(app), "LL=CXX");
+    assert_eq!(definitions(other), "OL=CXX");
 }

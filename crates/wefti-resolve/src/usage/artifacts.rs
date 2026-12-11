@@ -63,7 +63,14 @@ impl ObjectsMemo {
             .into_iter()
             .flatten()
             .flatten()
-            .any(|item| has_expression(&item.text.value));
+            .any(|item| has_expression(&item.text.value))
+                || target.props.names().iter().any(|name| {
+                    name.starts_with(b"IMPORTED_LINK_INTERFACE_LIBRARIES")
+                        && target
+                            .props
+                            .get(name)
+                            .is_some_and(|value| has_expression(value))
+                });
             plain_dependencies &= !interface_sources && !link_expressions;
             injections |= target.props.get(super::link::DIRECT).is_some()
                 || target.props.get(super::link::EXCLUDE).is_some();
@@ -318,18 +325,19 @@ impl UsageResolver<'_> {
         } else {
             b"SUFFIX"
         };
-        let prefix = target
-            .props
-            .get(prefix_prop)
-            .cloned()
-            .or_else(|| variable(format!("CMAKE_{stem}_PREFIX").as_bytes()))
-            .unwrap_or_else(|| prefix.into());
-        let suffix = target
-            .props
-            .get(suffix_prop)
-            .cloned()
-            .or_else(|| variable(format!("CMAKE_{stem}_SUFFIX").as_bytes()))
-            .unwrap_or_else(|| suffix.into());
+        let naming = |property: &[u8], variable_name: String, default: &str| {
+            if target.kind == UnknownLibrary {
+                return BString::default();
+            }
+            target
+                .props
+                .get(property)
+                .cloned()
+                .or_else(|| variable(variable_name.as_bytes()))
+                .unwrap_or_else(|| default.into())
+        };
+        let prefix = naming(prefix_prop, format!("CMAKE_{stem}_PREFIX"), prefix);
+        let suffix = naming(suffix_prop, format!("CMAKE_{stem}_SUFFIX"), suffix);
         if target.is_imported() && part != ArtifactPart::BaseName {
             if matches!(part, ArtifactPart::Prefix | ArtifactPart::Suffix) {
                 return Ok(Some(Artifact {
@@ -482,7 +490,7 @@ impl UsageResolver<'_> {
         let read_name = matches!(
             part,
             ArtifactPart::Full | ArtifactPart::Name | ArtifactPart::BaseName
-        ) || (part == ArtifactPart::Dir && nested);
+        ) || (matches!(part, ArtifactPart::Dir | ArtifactPart::Prefix) && nested);
         let name = if read_name {
             self.artifact_property(
                 id,
@@ -501,11 +509,11 @@ impl UsageResolver<'_> {
         let postfix = target
             .props
             .get(format!("{config_upper}_POSTFIX").as_bytes())
-            .filter(|_| !app);
+            .filter(|_| !app && !framework);
         let base: BString = if let Some(postfix) = postfix {
             [name.as_slice(), postfix.as_slice()].concat().into()
         } else {
-            name
+            name.clone()
         };
         let (prefix, suffix) = if framework || module_bundle {
             (
@@ -549,8 +557,18 @@ impl UsageResolver<'_> {
             None => [p, n, s].concat(),
         };
         let subdir = layout.extension().map_or_else(Vec::new, |extension| {
-            [n, b".", extension.as_slice()].concat()
+            [name.as_slice(), b".", extension.as_slice()].concat()
         });
+        let prefix = if part == ArtifactPart::Prefix && (framework || module_bundle) {
+            let contents: &[u8] = if module_bundle && desktop_apple {
+                b"/Contents/MacOS/"
+            } else {
+                b"/"
+            };
+            [subdir.as_slice(), contents].concat().into()
+        } else {
+            prefix
+        };
         let mut path = Lexical::new(&dir).append(&subdir);
         if kind == BundleDir {
             return Ok(Some(Artifact::from_path(path, b"", b"")));

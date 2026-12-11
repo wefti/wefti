@@ -172,24 +172,23 @@ impl<'model, 'resolver> ModelGenexHost<'model, 'resolver> {
         }
         let objects = self.objects;
         self.resolver.with_property(id, ACTIVE, |resolver| {
-            let Some(objects) = objects else {
-                return Ok(crate::resolve_link::resolve_target_link_language(
-                    model, target, id, config, resolver,
-                ));
-            };
-            let facts = |dependency| {
-                objects
-                    .targets
-                    .get(&(dependency, config.0.as_slice()))
-                    .copied()
-            };
             let ctx = EvalContext {
                 config: config.clone(),
                 head: Some(handle(id)),
                 traversal: UsageTraversal::Link,
                 ..EvalContext::default()
             };
-            let (_, preferred, _) = resolver.language_closure(id, &facts, &ctx, true)?;
+            let preferred = if let Some(objects) = objects {
+                let facts = |dependency| {
+                    objects
+                        .targets
+                        .get(&(dependency, config.0.as_slice()))
+                        .copied()
+                };
+                resolver.language_closure(id, &facts, &ctx, true)?.1
+            } else {
+                resolver.source_language_closure(id, &ctx)?
+            };
             Ok(lower::linker_language(
                 model,
                 target,

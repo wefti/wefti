@@ -368,23 +368,6 @@ impl Evaluator<'_> {
             }
         }
         let config = &call.ctx.config;
-        if matches!(part, ArtifactPart::Prefix | ArtifactPart::Suffix) {
-            if target_type == Some(b"UNKNOWN_LIBRARY") {
-                return Ok(BString::default());
-            }
-            if part == ArtifactPart::Prefix
-                && !self.target_option(target, b"IMPORTED")
-                && let Some(bundle) = self.host.checked_artifact(
-                    target,
-                    ArtifactKind::BundleDir,
-                    ArtifactPart::Name,
-                    config,
-                )?
-                && bundle.ends_with(b".framework")
-            {
-                return Ok([bundle.as_slice(), b"/"].concat().into());
-            }
-        }
         let read_part = |kind| {
             if exclude_postfix {
                 // Check evaluation errors before stripping the postfix.

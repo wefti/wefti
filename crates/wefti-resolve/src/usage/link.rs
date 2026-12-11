@@ -447,6 +447,11 @@ impl<'a> UsageResolver<'a> {
             return Ok(links.clone());
         }
         let (name, entries) = self.link_entries(owner, interface)?;
+        let target = self.target(owner)?;
+        let legacy = interface
+            .then(|| legacy_link_interface(target, &ctx.config))
+            .flatten();
+        let entries = legacy.as_ref().map_or(entries, std::slice::from_ref);
         let explicit = self.evaluate_links(owner, name, entries, ctx, !interface, false)?;
         let (mut items, flags) =
             self.effective_links(owner, interface, ctx, explicit.items, explicit.value.flags)?;
@@ -460,6 +465,7 @@ impl<'a> UsageResolver<'a> {
             && self.source_reads.is_none()
             && (interface || !self.has_injections)
             && (self.active.is_empty() || !flags.context_sensitive)
+            && legacy.is_none()
             && entries.iter().all(|entry| literal_link(&entry.text.value))
         {
             self.link_memo.insert(key, links.clone());
@@ -842,8 +848,14 @@ impl<'a> UsageResolver<'a> {
                 }
                 continue;
             }
-            let kind = if let Some(id) = self.model.find_target(origin.lookup_dir, value) {
-                match self.target(id)?.kind {
+            let linkable = match self.model.find_target(origin.lookup_dir, value) {
+                Some(id) => Some((id, self.target(id)?)).filter(|(_, target)| {
+                    target.kind != TargetKind::Executable || super::on(target, b"ENABLE_EXPORTS")
+                }),
+                None => None,
+            };
+            let kind = if let Some((id, target)) = linkable {
+                match target.kind {
                     TargetKind::ObjectLibrary if direct => ResolvedLinkKind::Objects(id),
                     TargetKind::InterfaceLibrary | TargetKind::ObjectLibrary => {
                         ResolvedLinkKind::Interface(id)
@@ -1040,6 +1052,35 @@ impl Injection {
         }
         Ok(())
     }
+}
+
+/// The `IMPORTED_LINK_INTERFACE_LIBRARIES_<CONFIG>` or
+/// `IMPORTED_LINK_INTERFACE_LIBRARIES` entry of an imported library that does
+/// not set `INTERFACE_LINK_LIBRARIES`. The suffix is the selected imported
+/// configuration.
+fn legacy_link_interface(target: &Target, config: &ConfigId) -> Option<LinkItem> {
+    if !target.is_imported()
+        || target.kind == TargetKind::InterfaceLibrary
+        || target.usage.interface_link_libraries.is_some()
+    {
+        return None;
+    }
+    let property = b"IMPORTED_LINK_INTERFACE_LIBRARIES";
+    let value = super::artifacts::selected_imported_config(target, config)
+        .filter(|selected| !selected.is_empty())
+        .and_then(|selected| {
+            target
+                .props
+                .get(&[property.as_slice(), b"_", &selected].concat())
+        })
+        .or_else(|| target.props.get(property))?;
+    Some(LinkItem {
+        opens_lookup_scope: false,
+        closes_lookup_scope: false,
+        scope: None,
+        text: BT::new(value.clone(), target.backtrace.clone()),
+        lookup_dir: target.dir,
+    })
 }
 
 /// Return `true` for an imported target that is not available for `config`: it is
