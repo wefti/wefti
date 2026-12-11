@@ -386,6 +386,72 @@ fn audit_requires_a_literal_git_pin_and_exact_archive_url_order() -> io::Result<
 }
 
 #[test]
+fn audit_reports_declarations_that_contradict_the_lock() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    let repository = "https://github.com/acme/library.git";
+    let url = "https://example.invalid/archive.tar.gz";
+    let archive = UrlEntry::from_bytes(vec![url.into()], b"archive");
+    let locked = archive.sha256.to_hex();
+    let other = "0123456789abcdef0123456789abcdef01234567";
+    fixture.write_lock(
+        "wefti.lock",
+        &[
+            ("library", git("v1")),
+            ("zip", LockEntry::Url(archive)),
+            ("kind", git("v1")),
+        ],
+    )?;
+    for (source, expected) in [
+        (
+            format!(
+                "FetchContent_Declare(library GIT_REPOSITORY {repository} GIT_TAG {COMMIT})\nFetchContent_Declare(zip URL {url} URL_HASH SHA256={locked})\nFetchContent_Declare(library GIT_REPOSITORY \"${{REPO}}\" GIT_TAG \"${{TAG}}\")\n"
+            ),
+            None,
+        ),
+        (
+            format!("FetchContent_Declare(library GIT_REPOSITORY {repository} GIT_TAG {other})\n"),
+            Some("GIT_TAG"),
+        ),
+        (
+            format!(
+                "FetchContent_Declare(library GIT_REPOSITORY https://github.com/other/library.git GIT_TAG {COMMIT})\n"
+            ),
+            Some("Git repository"),
+        ),
+        (
+            format!("FetchContent_Declare(zip URL {url} URL_HASH SHA256={DIGEST})\n"),
+            Some("URL_HASH"),
+        ),
+        (
+            format!(
+                "ExternalProject_Add(zip URL https://mirror.invalid/archive.tar.gz URL_HASH SHA256={locked})\n"
+            ),
+            Some("URLs"),
+        ),
+        (
+            format!("FetchContent_Declare(kind URL {url} URL_HASH SHA256={locked})\n"),
+            Some("uses an archive"),
+        ),
+    ] {
+        fixture.write("CMakeLists.txt", &source)?;
+        let output = fixture.command(&["audit", "--json"]).output()?;
+        let report = json(&output.stdout);
+        let findings = array(&report, "findings");
+        let codes: Vec<_> = findings.iter().map(|item| string(item, "code")).collect();
+        status(&output, 1);
+        // A declaration with variable references is unpinned, and it is not compared.
+        let Some(text) = expected else {
+            assert_eq!(codes, ["unpinned-git"], "{source}");
+            continue;
+        };
+        assert_eq!(codes, ["lock-mismatch"], "{source}");
+        let message = string(&findings[0], "message");
+        assert!(message.contains(text), "{message}");
+    }
+    Ok(())
+}
+
+#[test]
 fn audit_reports_dynamic_inputs_and_scopes_plaintext_to_source_urls() -> io::Result<()> {
     let fixture = Fixture::new()?;
     let md5 = "d41d8cd98f00b204e9800998ecf8427e";

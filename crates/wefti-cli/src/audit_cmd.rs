@@ -434,6 +434,115 @@ fn locked_archive(
     })
 }
 
+/// Return the lowercase digest of a literal `SHA256=<hex>` value.
+fn sha256_hex(value: &[u8]) -> Option<String> {
+    let (algorithm, hex) = std::str::from_utf8(value).ok()?.split_once('=')?;
+    (algorithm.eq_ignore_ascii_case("SHA256")
+        && hex.len() == 64
+        && hex.bytes().all(|byte| byte.is_ascii_hexdigit()))
+    .then(|| hex.to_ascii_lowercase())
+}
+
+/// Describe how a literal source declaration contradicts its lock entry.
+///
+/// A frozen configure rejects each of these differences. Values with variable
+/// references are not compared. `hashed` tells whether the declaration has a
+/// valid literal hash. Without one, `unpinned-archive` reports a URL difference.
+fn lock_mismatch(
+    lock: &LockFile,
+    name: &str,
+    options: &BTreeMap<&[u8], Vec<&[u8]>>,
+    hashed: bool,
+) -> Option<String> {
+    let literal = |value: &&[u8]| !value.contains(&b'$');
+    let one = |key: &[u8]| match options.get(key).map(Vec::as_slice) {
+        Some([value]) if literal(value) => std::str::from_utf8(value).ok(),
+        _ => None,
+    };
+    let git = options.contains_key(b"GIT_REPOSITORY".as_slice());
+    let archive = options.contains_key(b"URL".as_slice());
+    let pinned_commit = one(b"GIT_TAG").filter(|tag| commit_sha(tag.as_bytes()));
+    let declared_sha256 = one(b"URL_HASH").and_then(|value| sha256_hex(value.as_bytes()));
+    let commit_differs = |locked: &str| {
+        pinned_commit
+            .filter(|commit| !commit.eq_ignore_ascii_case(locked))
+            .map(|commit| {
+                format!("GIT_TAG {commit} differs from the locked commit {locked} of {name}.")
+            })
+    };
+    let sha256_differs = |locked: &str| {
+        declared_sha256
+            .as_deref()
+            .filter(|digest| !digest.eq_ignore_ascii_case(locked))
+            .map(|digest| {
+                format!(
+                    "URL_HASH SHA256={digest} differs from the locked SHA-256 {locked} of {name}."
+                )
+            })
+    };
+    match lock.get(name) {
+        Some(LockEntry::Url(_)) if git => Some(format!(
+            "wefti.lock has an archive for {name}, but the declaration uses Git."
+        )),
+        Some(LockEntry::Git(_)) if archive => Some(format!(
+            "wefti.lock has a Git source for {name}, but the declaration uses an archive."
+        )),
+        Some(LockEntry::Git(entry)) => one(b"GIT_REPOSITORY")
+            .filter(|repository| {
+                LockEntry::is_portable_source(repository)
+                    && !GitEntry::same_repository(repository, &entry.repository)
+            })
+            .map(|repository| {
+                format!(
+                    "The Git repository {} differs from the locked repository {} of {name}.",
+                    LockEntry::source_endpoint(repository),
+                    LockEntry::source_endpoint(&entry.repository),
+                )
+            })
+            .or_else(|| commit_differs(&entry.commit)),
+        Some(LockEntry::Url(entry)) => sha256_differs(&entry.sha256.to_hex()).or_else(|| {
+            let urls = options
+                .get(b"URL".as_slice())
+                .map(Vec::as_slice)
+                .unwrap_or_default();
+            let urls: Vec<_> = urls
+                .iter()
+                .all(literal)
+                .then(|| {
+                    urls.iter()
+                        .flat_map(|url| list::iter(url, list::Empty::Drop))
+                        .map(|url| String::from_utf8(url.into_owned()).ok())
+                        .collect::<Option<Vec<_>>>()
+                })
+                .flatten()?;
+            (hashed
+                && urls.iter().all(|url| LockEntry::is_portable_source(url))
+                && urls != entry.urls)
+                .then(|| {
+                    format!(
+                        "The URLs {:?} differ from the locked URLs {:?} of {name}.",
+                        urls.iter()
+                            .map(|url| LockEntry::source_endpoint(url))
+                            .collect::<Vec<_>>(),
+                        entry
+                            .urls
+                            .iter()
+                            .map(|url| LockEntry::source_endpoint(url))
+                            .collect::<Vec<_>>(),
+                    )
+                })
+        }),
+        None => {
+            let declared = lock.declared.get(&name.to_ascii_lowercase())?;
+            if git {
+                commit_differs(declared.pinned_commit.as_deref()?)
+            } else {
+                sha256_differs(declared.sha256.as_deref()?)
+            }
+        }
+    }
+}
+
 fn check_command(
     file: &Path,
     command: &CommandInvocation,
@@ -504,6 +613,18 @@ fn check_command(
                         "Set URL_HASH to SHA256=<digest>.",
                     );
                 }
+            }
+            let hashed =
+                one(b"URL_HASH").is_some_and(has_hash) || one(b"URL_MD5").is_some_and(valid_md5);
+            if let (Some(lock), Ok(name)) = (lock, std::str::from_utf8(&name.text))
+                && let Some(detail) = lock_mismatch(lock, name, &options, hashed)
+            {
+                location.error(
+                    findings,
+                    "lock-mismatch",
+                    detail,
+                    "Restore the locked source, or configure with --fetch-lock=update to record the declared source.",
+                );
             }
         }
         b"file"

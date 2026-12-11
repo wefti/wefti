@@ -138,7 +138,7 @@ wefti test build -R smoke --repeat-until-fail 10 --slow
 
 `wefti sbom [<dir>]` writes a deterministic software bill of materials (SBOM) from a configured build. It uses the cache, dependency lockfile, and saved package lookup trace. The default is SPDX 3.0.1 (`--format spdx`). Use `--format cyclonedx` for CycloneDX 1.6 and `--output <file>` to write the JSON to a file. The default output is standard output.
 
-`wefti audit [<dir>]` checks dependency declarations, pins, cached archive hashes, and Git mirrors offline. Use `--json` for structured findings. Use `--osv` to send dependency information to the Open Source Vulnerabilities (OSV) service for a vulnerability check.
+`wefti audit [<dir>]` checks dependency declarations, pins, cached archive hashes, and Git mirrors offline. It reports an error when a literal `GIT_TAG` commit, Git repository, `URL_HASH`, or URL list differs from the `wefti.lock` entry. Use `--json` for structured findings. Use `--osv` to send dependency information to the Open Source Vulnerabilities (OSV) service for a vulnerability check.
 
 Both commands use `build` under the current directory if it contains `CMakeCache.txt`, or the current directory otherwise. Use `--source <src_dir>` to override the source directory.
 
