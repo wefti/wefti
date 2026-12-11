@@ -189,7 +189,7 @@ fn add(cx: &mut Cx<'_>, args: &[ExpandedArg], executable: bool) -> CmdResult {
     let id = cx
         .project()
         .add_target(target)
-        .map_err(|err| duplicate(cx, name, options.imported, err))?;
+        .map_err(|err| duplicate_target(cx, name, options.imported, err))?;
     crate::dirs::source_groups::apply_to_target(cx, id)?;
     if clear_legacy_dependencies {
         let key = super::link::legacy_link_cache_key(name);
@@ -388,7 +388,12 @@ fn alias(
     Ok(Flow::Normal)
 }
 
-fn duplicate(cx: &mut Cx<'_>, name: &BString, imported: bool, error: ModelError) -> CmdError {
+pub(crate) fn duplicate_target(
+    cx: &mut Cx<'_>,
+    name: &BString,
+    imported: bool,
+    error: ModelError,
+) -> CmdError {
     let ModelError::DuplicateTarget(id) = error else {
         return model_error(error);
     };
@@ -419,6 +424,6 @@ fn duplicate(cx: &mut Cx<'_>, name: &BString, imported: bool, error: ModelError)
     };
     let dir = &model.dir(target.dir).source_dir;
     CmdError::status(format!(
-        "cannot create target \"{name}\" because another target with the same name already exists.  The existing target is {kind} created in source directory\n\"{dir}\".  See documentation for policy CMP0002 for more details."
+        "cannot create target \"{name}\" because another target with the same name already exists.  The existing target is {kind} created in source directory \"{dir}\".  See documentation for policy CMP0002 for more details."
     ))
 }

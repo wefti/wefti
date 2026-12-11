@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use wefti_base::{BString, hash::HashAlgo};
 use wefti_eval::{Interp, InterpConfig, Registry, RunMode};
-use wefti_host::{FileKind, Follow, Host, PureHost, ReadRange, Stream};
+use wefti_host::{FileKind, Follow, Host, PureHost, ReadRange, Stream, WriteMode};
 
 const DRIVE: &str = if cfg!(windows) { "C:" } else { "" };
 
@@ -80,6 +80,99 @@ ${VALUE}]=] OUTPUT line/ending ESCAPE_QUOTES NEWLINE_STYLE DOS)
         host.read(Path::new("/work/line/ending"), range)?,
         b"a\\\"b\nc\r\na\\\"b\nc\r\n"
     );
+    Ok(())
+}
+
+#[test]
+fn file_configure_keeps_a_line_with_a_syntax_error_unexpanded() -> TestResult {
+    let (host, mut interp) = interpreter();
+    let input = Path::new("/work/test.cmake");
+    host.seed_file(
+        input,
+        b"set(A x)\nset(B y)\nfile(CONFIGURE OUTPUT out.txt CONTENT \"one ${B}\\ntwo $\\{A\\nthree @B@\\n\")\nmessage(after)\n",
+    )?;
+    assert_eq!(interp.run_script(input).exit_code, 1);
+    assert_eq!(
+        host.read(Path::new("/work/out.txt"), ReadRange::All { limit: 1024 })?,
+        b"one y\ntwo ${A\nthree y\n"
+    );
+    assert_eq!(
+        host.stream_bytes(Stream::Stderr),
+        "CMake Error at test.cmake:3 (file):\n  Syntax error in cmake code at\n\n    \
+         /work/test.cmake:3\n\n  when parsing string\n\n    two ${A\n\n  \
+         There is an unterminated variable reference.\n\n\n"
+    );
+    Ok(())
+}
+
+#[cfg(unix)]
+#[test]
+fn file_remove_recurse_makes_directories_readable_and_writable() -> TestResult {
+    struct Cleanup(Arc<wefti_host::NativeHost>, std::path::PathBuf);
+    impl Drop for Cleanup {
+        fn drop(&mut self) {
+            let Cleanup(host, root) = self;
+            let mut found = vec![root.clone()];
+            while let Some(dir) = found.pop() {
+                let _ = host.set_permissions(&dir, 0o700);
+                if let Ok(entries) = host.read_dir(&dir) {
+                    found.extend(
+                        entries
+                            .into_iter()
+                            .filter(|entry| entry.kind == FileKind::Dir)
+                            .map(|entry| dir.join(wefti_host::path::to_native(&entry.name))),
+                    );
+                }
+            }
+            let _ = host.remove_dir_all(root);
+        }
+    }
+
+    let host = Arc::new(wefti_host::NativeHost::new()?);
+    let root = host
+        .canonicalize(&std::env::temp_dir())?
+        .join(format!("wefti-remove-{}", host.system().pid));
+    let cleanup = Cleanup(host.clone(), root.clone());
+    for dir in ["a/b/c", "x/y", "w/v"] {
+        host.create_dir_all(&root.join(dir))?;
+    }
+    for file in ["a/b/c/f", "a/ro", "x/y/g", "w/v/h"] {
+        host.write(&root.join(file), b"data", WriteMode::Truncate)?;
+    }
+    for (path, mode) in [
+        ("a/b/c/f", 0o444),
+        ("a/ro", 0o444),
+        ("a/b/c", 0o555),
+        ("a/b", 0o555),
+        ("x/y", 0o000),
+        ("w/v", 0o300),
+        ("w", 0o100),
+    ] {
+        host.set_permissions(&root.join(path), mode)?;
+    }
+
+    let mut interp = Interp::new(
+        InterpConfig::new(
+            host.clone(),
+            RunMode::Script,
+            "/cmake",
+            "/cmake/bin/cmake",
+            root.clone(),
+        ),
+        register,
+    );
+    let input = root.join("test.cmake");
+    host.write(&input, b"file(REMOVE_RECURSE a w x)\n", WriteMode::Truncate)?;
+    assert_eq!(interp.run_script(&input).exit_code, 0);
+    let mode = |path: &str| {
+        host.metadata(&root.join(path), Follow::No)
+            .map(|meta| meta.mode & 0o777)
+    };
+    assert!(mode("a").is_err());
+    assert!(mode("w").is_err());
+    // A directory without search permission stops the removal, as in CMake.
+    assert_eq!(mode("x/y")?, 0o600);
+    drop(cleanup);
     Ok(())
 }
 
@@ -567,6 +660,21 @@ file(TO_NATIVE_PATH "path with space:/root/a//b/" native)
             ),
         ],
     );
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn file_relative_path_reads_backslashes_as_separators() -> TestResult {
+    let (host, mut interp) = interpreter();
+    script(
+        &host,
+        &mut interp,
+        "file(RELATIVE_PATH r1 /a /a/b\\\\c)\n\
+         file(RELATIVE_PATH r2 /a\\\\x /a/x/y)\n\
+         file(RELATIVE_PATH r3 /a /b\\\\c)\n",
+    )?;
+    vars(&mut interp, &[("r1", "b/c"), ("r2", "y"), ("r3", "../b/c")]);
     Ok(())
 }
 
@@ -1457,6 +1565,106 @@ file(INSTALL DESTINATION /prefix TYPE FILE FILES src/keep.txt MESSAGE_LAZY)
             .to_string()
             .contains("-- Installing: /work/stage/prefix/keep.txt")
     );
+    Ok(())
+}
+
+#[test]
+fn file_install_resolves_a_relative_destdir_and_sets_implicit_directory_modes() -> TestResult {
+    let (host, mut interp) = interpreter();
+    host.seed_file(Path::new("/work/src/a.txt"), b"a")?;
+    host.seed_file(Path::new("/work/src/tree/b.txt"), b"b")?;
+    host.env_set(b"DESTDIR", Some(b"dd"));
+    script(
+        &host,
+        &mut interp,
+        r#"
+set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS OWNER_READ OWNER_WRITE OWNER_EXECUTE)
+file(INSTALL DESTINATION /usr/share/p TYPE FILE FILES src/a.txt)
+file(INSTALL DESTINATION /usr/lib TYPE DIRECTORY FILES src/tree)
+"#,
+    )?;
+    let mode = |path: &str| -> Result<u32, Box<dyn std::error::Error>> {
+        Ok(host.metadata(Path::new(path), Follow::No)?.mode & 0o777)
+    };
+    for implicit in [
+        "/work/dd",
+        "/work/dd/usr",
+        "/work/dd/usr/share",
+        "/work/dd/usr/share/p",
+        "/work/dd/usr/lib",
+    ] {
+        assert_eq!(mode(implicit)?, 0o700, "{implicit}");
+    }
+    assert_eq!(mode("/work/dd/usr/lib/tree")?, 0o755);
+    assert_eq!(
+        host.read(
+            Path::new("/work/dd/usr/share/p/a.txt"),
+            ReadRange::All { limit: 8 }
+        )?,
+        b"a"
+    );
+    let stdout = host.stream_bytes(Stream::Stdout).to_string();
+    assert!(
+        stdout.contains("-- Installing: dd/usr/share/p/a.txt\n"),
+        "{stdout}"
+    );
+    vars(
+        &mut interp,
+        &[(
+            "CMAKE_INSTALL_MANIFEST_FILES",
+            "/usr/share/p/a.txt;/usr/lib/tree/b.txt",
+        )],
+    );
+    Ok(())
+}
+
+#[test]
+fn file_install_rejects_an_invalid_default_directory_permission() -> TestResult {
+    let (host, mut interp) = interpreter();
+    host.seed_file(Path::new("/work/src/a.txt"), b"a")?;
+    let input = Path::new("/work/bad.cmake");
+    host.seed_file(
+        input,
+        b"set(CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS OWNER_READ BOGUS)\n\
+          file(INSTALL DESTINATION /work/out/x TYPE FILE FILES src/a.txt)\n",
+    )?;
+    assert_eq!(interp.run_script(input).exit_code, 1);
+    let stderr = host.stream_bytes(Stream::Stderr).to_string();
+    assert!(
+        stderr.contains("file Set with CMAKE_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS variable."),
+        "{stderr}"
+    );
+    assert!(host.metadata(Path::new("/work/out"), Follow::No).is_err());
+    Ok(())
+}
+
+#[cfg(not(windows))]
+#[test]
+fn file_copy_files_matching_keeps_a_link_to_a_directory() -> TestResult {
+    let (host, mut interp) = interpreter();
+    host.seed_file(Path::new("/work/src/real/a.h"), b"a")?;
+    host.seed_file(Path::new("/work/src/real/b.txt"), b"b")?;
+    host.symlink(Path::new("real"), Path::new("/work/src/dirlink"))?;
+    host.symlink(Path::new("nowhere"), Path::new("/work/src/dangling"))?;
+    script(
+        &host,
+        &mut interp,
+        "file(COPY src/ DESTINATION out FILES_MATCHING PATTERN \"*.h\")\n",
+    )?;
+    assert_eq!(
+        host.read_link(Path::new("/work/out/dirlink"))?,
+        Path::new("real")
+    );
+    assert!(
+        host.metadata(Path::new("/work/out/real/a.h"), Follow::No)
+            .is_ok()
+    );
+    for skipped in ["/work/out/real/b.txt", "/work/out/dangling"] {
+        assert!(
+            host.metadata(Path::new(skipped), Follow::No).is_err(),
+            "{skipped}"
+        );
+    }
     Ok(())
 }
 

@@ -352,6 +352,82 @@ fn configure_file_expands_templates_and_preserves_mtime() -> TestResult {
 }
 
 #[test]
+fn project_variables_list_the_cmake_paths_once() -> TestResult {
+    let (host, mut interp) = context(RunMode::Configure);
+    let names = [
+        "CMAKE_ROOT",
+        "CMAKE_COMMAND",
+        "CMAKE_CTEST_COMMAND",
+        "CMAKE_CPACK_COMMAND",
+    ];
+    for name in names {
+        let value = interp.cx().var(name.as_bytes()).unwrap_or_default();
+        interp.cx().cache().insert(
+            name.into(),
+            CacheEntry {
+                value,
+                ty: CacheType::Internal,
+                help: BString::default(),
+                advanced: false,
+                props: Default::default(),
+            },
+        );
+    }
+    configure(
+        &host,
+        &mut interp,
+        "get_cmake_property(names VARIABLES)\nset(command \"${CMAKE_COMMAND}\")\n",
+        0,
+    )?;
+    let listed = interp.cx().var(b"names").unwrap_or_default();
+    for name in names {
+        let count = listed
+            .split(|&byte| byte == b';')
+            .filter(|item| *item == name.as_bytes())
+            .count();
+        assert_eq!(count, 1, "{name}");
+    }
+    assert_var(&mut interp, "command", Some("/bin/cmake"));
+    Ok(())
+}
+
+#[test]
+fn configure_file_keeps_a_line_with_a_syntax_error_unexpanded() -> TestResult {
+    let (host, mut interp) = context(RunMode::Script);
+    host.seed_file(
+        Path::new("/work/in.txt"),
+        b"one ${B} @B@\ntwo ${A\r\n#cmakedefine B ${C\nfour ${A B}\nfive ${A@B@\nsix\n",
+    )?;
+    let script = "set(A x)\nset(B y)\nconfigure_file(in.txt out.txt)\nmessage(after)\n";
+    run(&host, &mut interp, script, 1)?;
+    assert_eq!(
+        host.read(Path::new("/work/out.txt"), ReadRange::All { limit: 1024 })?,
+        b"one y y\ntwo ${A\n#define B ${C\nfour ${A B}\nfive ${A@B@\nsix\n"
+    );
+    let error = |line: &str, message: &str| {
+        format!(
+            "CMake Error at check.cmake:3 (configure_file):\n  Syntax error in cmake code at\n\n    \
+             /work/check.cmake:3\n\n  when parsing string\n\n    {line}\n\n  {message}\n\n\n"
+        )
+    };
+    let unterminated = "There is an unterminated variable reference.";
+    assert_eq!(
+        host.stream_bytes(Stream::Stderr),
+        [
+            error("two ${A", unterminated),
+            error("#define B ${C", unterminated),
+            error(
+                "four ${A B}",
+                "Invalid character (' ') in a variable name: 'A'"
+            ),
+            error("five ${A@B@", unterminated),
+        ]
+        .concat()
+    );
+    Ok(())
+}
+
+#[test]
 fn configure_file_rejects_incompatible_options() -> TestResult {
     let (host, mut interp) = context(RunMode::Script);
     host.seed_file(Path::new("/work/in"), b"old")?;
@@ -602,6 +678,29 @@ fn language_rejects_unknown_meta_operation_and_structural_commands() -> TestResu
                 .contains(error)
         );
     }
+    Ok(())
+}
+
+#[test]
+fn language_call_of_an_unknown_command_keeps_the_call_stack() -> TestResult {
+    let (host, mut interp) = context(RunMode::Script);
+    run(
+        &host,
+        &mut interp,
+        "function(outer)\n  cmake_language(CALL no_such_cmd a b)\nendfunction()\nouter()\n",
+        1,
+    )?;
+    let stderr = host.stream_bytes(Stream::Stderr).to_string();
+    assert!(
+        stderr.starts_with(concat!(
+            "CMake Error at check.cmake:2 (no_such_cmd):\n",
+            "  Unknown CMake command \"no_such_cmd\".\n",
+            "Call Stack (most recent call first):\n",
+            "  check.cmake:2 (cmake_language)\n",
+            "  check.cmake:4 (outer)\n",
+        )),
+        "{stderr}"
+    );
     Ok(())
 }
 
@@ -1491,6 +1590,117 @@ fn filename_component_absolute_takes_the_on_disk_case_only_on_windows() -> TestR
     };
     assert_var(&mut interp, "missing", Some(missing));
     assert_var(&mut interp, "existing", Some(existing));
+    Ok(())
+}
+
+#[test]
+fn cmp0218_warns_once_per_normal_variable_access() -> TestResult {
+    let (host, mut interp) = context(RunMode::Script);
+    run(
+        &host,
+        &mut interp,
+        "cmake_minimum_required(VERSION 4.0)\n\
+         set(CMAKE_WARN_DEPRECATED OFF)\n\
+         message(\"v=${CMAKE_WARN_DEPRECATED}\")\n\
+         set(CMAKE_ERROR_DEPRECATED OFF CACHE BOOL \"\")\n\
+         unset(CMAKE_WARN_DEPRECATED)\n\
+         if(CMAKE_WARN_DEPRECATED)\n\
+         endif()\n",
+        0,
+    )?;
+    let stderr = host.stream_bytes(Stream::Stderr).to_string();
+    let sites: Vec<&str> = stderr
+        .lines()
+        .filter_map(|line| line.strip_prefix("CMake Warning (policy) at "))
+        .collect();
+    assert_eq!(
+        sites,
+        [
+            "check.cmake:2 (set):",
+            "check.cmake:3 (message):",
+            "check.cmake:5 (unset):",
+            "check.cmake:6 (if):",
+        ],
+        "{stderr}"
+    );
+    Ok(())
+}
+
+#[test]
+fn parse_arguments_unsets_a_keyword_listed_in_two_kinds() -> TestResult {
+    let (host, mut interp) = context(RunMode::Script);
+    run(
+        &host,
+        &mut interp,
+        r#"
+        cmake_minimum_required(VERSION 4.5)
+        set(p_K old)
+        set(p_X old)
+        cmake_parse_arguments(p "K;O" "K;X" "X" K a X b c)
+        "#,
+        0,
+    )?;
+    let stderr = host.stream_bytes(Stream::Stderr).to_string();
+    assert!(
+        stderr.contains("keyword defined more than once: K"),
+        "{stderr}"
+    );
+    assert!(
+        stderr.contains("keyword defined more than once: X"),
+        "{stderr}"
+    );
+    assert_var(&mut interp, "p_K", None);
+    assert_var(&mut interp, "p_X", None);
+    assert_var(&mut interp, "p_O", Some("FALSE"));
+    assert_var(&mut interp, "p_UNPARSED_ARGUMENTS", Some("a;c"));
+    assert_var(&mut interp, "p_KEYWORDS_MISSING_VALUES", None);
+    Ok(())
+}
+
+#[test]
+fn parse_argv_gives_a_later_single_value_kind_an_empty_value() -> TestResult {
+    let calls = r#"
+        macro(report out)
+          if(DEFINED p_K)
+            set(${out} "[${p_K}]" PARENT_SCOPE)
+          else()
+            set(${out} undefined PARENT_SCOPE)
+          endif()
+        endmacro()
+        function(option_single out)
+          cmake_parse_arguments(PARSE_ARGV 1 p "K" "K" "")
+          report(${out})
+        endfunction()
+        function(single_multi out)
+          cmake_parse_arguments(PARSE_ARGV 1 p "" "K" "K")
+          report(${out})
+        endfunction()
+        option_single(present K a)
+        option_single(absent)
+        single_multi(multi K a)
+    "#;
+    for (policy, present, warnings) in [
+        ("cmake_minimum_required(VERSION 4.5)", "[]", 0),
+        ("cmake_policy(VERSION 3.20)", "undefined", 1),
+    ] {
+        let (host, mut interp) = context(RunMode::Script);
+        run(&host, &mut interp, &format!("{policy}\n{calls}"), 0)?;
+        for (name, value) in [
+            ("present", present),
+            ("absent", "undefined"),
+            ("multi", "undefined"),
+        ] {
+            assert_var(&mut interp, name, Some(value));
+        }
+        let stderr = host.stream_bytes(Stream::Stderr).to_string();
+        assert_eq!(
+            stderr
+                .matches("The K keyword was followed by an empty string or no value at all.")
+                .count(),
+            warnings,
+            "{stderr}"
+        );
+    }
     Ok(())
 }
 

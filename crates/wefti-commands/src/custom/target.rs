@@ -6,7 +6,6 @@ use wefti_expr::ExpandedArg;
 use wefti_model::{CustomCommandKind, Target, TargetKind, TargetOrigin};
 
 use super::{Options, Section, new_command, record, resolve_paths};
-use crate::util::model_error;
 
 pub(super) fn add_target(cx: &mut Cx<'_>, args: &[ExpandedArg]) -> CmdResult {
     let Some((name, args)) = args.split_first() else {
@@ -89,7 +88,10 @@ pub(super) fn add_target(cx: &mut Cx<'_>, args: &[ExpandedArg]) -> CmdResult {
             action.as_str().into(),
         );
     }
-    let id = cx.project().add_target(target).map_err(model_error)?;
+    let id = cx
+        .project()
+        .add_target(target)
+        .map_err(|error| crate::targets::duplicate_target(cx, name, false, error))?;
     // `cmMakefile::AddUtilityCommand` creates no command without COMMAND and DEPENDS.
     if !body.command_lines.is_empty() || !body.depends.is_empty() {
         body.kind = CustomCommandKind::Utility(id);

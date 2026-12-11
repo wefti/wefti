@@ -99,13 +99,13 @@ pub(super) fn build_child(
         };
         return build_ide_child(child, &hook, model, &probe);
     }
-    let resolved = match generator_facts {
-        Some(facts) => {
-            wefti_resolve::resolve_with_facts(&model, child.host(), &plan.resolve_configs, facts)
-        }
-        None => wefti_resolve::resolve(&model, child.host(), &plan.resolve_configs),
-    }
-    .map_err(|error| ChildError::Generate(error.to_string()))?;
+    let options = ResolveOptions {
+        generator_facts,
+        ..Default::default()
+    };
+    let resolved =
+        wefti_resolve::resolve_with_options(&model, child.host(), &plan.resolve_configs, &options)
+            .map_err(|error| ChildError::Generate(error.to_string()))?;
     if resolved.graphs.is_empty() {
         return Err(ChildError::Generate(
             "The resolver returned no build graph.".into(),

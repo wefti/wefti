@@ -107,8 +107,26 @@ pub(super) fn caller_effective_configuration(cx: &mut Cx<'_>) -> BString {
     }
 }
 
+const TARGET_TOOL_SUFFIXES: &[&[u8]] = &[
+    b"_COMPILER_LAUNCHER",
+    b"_LINKER_LAUNCHER",
+    b"_CLANG_TIDY",
+    b"_CLANG_TIDY_EXPORT_FIXES_DIR",
+    b"_INCLUDE_WHAT_YOU_USE",
+    b"_CPPCHECK",
+    b"_CPPLINT",
+    b"_ICSTAT",
+    b"_PVS_STUDIO",
+    b"_VISIBILITY_PRESET",
+];
+
 pub(super) fn toolchain_variable(name: &[u8]) -> bool {
-    if name.ends_with(b"_LOADED") || name.starts_with(b"CMAKE_COMPILER_IS_") {
+    if name.ends_with(b"_LOADED")
+        || name.starts_with(b"CMAKE_COMPILER_IS_")
+        || TARGET_TOOL_SUFFIXES
+            .iter()
+            .any(|suffix| name.ends_with(suffix))
+    {
         return false;
     }
     [

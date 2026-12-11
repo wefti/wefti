@@ -187,9 +187,12 @@ pub(super) fn relative_absolute(base: &[u8], input: &[u8]) -> BString {
     relative_absolute_with_case(base, input, false)
 }
 
+/// Return `input` relative to `base`. Like `cmSystemTools::RelativePath`, read
+/// each backslash as a directory separator.
 fn relative_absolute_with_case(base: &[u8], input: &[u8], ignore_case: bool) -> BString {
-    let target = Lexical::new(input).normalize();
-    let base = Lexical::new(base).normalize();
+    let input = forward_slashes(input);
+    let target = Lexical::new(&input).normalize();
+    let base = Lexical::new(&forward_slashes(base)).normalize();
     let target = target
         .strip_suffix(b"/")
         .filter(|s| !s.is_empty())
@@ -201,8 +204,15 @@ fn relative_absolute_with_case(base: &[u8], input: &[u8], ignore_case: bool) -> 
             [value.as_slice(), b"/"].concat().into()
         }
         Some(value) => value.as_slice().into(),
-        None => input.into(),
+        None => input,
     }
+}
+
+pub(super) fn forward_slashes(path: &[u8]) -> BString {
+    path.iter()
+        .map(|&byte| if byte == b'\\' { b'/' } else { byte })
+        .collect::<Vec<u8>>()
+        .into()
 }
 
 fn expand_home(cx: &Cx<'_>, input: &[u8]) -> BString {

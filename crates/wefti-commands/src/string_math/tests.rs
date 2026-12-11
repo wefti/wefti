@@ -467,6 +467,16 @@ fn json_documents_stop_at_the_value_limit() {
 }
 
 #[test]
+fn math_warning_keeps_the_raw_byte_of_an_unexpected_character() {
+    let (mut interp, host) = setup("math(EXPR r \"1 + \u{e9} 2\")\n");
+    run(&mut interp, &host);
+    check(&mut interp, &[("r", b"3")]);
+    let stderr = host.stream_bytes(Stream::Stderr);
+    assert!(stderr.contains_str(b"Unexpected character in expression at position 5: \xC3"));
+    assert!(stderr.contains_str(b"Unexpected character in expression at position 6: \xA9"));
+}
+
+#[test]
 fn command_errors() {
     for (script, diagnostic) in [
         ("math(EXPR x \"2/0\")", "divide by zero"),
