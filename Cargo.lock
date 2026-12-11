@@ -872,6 +872,7 @@ dependencies = [
  "wefti-commands",
  "wefti-diag",
  "wefti-eval",
+ "wefti-gen-common",
  "wefti-genex",
  "wefti-host",
  "wefti-json",

@@ -160,6 +160,7 @@ When you inspect a build directory that is already configured, pass its saved ca
 | `WorkspaceIndex` | Stores definitions, references, and completions for editors when you set `collect_index(true)`. |
 | `CancelToken` | Stops a running configure from another thread so `run_configure` returns `ApiError::Cancelled`. |
 | `ConfigureResult::unused` | Returns an `UnusedReport` of unused packages, duplicate links, empty `INTERFACE` links, and unused variables, as `wefti unused` does. Format it with `render_unused_terminal`, `render_unused_json` (schema `UNUSED_SCHEMA`), or `render_unused_sarif`. |
+| `file_generate::write` | Evaluates the `file(GENERATE)` requests of a configured model for each configuration and writes the outputs through the `Host`, as the generate step of `cmake` does. |
 | `ConfigureResult::dependency_graph` | Returns a `DependencyGraph` with cycles and optional `PUBLIC` link bloat data, as `wefti graph` does. Format it with `render_graph_tree`, `render_graph_dot`, `render_graph_mermaid`, or `render_graph_json` (schema `GRAPH_SCHEMA`). |
 
 Run `cargo doc -p wefti-api --open` to read the full API reference.

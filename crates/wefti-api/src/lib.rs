@@ -38,6 +38,7 @@ mod explain_entries;
 mod explain_filter;
 mod explain_json;
 mod explain_render;
+pub mod file_generate;
 mod find_explain;
 mod find_trace_json;
 mod graph;
