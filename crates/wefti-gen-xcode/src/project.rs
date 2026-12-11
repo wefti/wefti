@@ -499,11 +499,22 @@ impl Project<'_> {
                 &format!("Generate CMakeFiles/{}", reference.comment),
                 &self.configs,
             )?;
+            let target = Target::new(
+                reference.comment.as_str().into(),
+                TargetKind::Utility,
+                wefti_model::TargetOrigin::Normal,
+                root.dir,
+                Default::default(),
+                Default::default(),
+            );
             let config_list = self.config_list(
                 &key,
                 &reference.comment,
                 Isa::PBXAggregateTarget,
-                self.configs.iter().map(|_| (Attrs::new(), None)).collect(),
+                self.configs
+                    .iter()
+                    .map(|config| (settings::aggregate(self.model, &target, None, config), None))
+                    .collect(),
             )?;
             self.objects.insert(
                 Isa::PBXAggregateTarget,
@@ -516,14 +527,6 @@ impl Project<'_> {
                     .definition(root.dir, b"CMAKE_XCODE_GENERATE_SCHEME")
                     .is_some_and(|value| truth::is_on(value))
             {
-                let target = Target::new(
-                    reference.comment.as_str().into(),
-                    TargetKind::Utility,
-                    wefti_model::TargetOrigin::Normal,
-                    root.dir,
-                    Default::default(),
-                    Default::default(),
-                );
                 scheme::write(
                     self.host,
                     &self.path,

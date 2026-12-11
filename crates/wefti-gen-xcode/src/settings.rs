@@ -226,7 +226,7 @@ pub(crate) fn project(
     settings.extend(
         attributes
             .into_iter()
-            .map(|(key, value)| (text(&key), attribute_value(&value))),
+            .map(|(key, value)| (text(&key), text(&value).into())),
     );
     Ok(settings)
 }
@@ -252,15 +252,14 @@ fn project_defaults(model: &ProjectModel, root: DirId, bin: &Path, config: &str)
             "SYMROOT",
             bin.join("build").to_string_lossy().into_owned().into(),
         ),
-        (
-            "ONLY_ACTIVE_ARCH",
-            if archs.is_empty() { "YES" } else { "NO" }.into(),
-        ),
     ]);
     if !archs.is_empty() {
         settings.insert("ARCHS".into(), archs.replace(';', " ").into());
-    } else if system == "Darwin" && (sdk.is_empty() || sdk.to_ascii_lowercase().contains("macos")) {
-        settings.insert("ARCHS".into(), "$(NATIVE_ARCH_ACTUAL)".into());
+    } else {
+        settings.insert("ONLY_ACTIVE_ARCH".into(), "YES".into());
+        if system == "Darwin" && (sdk.is_empty() || sdk.to_ascii_lowercase().contains("macos")) {
+            settings.insert("ARCHS".into(), "$(NATIVE_ARCH_ACTUAL)".into());
+        }
     }
     let deployment = value(b"CMAKE_OSX_DEPLOYMENT_TARGET");
     if !deployment.is_empty() {
@@ -353,15 +352,71 @@ fn attribute(out: &mut Attrs, key: &[u8], value: &[u8], prefix: &str, config: &s
     } else {
         key.into()
     };
-    out.insert(name, attribute_value(value));
+    out.insert(name, text(value).into());
 }
 
-fn attribute_value(value: &[u8]) -> Value {
-    if value.starts_with(b"/") {
-        Value::QuotedText(text(value))
-    } else {
-        text(value).into()
+/// The settings that each native target and each aggregate target starts
+/// with: the fixed defaults and the architectures from
+/// `OSX_ARCHITECTURES[_<CONFIG>]`, else `_CMAKE_APPLE_ARCHS_DEFAULT`.
+fn target_defaults(model: &ProjectModel, raw: &Target, config: &str) -> Attrs {
+    let mut settings = attrs([
+        ("ALWAYS_SEARCH_USER_PATHS", "NO".into()),
+        ("COMBINE_HIDPI_IMAGES", "YES".into()),
+        ("GCC_INLINES_ARE_PRIVATE_EXTERN", "NO".into()),
+        ("GCC_SYMBOLS_PRIVATE_EXTERN", "NO".into()),
+        ("INSTALL_PATH", "".into()),
+        ("OTHER_REZFLAGS", "".into()),
+        ("SECTORDER_FLAGS", "".into()),
+        ("USE_HEADERMAP", "NO".into()),
+        ("WARNING_CFLAGS", list([INHERITED])),
+    ]);
+    let arch_key = format!("OSX_ARCHITECTURES_{}", config.to_ascii_uppercase());
+    let archs = raw
+        .props
+        .get(arch_key.as_bytes())
+        .or_else(|| raw.props.get(b"OSX_ARCHITECTURES"))
+        .filter(|archs| !archs.is_empty())
+        .or_else(|| model.definition(raw.dir, b"_CMAKE_APPLE_ARCHS_DEFAULT"))
+        .map(|archs| strings(archs))
+        .unwrap_or_default();
+    match archs.as_slice() {
+        [] => {}
+        [arch] => {
+            settings.insert("ARCHS".into(), arch.clone().into());
+        }
+        _ => {
+            settings.insert("ARCHS".into(), list(archs));
+        }
     }
+    if settings.contains_key("ARCHS") {
+        settings.insert("ONLY_ACTIVE_ARCH".into(), "NO".into());
+    }
+    settings
+}
+
+/// The build settings of an aggregate target: `ALL_BUILD`, `ZERO_CHECK`, a
+/// custom target, or another utility target.
+pub(crate) fn aggregate(
+    model: &ProjectModel,
+    raw: &Target,
+    ide: Option<&IdeFacts>,
+    config: &str,
+) -> Attrs {
+    let mut settings = target_defaults(model, raw, config);
+    settings.extend(attrs([
+        ("GCC_GENERATE_DEBUGGING_SYMBOLS", "YES".into()),
+        ("GCC_OPTIMIZATION_LEVEL", "0".into()),
+        (
+            "GCC_PREPROCESSOR_DEFINITIONS",
+            inherited_values(vec![xcode_flag(&format!("CMAKE_INTDIR=\"{CONFIG_DIR}\""))]),
+        ),
+        ("OTHER_LDFLAGS", flags_with_inherited(&[])),
+        ("PRODUCT_NAME", text(&raw.name).into()),
+    ]));
+    for (key, value) in ide.into_iter().flat_map(|ide| &ide.attributes) {
+        attribute(&mut settings, key, value, "XCODE_ATTRIBUTE_", config);
+    }
+    settings
 }
 
 pub(crate) struct TargetSettings<'a> {
@@ -379,19 +434,8 @@ pub(crate) struct TargetSettings<'a> {
 
 impl TargetSettings<'_> {
     pub(crate) fn build(&self, product: &Product, plist: Option<&Path>) -> Result<Attrs, GenError> {
-        let mut settings = project_defaults(self.model, self.raw.dir, self.bin, self.config);
+        let mut settings = target_defaults(self.model, self.raw, self.config);
         let ide = self.target.and_then(|target| target.ide.as_deref());
-        let arch_key = format!("OSX_ARCHITECTURES_{}", self.config.to_ascii_uppercase());
-        if let Some(arches) = self
-            .raw
-            .props
-            .get(arch_key.as_bytes())
-            .or_else(|| self.raw.props.get(b"OSX_ARCHITECTURES"))
-            .filter(|arches| !arches.is_empty())
-        {
-            settings.insert("ARCHS".into(), text(arches).replace(';', " ").into());
-            settings.insert("ONLY_ACTIVE_ARCH".into(), "NO".into());
-        }
         self.add_product_settings(&mut settings, product, plist);
         self.add_compile_settings(&mut settings, ide)?;
         if let Some(target) = self.target
@@ -443,8 +487,6 @@ impl TargetSettings<'_> {
             bin, config, raw, ..
         } = *self;
         settings.extend(attrs([
-            ("ALWAYS_SEARCH_USER_PATHS", "NO".into()),
-            ("COMBINE_HIDPI_IMAGES", "YES".into()),
             ("CONFIGURATION_BUILD_DIR", product.dir.clone().into()),
             (
                 "GCC_GENERATE_DEBUGGING_SYMBOLS",
@@ -455,9 +497,7 @@ impl TargetSettings<'_> {
                 }
                 .into(),
             ),
-            ("GCC_INLINES_ARE_PRIVATE_EXTERN", "NO".into()),
             ("GCC_OPTIMIZATION_LEVEL", "0".into()),
-            ("GCC_SYMBOLS_PRIVATE_EXTERN", "NO".into()),
             (
                 "PRODUCT_NAME",
                 product
@@ -475,17 +515,15 @@ impl TargetSettings<'_> {
                     .into_owned()
                     .into(),
             ),
-            ("USE_HEADERMAP", "NO".into()),
-            ("WARNING_CFLAGS", list([INHERITED])),
-            ("SKIP_INSTALL", "YES".into()),
         ]));
-        if !matches!(
-            product.bundle,
-            BundleKind::App { .. } | BundleKind::Framework { .. }
-        ) {
+        if product.kind != TargetKind::ObjectLibrary {
+            let (prefix, suffix) = match product.bundle {
+                BundleKind::Framework { .. } | BundleKind::Bundle { .. } => ("", ""),
+                _ => (product.prefix.as_str(), product.suffix.as_str()),
+            };
             settings.extend(attrs([
-                ("EXECUTABLE_PREFIX", product.prefix.clone().into()),
-                ("EXECUTABLE_SUFFIX", product.suffix.clone().into()),
+                ("EXECUTABLE_PREFIX", prefix.into()),
+                ("EXECUTABLE_SUFFIX", suffix.into()),
             ]));
         }
         if let Some(plist) = plist {
@@ -494,26 +532,31 @@ impl TargetSettings<'_> {
                 from_native_cmake(plist).to_string().into(),
             );
         }
-        if let Some(extension) = product.bundle.extension() {
+        if let Some(extension) = product
+            .bundle
+            .extension()
+            .filter(|_| raw.props.get(b"BUNDLE_EXTENSION").is_some())
+        {
             settings.insert("WRAPPER_EXTENSION".into(), text(extension).into());
         }
-        match &product.bundle {
-            BundleKind::Framework { version, .. } => {
-                settings.insert("FRAMEWORK_VERSION".into(), text(version).into());
-                if product.kind == TargetKind::StaticLibrary {
-                    settings.insert("MACH_O_TYPE".into(), "staticlib".into());
-                }
+        let static_framework = product.kind == TargetKind::StaticLibrary
+            && matches!(product.bundle, BundleKind::Framework { .. });
+        if let BundleKind::Framework { version, .. } = &product.bundle {
+            settings.insert("FRAMEWORK_VERSION".into(), text(version).into());
+            if static_framework {
+                settings.insert("MACH_O_TYPE".into(), "staticlib".into());
             }
-            BundleKind::Bundle { .. } => {
-                settings.insert("MACH_O_TYPE".into(), "mh_bundle".into());
-            }
-            _ => {}
         }
-        if product.kind == TargetKind::SharedLibrary {
-            settings.insert("INSTALL_PATH".into(), "@rpath".into());
-            settings.insert("DYLIB_INSTALL_NAME_BASE".into(), "@rpath".into());
+        if product.kind == TargetKind::SharedLibrary && product.library_version().is_none() {
+            settings.insert(
+                "INSTALL_PATH".into(),
+                self.install_name_dir()
+                    .trim_end_matches('/')
+                    .to_owned()
+                    .into(),
+            );
         }
-        if product.kind.is_library() {
+        if product.kind.is_library() && !static_framework {
             settings.insert(
                 "LIBRARY_STYLE".into(),
                 if matches!(
@@ -529,9 +572,18 @@ impl TargetSettings<'_> {
                 .into(),
             );
         }
-        if product.kind == TargetKind::ModuleLibrary {
+        if product.kind == TargetKind::ModuleLibrary && product.bundle == BundleKind::None {
             settings.insert("MACH_O_TYPE".into(), "mh_bundle".into());
+            settings.insert("GCC_DYNAMIC_NO_PIC".into(), "NO".into());
         }
+    }
+
+    /// The install name directory of a shared library in the build tree.
+    fn install_name_dir(&self) -> String {
+        self.target
+            .and_then(|target| target.ide.as_deref())
+            .and_then(|ide| ide.install_name_dir.as_ref())
+            .map_or_else(|| "@rpath/".into(), |dir| text(dir))
     }
 
     /// The value of the directory variable `key`, or `None` when it is not set.
@@ -756,6 +808,12 @@ impl TargetSettings<'_> {
                     .map(|option| flag_text(&option.value)),
             );
             ldflags.extend(self.creation_flags(product, language)?);
+            if product.kind == TargetKind::SharedLibrary
+                && let Some(version) = product.library_version()
+            {
+                let name = product.versioned_file(product.soversion.as_deref().unwrap_or(version));
+                ldflags.push(format!("-install_name {}{name}", self.install_name_dir()));
+            }
         }
         let objects_at = ldflags.len();
         let mut libraries = UniqueList::default();
@@ -848,9 +906,6 @@ impl TargetSettings<'_> {
                     IdeLinkItem::XcodeFeature(_) | IdeLinkItem::VisualStudioFeature { .. } => {}
                 }
             }
-            if let Some(dir) = &ide.install_name_dir {
-                settings.insert("DYLIB_INSTALL_NAME_BASE".into(), text(dir).into());
-            }
             ldflags.extend(ide.build_rpaths.iter().map(|path| rpath(&text(path))));
         }
         let source_objects = ide
@@ -900,16 +955,6 @@ impl TargetSettings<'_> {
                     .or_else(|| raw.props.get(fallback.as_bytes()))
                     .map_or(b"".as_slice(), |value| value.as_slice());
                 settings.insert(key.into(), macho_version(value).into());
-            }
-            if let Some(version) = product.library_version() {
-                let base = ide
-                    .and_then(|facts| facts.install_name_dir.as_ref())
-                    .map_or_else(|| "@rpath".into(), |path| text(path));
-                let name = product.versioned_file(product.soversion.as_deref().unwrap_or(version));
-                settings.insert(
-                    "LD_DYLIB_INSTALL_NAME".into(),
-                    format!("{}/{name}", base.trim_end_matches('/')).into(),
-                );
             }
         }
         Ok(())
