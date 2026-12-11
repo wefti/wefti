@@ -4,14 +4,13 @@ use std::path::Path;
 
 use wefti_base::{
     BString,
-    limits::Limits,
     list::{self, Empty},
     path_lex::Lexical,
     truth::{if_constant, is_off},
     version,
 };
 use wefti_diag::{DiagCategory, Diagnostic, Effect, Location, MessageKind, PolicyId, PolicyStatus};
-use wefti_host::{FileKind, Follow, path::to_native};
+use wefti_host::{FileKind, Follow, Stream, path::to_native};
 use wefti_regex::MatchOptions;
 
 use crate::{CondEnv, CondError, ExpandedArg, number};
@@ -502,19 +501,23 @@ fn regex_matches(
     env: &mut dyn CondEnv,
 ) -> Result<bool, CondError> {
     env.set_match_vars(None);
-    let regex = env.regex(pattern).map_err(|_| {
-        let mut message = b"Regular expression \"".to_vec();
-        message.extend_from_slice(pattern);
-        message.extend_from_slice(b"\" cannot compile");
-        error(message)
-    })?;
+    let regex = match env.regex(pattern) {
+        Ok(regex) => regex,
+        Err(compile_error) => {
+            // CMake prints the compiler messages on standard output before the error.
+            let details = format!(
+                "{}\nRegularExpression::compile(): Error in compile.\n",
+                compile_error.message
+            );
+            env.host().write_out(Stream::Stdout, details.as_bytes());
+            let mut message = b"Regular expression \"".to_vec();
+            message.extend_from_slice(pattern);
+            message.extend_from_slice(b"\" cannot compile");
+            return Err(error(message));
+        }
+    };
     let captures = regex
-        .find_at(
-            haystack,
-            0,
-            MatchOptions::default(),
-            &mut Limits::default().regex_steps,
-        )
+        .find_at(haystack, 0, MatchOptions::default(), &mut env.regex_steps())
         .map_err(|limit| error(limit.to_string()))?;
     if let Some(captures) = captures {
         env.set_match_vars(Some((&captures, haystack)));
