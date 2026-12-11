@@ -769,7 +769,9 @@ fn prove_project(
     let configure = |slot, files: &[Source]| {
         temp.proof(argv0, host, slot, options.generator.as_ref(), root, files)
     };
-    let mut before = configure("before", files)?;
+    // A project that does not configure, for example with
+    // cmake_minimum_required(VERSION 2.8), has no baseline configuration.
+    let mut before = configure("before", files);
     let mut planned = files.to_vec();
     let diff_options = DiffOptions {
         cache: CacheSet::All,
@@ -800,10 +802,17 @@ fn prove_project(
         })
         .filter(|ids| !ids.is_empty());
 
-    for (ids, allow_changes) in equivalent
+    let mut batches: Vec<_> = equivalent
         .map(|ids| (ids, false))
         .chain(behavior.map(|ids| (ids, true)))
-    {
+        .collect();
+    if before.is_err() {
+        // Only a behavior change can make the project configure. Its result is then
+        // the baseline for the equivalent rules.
+        batches.sort_by_key(|(_, allow_changes)| !allow_changes);
+    }
+
+    for (ids, allow_changes) in batches {
         let rules = ids.join(", ");
         let edits = propose(
             &planned,
@@ -821,32 +830,53 @@ fn prove_project(
                 file.bytes = bytes;
             }
         }
-        let (status, detail) = match configure("after", &candidate) {
-            Ok(after) => {
-                let diff = compare(&before, &after, &diff_options);
-                if allow_changes || diff.exit_code() == 0 {
-                    let detail = if allow_changes {
-                        render_text(&before, &after, &diff, false)
-                    } else {
-                        "Applied. No configuration differences.".into()
-                    };
-                    planned = candidate;
-                    before = after;
-                    (if allow_changes { "applied" } else { "verified" }, detail)
-                } else {
-                    rejected = true;
-                    (
-                        "rejected",
-                        format!(
-                            "Rejected rule edits.\n{}",
-                            render_text(&before, &after, &diff, false),
+        let original_error = before.as_ref().err().filter(|_| !allow_changes).cloned();
+        let (status, detail) = if let Some(original) = original_error {
+            rejected = true;
+            (
+                "rejected",
+                format!(
+                    "Rejected rule edits. The original project does not configure, so its configuration cannot be compared. Use --no-verify to apply these edits without configure verification.\n{original}"
+                ),
+            )
+        } else {
+            match configure("after", &candidate) {
+                Ok(after) => {
+                    let verdict = match &before {
+                        Ok(base) => {
+                            let diff = compare(base, &after, &diff_options);
+                            if allow_changes {
+                                Ok(render_text(base, &after, &diff, false))
+                            } else if diff.exit_code() == 0 {
+                                Ok("Applied. No configuration differences.".to_owned())
+                            } else {
+                                Err(format!(
+                                    "Rejected rule edits.\n{}",
+                                    render_text(base, &after, &diff, false),
+                                ))
+                            }
+                        }
+                        Err(_) => Ok(
+                            "Applied. The original project does not configure, and the edited project configures."
+                                .to_owned(),
                         ),
-                    )
+                    };
+                    match verdict {
+                        Ok(detail) => {
+                            planned = candidate;
+                            before = Ok(after);
+                            (if allow_changes { "applied" } else { "verified" }, detail)
+                        }
+                        Err(detail) => {
+                            rejected = true;
+                            ("rejected", detail)
+                        }
+                    }
                 }
-            }
-            Err(message) => {
-                rejected = true;
-                ("rejected", format!("Rejected rule edits.\n{message}"))
+                Err(message) => {
+                    rejected = true;
+                    ("rejected", format!("Rejected rule edits.\n{message}"))
+                }
             }
         };
         report.proofs.push(ProofResult {

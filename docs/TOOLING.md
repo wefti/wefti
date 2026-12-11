@@ -93,6 +93,8 @@ With `--apply`, Wefti configures the original and edited versions in a staged co
 
 Use `--allow-behavior-change` to include rules that can change the configuration. Use `--no-verify` to skip the configure comparison. Syntax checks still run.
 
+If the original project does not configure, for example with `cmake_minimum_required(VERSION 2.8)`, Wefti applies the behavior-change rules first. It keeps them if the edited project configures, and it uses that configuration to check the other rules. Without `--allow-behavior-change`, Wefti rejects the edits.
+
 ## Manage dependencies with `wefti add` and `wefti remove`
 
 Run these commands from the project root. `wefti add <spec>` accepts a curated registry alias such as `fmt`, a GitHub spec (`gh:owner/repo[@ref]`), or a public HTTPS archive URL. It adds a `FetchContent` declaration and links the dependency to your target. Use `wefti add --find <Package>` to add a `find_package()` call. Use `--components <c1,c2,...>` with `--find` to request package components.

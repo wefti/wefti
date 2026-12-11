@@ -284,6 +284,66 @@ target_link_libraries(app PRIVATE wrapper)
 }
 
 #[test]
+fn modernize_raises_a_minimum_version_that_the_original_cannot_configure()
+-> Result<(), Box<dyn std::error::Error>> {
+    let fixture = Fixture::new()?;
+    let source =
+        b"cmake_minimum_required(VERSION 2.8)\nproject(Legacy NONE)\nadd_definitions(-DLEGACY)\n";
+    fixture.write("CMakeLists.txt", source)?;
+    let cmake = || {
+        fixture
+            .host
+            .read_regular(&fixture.root.join("CMakeLists.txt"), 4096)
+    };
+
+    // An equivalent rule needs the configuration of the original project.
+    let output = fixture.wefti(
+        ".",
+        &["modernize", "--apply", "--rule", "add-definitions"],
+        1,
+    )?;
+    let stderr = String::from_utf8_lossy(&output.stderr);
+    assert!(
+        stderr.contains("The original project does not configure"),
+        "{stderr}"
+    );
+    assert!(stderr.contains("Use --no-verify"), "{stderr}");
+    assert_eq!(cmake()?, source);
+
+    // The behavior change runs first and gives the baseline for the equivalent rule.
+    let output = fixture.wefti(
+        ".",
+        &[
+            "modernize",
+            "--apply",
+            "--allow-behavior-change",
+            "--rule",
+            "add-definitions",
+            "--rule",
+            "min-version",
+            "-G",
+            "Ninja",
+        ],
+        0,
+    )?;
+    let stdout = String::from_utf8_lossy(&output.stdout);
+    assert!(
+        stdout.contains("[min-version] Applied. The original project does not configure"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("[add-definitions] Applied. No configuration differences."),
+        "{stdout}"
+    );
+    assert_eq!(
+        cmake()?,
+        b"cmake_minimum_required(VERSION 3.10...4.5)\nproject(Legacy NONE)\nadd_compile_definitions(LEGACY)\n"
+    );
+    fixture.assert_no_proof_trees()?;
+    Ok(())
+}
+
+#[test]
 fn modernize_refuses_files_the_configure_did_not_evaluate() -> Result<(), Box<dyn std::error::Error>>
 {
     let fixture = Fixture::new()?;
