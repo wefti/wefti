@@ -21,7 +21,8 @@ Failures can be a count or a list. For --differential-fuzz, supply one or more
 oracle_prop_test.py JSON reports (or a directory of reports) with total, counts,
 and cases. For --unseen-holdout / --holdout, supply either unseen_eval.py JSON
 (holdout.pass_rates and holdout.failure_categories) or an aggregate/categories
-report. For --ci-status-json, use the output of gh run list --json
+report. For --unseen-holdout-v2, supply the merged unseen_eval.py JSON of the
+holdout-v2 manifest. For --ci-status-json, use the output of gh run list --json
 status,conclusion,headSha or the Actions REST response.
 
 For --strict-same-sha, each measurement report must record its release commit.
@@ -30,6 +31,7 @@ If you set --binary-sha256, each measurement report must also record its digest.
 
 import argparse
 from collections import Counter, defaultdict
+from dataclasses import dataclass
 from datetime import datetime, timezone
 import json
 import math
@@ -59,8 +61,34 @@ EXPECTED_OS_SUITES = {
 # Distinct CMP0066+ suites in the union of the CMake 4.5.1 OS profiles.
 EXPECTED_POLICY_SUITES = 35
 RUNCMAKE_MIN_PASS_RATE = 99.0
-HOLDOUT_MIN_REPOS = 240
 HOLDOUT_MIN_PASS_RATE = 95.0
+
+
+@dataclass(frozen=True)
+class HoldoutGate:
+    """The pass condition of one holdout track.
+
+    A report must cover the whole manifest, enough of its repositories must be
+    eligible (configure with the oracle), and the eligible repositories must
+    reach the pass rate.
+    """
+
+    suite: str | None
+    min_projects: int
+    min_eligible: int
+    min_pass_rate: float = HOLDOUT_MIN_PASS_RATE
+
+
+HOLDOUT_GATES = {
+    "unseenHoldout": HoldoutGate(None, 240, 60),
+    "unseenHoldoutV2": HoldoutGate("holdout-v2", 360, 300),
+}
+HOLDOUT_V2_LABEL = "Blind holdout v2 (360 sealed repositories)"
+HOLDOUT_CATEGORIES = (
+    "Core C/C++ Libraries", "Networking, Crypto, and IPC", "Graphics, Audio, and Media",
+    "Data, Math, and Compression", "Systems, Tooling, and Embedded", "Multi-Language and Frameworks",
+)
+PENDING_HOLDOUT_ROW = {"reposTotal": None, "reposPassed": None, "passRate": None, "status": "pending"}
 SHA_HEX = re.compile(r"^[0-9a-fA-F]{7,40}$")
 SHA256_HEX = re.compile(r"^[0-9a-fA-F]{64}$")
 COLD_ISOLATION_NOTE = "empty probe cache"
@@ -81,8 +109,12 @@ HOLDOUT_LEVELS = ("L1", "L2", "L3", "L4")
 HOLDOUT_FAILURE_CATEGORIES = frozenset({
     "build", "clone-timeout", "configure", "crash", "ctest", "evaluation",
     "find-module", "generator", "genex", "install", "oracle-red",
-    "oracle-unstable", "other", "policy", "source", "timeout",
+    "oracle-timeout", "oracle-unstable", "other", "policy", "source", "timeout",
     "unknown-command",
+})
+HOLDOUT_ORACLE_RED_REASONS = frozenset({
+    "cmake-minimum-removed", "missing-compiler", "missing-package", "missing-source",
+    "configure-error", "crash", "dry-run", "other",
 })
 LARGE_PROJECT_STATES = {
     "equal": "pass",
@@ -278,12 +310,12 @@ def reset_tracks_to_pending(snapshot):
         for key in ("l3", "l4", "note"):
             project.pop(key, None)
 
-    holdout = tracks["unseenHoldout"]
-    holdout.update(sealed=True, status="pending", reposPassed=None, passRate=None, note=pending_note)
-    holdout.pop("levelPassRates", None)
-    holdout.pop("failureCategories", None)
-    for row in holdout["categories"]:
-        row.update(reposTotal=None, reposPassed=None, passRate=None, status="pending")
+    for holdout in (tracks[name] for name in HOLDOUT_GATES if name in tracks):
+        holdout.update(sealed=True, status="pending", reposPassed=None, passRate=None, note=pending_note)
+        for key in ("projectsTotal", "levelPassRates", "failureCategories", "oracleRedReasons"):
+            holdout.pop(key, None)
+        for row in holdout["categories"]:
+            row.update(PENDING_HOLDOUT_ROW)
 
     vcpkg = tracks["vcpkgMatrix"]
     vcpkg.update(status="pending", shardsCompleted=0, shardsPassed=None, portsTotal=None,
@@ -1197,11 +1229,11 @@ def merge_large_projects(track, directory, identity=(None, None, False)):
     )
 
 
-def holdout_counts(row):
+def holdout_counts(row, min_pass_rate=HOLDOUT_MIN_PASS_RATE):
     total = count(row.get("reposTotal", row.get("repos_total")))
     passed = count(row.get("reposPassed", row.get("repos_passed")))
     return dict(reposTotal=total, reposPassed=passed, passRate=rate(passed, total),
-                status="pass" if total > 0 and passed == total else "fail")
+                status="pass" if total > 0 and 100 * passed >= min_pass_rate * total else "fail")
 
 
 def parse_holdout_pass_rates(raw_rates):
@@ -1235,89 +1267,134 @@ def parse_holdout_pass_rates(raw_rates):
     return aggregate, level_rates
 
 
-def sanitize_holdout_failure_categories(raw_failures):
-    if not isinstance(raw_failures, dict):
-        raise ValueError("Holdout failure_categories must be an object.")
+def sanitize_labels(raw_counts, labels, name):
+    """Add up the counts by label. A label outside the fixed set counts as "other"."""
+    if not isinstance(raw_counts, dict):
+        raise ValueError(f"Holdout {name} must be an object.")
     cleaned = Counter()
-    for raw_key, raw_count in raw_failures.items():
+    for raw_key, raw_count in raw_counts.items():
         if not isinstance(raw_key, str):
-            raise ValueError("Holdout failure category keys must be strings.")
-        bucket = raw_key if raw_key in HOLDOUT_FAILURE_CATEGORIES else "other"
-        cleaned[bucket] += count(raw_count)
+            raise ValueError(f"Holdout {name} keys must be strings.")
+        cleaned[raw_key if raw_key in labels else "other"] += count(raw_count)
     return dict(sorted(cleaned.items()))
 
 
-def merge_holdout(track, path, identity=(None, None, False)):
-    # Publish only numeric metrics and fixed public labels so no repo names or URLs can leak.
+@dataclass(frozen=True)
+class HoldoutResult:
+    """The public numbers of one holdout report: counts and fixed labels only."""
+
+    aggregate: dict
+    projects_total: int
+    level_rates: dict | None
+    failure_categories: dict | None
+    oracle_red_reasons: dict | None
+    categories: dict
+    failed: bool
+
+    def passes(self, gate):
+        eligible, passed = self.aggregate["reposTotal"], self.aggregate["reposPassed"]
+        return (not self.failed and self.projects_total >= gate.min_projects and eligible >= gate.min_eligible
+                and 100 * passed >= gate.min_pass_rate * eligible)
+
+
+def parse_holdout(report, gate):
+    """Read a holdout report for one gate. Raise ValueError when it is not valid."""
+    if not isinstance(report, dict):
+        raise ValueError("The holdout report must be an object.")
+    if report.get("suite") != gate.suite:
+        raise ValueError(f"The holdout report must be of the {gate.suite or 'schema 1'} suite.")
+    if "holdout" in report:
+        payload = report["holdout"]
+        if not isinstance(payload, dict):
+            raise ValueError("The holdout split must be an object.")
+    elif "dev" in report and not any(
+        key in report for key in ("pass_rates", "aggregate", "reposTotal", "repos_total")
+    ):
+        raise ValueError("The holdout report is missing the holdout split.")
+    else:
+        payload = report
+
+    level_rates = None
+    if "pass_rates" in payload:
+        aggregate, level_rates = parse_holdout_pass_rates(payload["pass_rates"])
+    else:
+        source = payload.get("aggregate", payload)
+        if not isinstance(source, dict):
+            raise ValueError("Holdout aggregate counts must be an object.")
+        aggregate = holdout_counts(source)
+
+    failure_categories = None
+    raw_failures = payload.get("failure_categories", report.get("failure_categories"))
+    if raw_failures is not None:
+        failure_categories = sanitize_labels(raw_failures, HOLDOUT_FAILURE_CATEGORIES, "failure_categories")
+    oracle_red_reasons = None
+    if "oracle_red_reasons" in payload:
+        oracle_red_reasons = sanitize_labels(payload["oracle_red_reasons"], HOLDOUT_ORACLE_RED_REASONS,
+                                             "oracle_red_reasons")
+
+    if "projects_total" in payload:
+        projects_total = count(payload["projects_total"])
+    elif failure_categories is not None:
+        projects_total = aggregate["reposPassed"] + sum(failure_categories.values())
+    else:
+        projects_total = aggregate["reposTotal"]
+    if projects_total < aggregate["reposTotal"]:
+        raise ValueError("The holdout report has more eligible repositories than repositories.")
+
+    raw_categories = payload.get("categories", report.get("categories", []))
+    if isinstance(raw_categories, list):
+        categories = {
+            row["category"]: row for row in raw_categories
+            if isinstance(row, dict) and isinstance(row.get("category"), str)
+        }
+    elif isinstance(raw_categories, dict):
+        categories = raw_categories
+    else:
+        raise ValueError("Holdout categories must be an array or object.")
+    categories = {label: holdout_counts(row, gate.min_pass_rate)
+                  for label, row in categories.items() if label in HOLDOUT_CATEGORIES}
+
+    failed = payload.get("status", report.get("status")) == "fail" or report.get("sealed") is False
+    return HoldoutResult(aggregate, projects_total, level_rates, failure_categories, oracle_red_reasons,
+                         categories, failed)
+
+
+def holdout_track(tracks, name):
+    """Return a holdout track. Add the optional v2 track as pending when the base lacks it."""
+    if name == "unseenHoldoutV2":
+        tracks.setdefault(name, {"label": HOLDOUT_V2_LABEL, "sealed": True, "status": "pending",
+                                 "categories": [{"category": label, **PENDING_HOLDOUT_ROW}
+                                                for label in HOLDOUT_CATEGORIES]})
+    return tracks[name]
+
+
+def merge_holdout(tracks, name, path, identity=(None, None, False)):
+    gate = HOLDOUT_GATES[name]
     report = read_report(path, identity)
     try:
-        if not isinstance(report, dict):
-            raise ValueError("The holdout report must be an object.")
-        if "holdout" in report:
-            payload = report["holdout"]
-            if not isinstance(payload, dict):
-                raise ValueError("The holdout split must be an object.")
-        elif "dev" in report and not any(
-            key in report for key in ("pass_rates", "aggregate", "reposTotal", "repos_total")
-        ):
-            raise ValueError("The holdout report is missing the holdout split.")
-        else:
-            payload = report
-
-        level_rates = None
-        if "pass_rates" in payload:
-            aggregate, level_rates = parse_holdout_pass_rates(payload["pass_rates"])
-        else:
-            source = payload.get("aggregate", payload)
-            if not isinstance(source, dict):
-                raise ValueError("Holdout aggregate counts must be an object.")
-            aggregate = holdout_counts(source)
-
-        failure_categories = None
-        raw_failures = payload.get("failure_categories", report.get("failure_categories"))
-        if raw_failures is not None:
-            failure_categories = sanitize_holdout_failure_categories(raw_failures)
-
-        raw_categories = payload.get("categories", report.get("categories", []))
-        if isinstance(raw_categories, list):
-            categories = {
-                row["category"]: row for row in raw_categories
-                if isinstance(row, dict) and isinstance(row.get("category"), str)
-            }
-        elif isinstance(raw_categories, dict):
-            categories = raw_categories
-        else:
-            raise ValueError("Holdout categories must be an array or object.")
-
-        for row in track["categories"]:
-            if row["category"] in categories:
-                row.update(holdout_counts(categories[row["category"]]))
-
-        if level_rates is not None:
-            track["levelPassRates"] = level_rates
-        else:
-            track.pop("levelPassRates", None)
-        if failure_categories is not None:
-            track["failureCategories"] = failure_categories
-        else:
-            track.pop("failureCategories", None)
-
-        if (aggregate["reposTotal"] >= HOLDOUT_MIN_REPOS
-                and 100 * aggregate["reposPassed"] >= HOLDOUT_MIN_PASS_RATE * aggregate["reposTotal"]):
-            aggregate["status"] = "pass"
-        if payload.get("status", report.get("status")) == "fail" or report.get("sealed") is False:
-            aggregate["status"] = "fail"
-        track.update(
-            aggregate,
-            sealed=True,
-            policy=(
-                "Blind holdout corpus. Holdout entries are never inspected during development, "
-                "and dashboard reports and receipts publish only aggregate pass rates and failure category counts."
-            ),
-            note="Repository counts from the blind holdout report.",
-        )
-    except (AttributeError, KeyError, OSError, TypeError, ValueError) as error:
+        result = parse_holdout(report, gate)
+    except (AttributeError, KeyError, OSError, TypeError, ValueError):
         raise ValueError("The holdout report must contain valid aggregate and category counts.") from None
+    track = holdout_track(tracks, name)
+    for row in track["categories"]:
+        row.update(result.categories.get(row["category"], PENDING_HOLDOUT_ROW))
+    for key, value in (("levelPassRates", result.level_rates), ("failureCategories", result.failure_categories),
+                       ("oracleRedReasons", result.oracle_red_reasons)):
+        if value is None:
+            track.pop(key, None)
+        else:
+            track[key] = value
+    track.update(
+        result.aggregate,
+        status="pass" if result.passes(gate) else "fail",
+        projectsTotal=result.projects_total,
+        sealed=True,
+        policy=(
+            "Blind holdout corpus. Holdout entries are never inspected during development, "
+            "and dashboard reports and receipts publish only aggregate pass rates and failure category counts."
+        ),
+        note="Repository counts from the blind holdout report.",
+    )
 
 
 def score_vcpkg_shard(path, expected):
@@ -1441,6 +1518,8 @@ def main(argv=None):
         parser.add_argument(f"--{name}", type=Path)
     parser.add_argument("--giants-benchmark", "--giants-bench", dest="giants_bench", type=Path)
     parser.add_argument("--unseen-holdout", "--holdout", dest="unseen_holdout", type=Path)
+    parser.add_argument("--unseen-holdout-v2", type=Path,
+                        help="Merged unseen_eval.py JSON of the holdout-v2 manifest. Adds the unseenHoldoutV2 track.")
     parser.add_argument("--peer-benchmarks", type=Path,
                         help="Optional bench_alternatives.py JSON report for the peer tool comparison.")
     parser.add_argument("--differential-fuzz", type=Path, action="append", default=[])
@@ -1478,7 +1557,9 @@ def main(argv=None):
         if args.large_projects_dir:
             merge_large_projects(tracks["bossFight"], args.large_projects_dir, identity)
         if args.unseen_holdout:
-            merge_holdout(tracks["unseenHoldout"], args.unseen_holdout, identity)
+            merge_holdout(tracks, "unseenHoldout", args.unseen_holdout, identity)
+        if args.unseen_holdout_v2:
+            merge_holdout(tracks, "unseenHoldoutV2", args.unseen_holdout_v2, identity)
         if args.fuzz_dir:
             merge_fuzz(section, args.fuzz_dir, identity)
         if args.differential_fuzz:

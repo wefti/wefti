@@ -197,80 +197,8 @@
             }
           }
         },
-        "unseenHoldout": {
-          "type": "object",
-          "description": "Aggregate metrics only. Repository names must never appear in this section.",
-          "required": [
-            "label",
-            "sealed",
-            "status",
-            "reposTotal",
-            "reposPassed",
-            "passRate",
-            "policy",
-            "categories"
-          ],
-          "properties": {
-            "label": { "type": "string" },
-            "sealed": { "type": "boolean", "const": true },
-            "status": { "$ref": "#/$defs/status" },
-            "reposTotal": { "type": "integer", "minimum": 1 },
-            "reposPassed": { "type": ["integer", "null"], "minimum": 0 },
-            "passRate": { "$ref": "#/$defs/rate" },
-            "policy": { "type": "string" },
-            "note": { "type": "string" },
-            "levelPassRates": {
-              "type": "object",
-              "description": "Optional per-level (L1-L4) aggregate pass rates from unseen_eval.py.",
-              "additionalProperties": false,
-              "properties": {
-                "L1": { "$ref": "#/$defs/holdoutLevelRate" },
-                "L2": { "$ref": "#/$defs/holdoutLevelRate" },
-                "L3": { "$ref": "#/$defs/holdoutLevelRate" },
-                "L4": { "$ref": "#/$defs/holdoutLevelRate" }
-              }
-            },
-            "failureCategories": {
-              "type": "object",
-              "description": "Optional sanitized failure category counts from unseen_eval.py (fixed public buckets only).",
-              "additionalProperties": false,
-              "properties": {
-                "build": { "type": "integer", "minimum": 0 },
-                "clone-timeout": { "type": "integer", "minimum": 0 },
-                "configure": { "type": "integer", "minimum": 0 },
-                "crash": { "type": "integer", "minimum": 0 },
-                "ctest": { "type": "integer", "minimum": 0 },
-                "evaluation": { "type": "integer", "minimum": 0 },
-                "find-module": { "type": "integer", "minimum": 0 },
-                "generator": { "type": "integer", "minimum": 0 },
-                "genex": { "type": "integer", "minimum": 0 },
-                "install": { "type": "integer", "minimum": 0 },
-                "oracle-red": { "type": "integer", "minimum": 0 },
-                "oracle-unstable": { "type": "integer", "minimum": 0 },
-                "other": { "type": "integer", "minimum": 0 },
-                "policy": { "type": "integer", "minimum": 0 },
-                "source": { "type": "integer", "minimum": 0 },
-                "timeout": { "type": "integer", "minimum": 0 },
-                "unknown-command": { "type": "integer", "minimum": 0 }
-              }
-            },
-            "categories": {
-              "type": "array",
-              "items": {
-                "type": "object",
-                "additionalProperties": false,
-                "required": ["category", "reposTotal", "reposPassed", "passRate", "status"],
-                "properties": {
-                  "category": { "type": "string" },
-                  "reposTotal": { "type": ["integer", "null"], "minimum": 0 },
-                  "reposPassed": { "type": ["integer", "null"], "minimum": 0 },
-                  "passRate": { "$ref": "#/$defs/rate" },
-                  "status": { "$ref": "#/$defs/status" }
-                }
-              }
-            }
-          }
-        },
+        "unseenHoldout": { "$ref": "#/$defs/holdoutTrack" },
+        "unseenHoldoutV2": { "$ref": "#/$defs/holdoutTrack" },
         "vcpkgMatrix": {
           "type": "object",
           "required": [
@@ -409,6 +337,111 @@
         "passed": { "type": "integer", "minimum": 0 },
         "eligible": { "type": "integer", "minimum": 0 },
         "passRate": { "$ref": "#/$defs/rate" }
+      }
+    },
+    "holdoutTrack": {
+      "type": "object",
+      "description": "Aggregate metrics only. Repository names must never appear in this section.",
+      "required": [
+        "label",
+        "sealed",
+        "status",
+        "reposTotal",
+        "reposPassed",
+        "passRate",
+        "policy",
+        "categories"
+      ],
+      "properties": {
+        "label": { "type": "string" },
+        "sealed": { "type": "boolean", "const": true },
+        "status": { "$ref": "#/$defs/status" },
+        "projectsTotal": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Repositories in the evaluated manifest. reposTotal counts the eligible repositories."
+        },
+        "reposTotal": { "type": "integer", "minimum": 1 },
+        "reposPassed": { "type": ["integer", "null"], "minimum": 0 },
+        "passRate": { "$ref": "#/$defs/rate" },
+        "policy": { "type": "string" },
+        "note": { "type": "string" },
+        "levelPassRates": {
+          "type": "object",
+          "description": "Optional per-level (L1-L4) aggregate pass rates from unseen_eval.py.",
+          "additionalProperties": false,
+          "properties": {
+            "L1": { "$ref": "#/$defs/holdoutLevelRate" },
+            "L2": { "$ref": "#/$defs/holdoutLevelRate" },
+            "L3": { "$ref": "#/$defs/holdoutLevelRate" },
+            "L4": { "$ref": "#/$defs/holdoutLevelRate" }
+          }
+        },
+        "failureCategories": {
+          "type": "object",
+          "description": "Optional sanitized failure category counts from unseen_eval.py (fixed public buckets only).",
+          "additionalProperties": false,
+          "properties": {
+            "build": { "type": "integer", "minimum": 0 },
+            "clone-timeout": { "type": "integer", "minimum": 0 },
+            "configure": { "type": "integer", "minimum": 0 },
+            "crash": { "type": "integer", "minimum": 0 },
+            "ctest": { "type": "integer", "minimum": 0 },
+            "evaluation": { "type": "integer", "minimum": 0 },
+            "find-module": { "type": "integer", "minimum": 0 },
+            "generator": { "type": "integer", "minimum": 0 },
+            "genex": { "type": "integer", "minimum": 0 },
+            "install": { "type": "integer", "minimum": 0 },
+            "oracle-red": { "type": "integer", "minimum": 0 },
+            "oracle-timeout": { "type": "integer", "minimum": 0 },
+            "oracle-unstable": { "type": "integer", "minimum": 0 },
+            "other": { "type": "integer", "minimum": 0 },
+            "policy": { "type": "integer", "minimum": 0 },
+            "source": { "type": "integer", "minimum": 0 },
+            "timeout": { "type": "integer", "minimum": 0 },
+            "unknown-command": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "oracleRedReasons": {
+          "type": "object",
+          "description": "Optional oracle failure counts by fixed public label from schema 2 unseen_eval.py reports.",
+          "additionalProperties": false,
+          "properties": {
+            "cmake-minimum-removed": { "type": "integer", "minimum": 0 },
+            "configure-error": { "type": "integer", "minimum": 0 },
+            "crash": { "type": "integer", "minimum": 0 },
+            "dry-run": { "type": "integer", "minimum": 0 },
+            "missing-compiler": { "type": "integer", "minimum": 0 },
+            "missing-package": { "type": "integer", "minimum": 0 },
+            "missing-source": { "type": "integer", "minimum": 0 },
+            "other": { "type": "integer", "minimum": 0 }
+          }
+        },
+        "categories": {
+          "type": "array",
+          "items": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["category", "reposTotal", "reposPassed", "passRate", "status"],
+            "properties": {
+              "category": {
+                "type": "string",
+                "enum": [
+                  "Core C/C++ Libraries",
+                  "Networking, Crypto, and IPC",
+                  "Graphics, Audio, and Media",
+                  "Data, Math, and Compression",
+                  "Systems, Tooling, and Embedded",
+                  "Multi-Language and Frameworks"
+                ]
+              },
+              "reposTotal": { "type": ["integer", "null"], "minimum": 0 },
+              "reposPassed": { "type": ["integer", "null"], "minimum": 0 },
+              "passRate": { "$ref": "#/$defs/rate" },
+              "status": { "$ref": "#/$defs/status" }
+            }
+          }
+        }
       }
     },
     "releaseReceipt": {

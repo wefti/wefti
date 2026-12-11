@@ -9,6 +9,12 @@ Use --scenario all to run all configure scenarios.
 Use --require-gates to enforce the acceptance thresholds.
 Use --leaf-edit compile-definition to make the leaf edit change the targets
 of the edited directory. The default edit sets an unused variable.
+
+The timed runs use the default settings of both tools. The warm probe-cache
+gate needs proof that the warm configure skipped compiler probes. A separate
+untimed run of each Wefti trial records that proof: it wraps the compilers to
+log their inputs and sets WEFTI_PROBE_JOBS=1 so that the probes run in a fixed
+order. The wrappers and the serial probes would slow a timed run.
 """
 
 from __future__ import annotations
@@ -36,13 +42,13 @@ import time
 import tomllib
 
 try:
-    from ._proc import kill_group
+    from ._proc import kill_group, warm_xcrun
     from .bench_eval import describe_hardware, host_hardware
     from .determinism import observe_compilers
     from .mutation_eval import API, REPLAY_RESULT, discover_leaves, replay_leaves
     from .oracle_prop_test import run_command
 except ImportError:
-    from _proc import kill_group
+    from _proc import kill_group, warm_xcrun
     from bench_eval import describe_hardware, host_hardware
     from determinism import observe_compilers
     from mutation_eval import API, REPLAY_RESULT, discover_leaves, replay_leaves
@@ -155,7 +161,9 @@ def trial_env(env, work):
     home, cache = work / "home", work / "xdg-cache"
     home.mkdir()
     cache.mkdir()
-    return {**env, "HOME": str(home), "XDG_CACHE_HOME": str(cache)}
+    env = {**env, "HOME": str(home), "XDG_CACHE_HOME": str(cache)}
+    warm_xcrun(env)
+    return env
 
 
 def measure(command, cwd, env, timeout):
@@ -427,7 +435,7 @@ def configure_runs(binary, project, work, generator, env, timeout, *, synthetic,
     env = with_store(trial_env(env, work), work / "store")
     unavailable = unavailable or {}
     log = None
-    if WARM_PROBE in cases and WARM_PROBE not in unavailable:
+    if WARM_PROBE in cases and WARM_PROBE not in unavailable and not timed:
         env = observe_compilers(work, {**env, "WEFTI_PROBE_JOBS": "1"}, intervals=False)
         log = Path(env["WEFTI_M6_PROBE_LOG"])
     trace = work / "leaf-trace.jsonl"
@@ -498,6 +506,9 @@ def configure_runs(binary, project, work, generator, env, timeout, *, synthetic,
             cold_inputs = compiler_inputs(log)
             if cxx_headers and cxx_probe_calls(cold_inputs) != CXX_COLD_CALLS:
                 sample.error = f"Unexpected cold compiler calls. Found {cxx_probe_calls(cold_inputs)}."
+        if (not sample.error and phase == WARM_PROBE and cxx_headers
+                and sample.cxx_outputs != results[COLD].cxx_outputs):
+            sample.error = "The header probe results differ from the cold configure."
         if not sample.error and log and phase == WARM_PROBE:
             warm_inputs = compiler_inputs(log)
             if sample.toolchain == results[COLD].toolchain:
@@ -506,8 +517,6 @@ def configure_runs(binary, project, work, generator, env, timeout, *, synthetic,
                 skipped = cxx_probe_calls(cold_inputs - warm_inputs)
                 if not skipped["include"] or not skipped["symbol"]:
                     sample.probe_hits = 0
-                if sample.cxx_outputs != results[COLD].cxx_outputs:
-                    sample.error = "The header probe results differ from the cold configure."
             if sample.probe_hits and not timed:
                 log.unlink(missing_ok=True)
                 shutil.rmtree(warm)
@@ -828,9 +837,12 @@ def markdown(report):
         "Warm probe and FetchContent runs use a fresh build directory and the same store. "
         "Both tools time the first edit after the cold configure. "
         "Both tools check the edited leaf and unchanged control in separate, untimed runs. "
-        "Both tools record compiler calls during probe timings. "
+        "Timed runs use the default settings of both tools. "
+        "A separate, untimed Wefti run of each trial records compiler calls with WEFTI_PROBE_JOBS=1 "
+        "to prove the warm probe-cache hits. "
         "The operating system keeps its file cache across runs.",
         "Each tool and trial uses a private home and XDG cache. "
+        "On macOS, an untimed xcrun call fills each new home before the timed runs. "
         "The environment sets CCACHE_DISABLE=1 and removes SCCACHE_* and CMAKE_*_COMPILER_LAUNCHER. "
         "Configure disables package registries.",
         "The warm fetch CMake timing is a fresh fetch with visible origins. "
@@ -980,6 +992,17 @@ def main():
                                                  timeout, synthetic=name == "synthetic", cases=cases,
                                                  leaf_pair=leaf_pair, unavailable=unavailable,
                                                  leaf_edit=args.leaf_edit, cxx_headers=cxx_headers)
+                        warm = samples.get(WARM_PROBE)
+                        if tool == "wefti" and warm and not (warm.error or warm.unavailable):
+                            verify = work / "verify-probe"
+                            verify.mkdir()
+                            evidence = configure_runs(
+                                binaries[tool], project, verify, generator, env, timeout,
+                                synthetic=name == "synthetic", cases=(COLD, WARM_PROBE), timed=False,
+                                cxx_headers=cxx_headers,
+                            )[WARM_PROBE]
+                            warm.error = evidence.error
+                            warm.probe_hits = evidence.probe_hits
                         if leaf_pair and not samples[INCREMENTAL_LEAF].error:
                             verify = work / "verify-leaf"
                             verify.mkdir()
@@ -1038,6 +1061,9 @@ def main():
                 "WEFTI_CACHE_DIR": "private per trial", "WEFTI_PROBE_CACHE_DIR": "private per trial",
                 "package_registry_flags": REGISTRY_FLAGS,
             },
+            "probe_evidence": "untimed Wefti run per trial with compiler wrappers and WEFTI_PROBE_JOBS=1; "
+                              "timed runs use default settings",
+            "xcrun": "warmed in each private HOME before timing" if platform.system() == "Darwin" else None,
             "projects": {name: {"source": name if name in ("synthetic", CXX_HEADERS) else str(source),
                                 "configure_args": configure_args}
                          for name, (source, configure_args) in projects.items()},

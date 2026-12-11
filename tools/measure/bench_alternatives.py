@@ -51,10 +51,10 @@ import sys
 import tempfile
 
 if __package__:
-    from ._proc import run_process
+    from ._proc import run_process, warm_xcrun
     from .bench_giants import ORACLE_RELATIVE, RSS_CONFIG, benchmark_env, checkout_roots, parse_rss_output
 else:
-    from _proc import run_process
+    from _proc import run_process, warm_xcrun
     from bench_giants import ORACLE_RELATIVE, RSS_CONFIG, benchmark_env, checkout_roots, parse_rss_output
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -576,6 +576,7 @@ def tool_environment(base: Mapping[str, str], state: Path, layout: Layout, tool_
         env[key] = str(path)
     if tool_id == "xmake":
         env["XMAKE_CONFIGDIR"] = str(layout.build / ".xmake-config")
+    warm_xcrun(env)
     return env
 
 

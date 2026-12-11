@@ -619,7 +619,7 @@ class AssembleReleaseReceiptsTests(unittest.TestCase):
                 self.assertTrue(marker.value, marker.key)
                 self.assertNotRegex(marker.value, stamper.PENDING_VALUE_RE)
                 resolved_keys.add(marker.key)
-        self.assertEqual(resolved_keys, stamper.EXPECTED_KEYS)
+        self.assertEqual(resolved_keys, stamper.EXPECTED_KEYS - stamper.OPTIONAL_KEYS)
 
     def test_distribution_rejects_a_disagreeing_size_receipt(self) -> None:
         distribution = {"release_commit": COMMIT, "binary_sha256": DIGEST, "binary_size_bytes": 123}

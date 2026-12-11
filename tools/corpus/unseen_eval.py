@@ -6,15 +6,24 @@ The evaluator runs upstream build code.
 
 L1 compares configure results. L2 compares Ninja dry runs. L3 compares the build,
 CTest results, and installed files.
+
+A schema 2 manifest (holdout v2) fixes the protocol: L1 and L2 with Ninja. It
+also separates an oracle timeout from an oracle failure, names each oracle
+failure with a fixed label, counts each public category, and records the tool
+environment. Run --shard K/M on several machines, then combine the shard
+reports with --merge.
 """
 
 import argparse
 from collections import Counter
 from contextlib import contextmanager
+from dataclasses import dataclass
 from functools import lru_cache
+from hashlib import sha256
 import json
 import os
 from pathlib import Path
+import platform
 import re
 import shutil
 import sys
@@ -23,6 +32,7 @@ import tomllib
 import xml.etree.ElementTree as ET
 
 from normalize import normalize_codemodel_abstract_target_ties
+from unseen_classify import CATEGORIES
 from unseen_pool import CORPUS
 from unseen_select import validate_pin
 
@@ -45,6 +55,22 @@ DIAGNOSTIC_CATEGORIES = {
     "find-module": r"could not find|find_package",
     "policy": r"\bCMP\d{4}\b",
 }
+PROTOCOL_V2 = "unseen-v2:L1+L2:Ninja"
+TIMEOUT = 120
+TIMEOUT_V2 = 300
+SUITES_V2 = ("dev-v2", "holdout-v2")
+TIERS = ("50-199", "200-999", "1000+")
+POLICY_MINIMUM = "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
+SUBMODULES = ["git", "submodule", "update", "--quiet", "--init", "--recursive", "--depth", "1"]
+ORACLE_RED_PATTERNS = (
+    ("cmake-minimum-removed", r"Compatibility with CMake < 3\.5 has been removed"),
+    ("missing-compiler", r"No CMAKE_\w+_COMPILER could be found|compiler identification is unknown"),
+    ("missing-package", r"Could not find a package configuration file|Could NOT find"),
+    ("missing-source", r"does not contain a CMakeLists\.txt|is not an existing directory|Cannot find source file"),
+    ("configure-error", r"CMake Error"),
+)
+ORACLE_RED_REASONS = (*(label for label, _ in ORACLE_RED_PATTERNS), "crash", "dry-run", "other")
+MIN_PUBLIC_CATEGORY_REPOS = 10
 # Limits for the difference samples in project records.
 SAMPLE_ENTRIES = 12
 SAMPLE_NINJA_EDGES = 8
@@ -165,8 +191,14 @@ def capture_l1(build, source, tool_paths, configure, generator="Ninja"):
     return artifacts, errors, normalize
 
 
+def git_environment():
+    """Return an environment in which Git reads no user configuration and asks for no password."""
+    return {**clean_environment(), "GIT_TERMINAL_PROMPT": "0",
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+
+
 def clone(project, source, timeout, env, log):
-    """Fetch one commit with no history and check out that exact tree."""
+    """Fetch one commit with no history and check out that exact tree and its submodules."""
     source.mkdir()
     for command in (
         ["git", "init", "--quiet"],
@@ -178,7 +210,21 @@ def clone(project, source, timeout, env, log):
         log.append(result)
         if not succeeded(result):
             return False
-    return result["stdout"].strip() == project["commit"] and (source / "CMakeLists.txt").is_file()
+    if result["stdout"].strip() != project["commit"] or not (source / "CMakeLists.txt").is_file():
+        return False
+    if project.get("submodules"):
+        log.append(run_command(SUBMODULES, source, timeout, env))
+        return succeeded(log[-1])
+    return True
+
+
+def restore_commands(commit, submodules):
+    """Return the Git commands that undo every write of a configure to the source tree."""
+    commands = [["git", "reset", "--quiet", "--hard", commit], ["git", "clean", "-ffdxq"]]
+    if submodules:
+        foreach = ["git", "submodule", "foreach", "--quiet", "--recursive"]
+        commands += [[*foreach, "git", "reset", "--quiet", "--hard"], [*foreach, "git", "clean", "-ffdxq"]]
+    return commands
 
 
 def classify(result, default, diagnostics=True):
@@ -202,14 +248,14 @@ def run_lane_command(command, cwd, timeout, env):
     return run_command(argv, cwd, timeout, env)
 
 
-def configure_lane(run, args, env, tool_paths, log):
+def configure_lane(run, args, env, tool_paths, log, extra=()):
     source, build = run / "src", run / "build"
     (run / "home").mkdir()
     query = build / ".cmake/api/v1/query"
     query.mkdir(parents=True)
     (query / "codemodel-v2").touch()
-    platform = ["-A", args.arch] if args.arch else []
-    configure = run_lane_command(["cmake", "-S", source, "-B", build, "-G", args.generator, *platform],
+    target = ["-A", args.arch] if args.arch else []
+    configure = run_lane_command(["cmake", "-S", source, "-B", build, "-G", args.generator, *target, *extra],
                                  run, args.timeout, env)
     log["L1"] = configure
     if not succeeded(configure):
@@ -230,7 +276,7 @@ def at_run_path(lane, run):
         run.rename(lane)
 
 
-def oracle_unstable(run, spent, commit, differences, oracle, candidate, args, env, tool_paths, git_env, log):
+def oracle_unstable(run, spent, project, differences, oracle, candidate, args, env, tool_paths, git_env, log):
     """Check whether the oracle also changes every artifact (and cache key) that differs.
 
     Configure the oracle again at the same path with a clean source tree. The
@@ -239,13 +285,13 @@ def oracle_unstable(run, spent, commit, differences, oracle, candidate, args, en
     run.rename(spent)
     run.mkdir()
     (spent / "src").rename(run / "src")
-    for command in (["git", "reset", "--quiet", "--hard", commit], ["git", "clean", "-ffdxq"]):
+    for command in restore_commands(project["commit"], project.get("submodules")):
         restored = run_command(command, run / "src", args.timeout, git_env)
         log["clone"].append(restored)
         if not succeeded(restored):
             return False
     repeat_log = {}
-    repeat, errors, _ = configure_lane(run, args, env, tool_paths, repeat_log)
+    repeat, errors, _ = configure_lane(run, args, env, tool_paths, repeat_log, project.get("configure_args", ()))
     log["oracle"]["L1_repeat"] = repeat_log["L1"]
     if repeat is None or errors:
         return False
@@ -441,16 +487,37 @@ def install_sample(oracle, wefti):
     return mapping_sample(before, after, "path")
 
 
+def oracle_red_reason(command, level):
+    """Name an oracle failure with a fixed public label. Never copy its text."""
+    if command["returncode"] < 0:
+        return "crash"
+    if level == "L2":
+        return "dry-run"
+    return next((label for label, pattern in ORACLE_RED_PATTERNS
+                 if re.search(pattern, command["stderr"])), "other")
+
+
+def oracle_failed(result, level, command, args):
+    """Record an oracle failure at one level and return the result."""
+    label = "oracle-timeout" if args.schema_version >= 2 and command["error"] else "oracle-red"
+    result["levels"][level] = result["failure_category"] = label
+    if args.schema_version >= 2 and label == "oracle-red":
+        result["oracle_red_reason"] = oracle_red_reason(command, level)
+    return result
+
+
 def evaluate(project, root, args, envs, tool_paths):
     # Samples contain project content. A sealed holdout record must not have them.
     details = project["split"] == "dev" or args.show_holdout_details
     result ={"name": project["name"], "split": project["split"], "levels": {},
               "commands": {"clone": [], "oracle": {}, "wefti": {}}}
+    if args.schema_version >= 2:
+        result["category"] = project["category"]
     levels, log = result["levels"], result["commands"]
+    extra = project.get("configure_args", ())
     seed = root / "checkout"
-    clone_env = {**clean_environment(), "GIT_TERMINAL_PROMPT": "0",
-                 "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
-    if not clone(project, seed, args.clone_timeout, clone_env, log["clone"]):
+    clone_env = git_environment()
+    if not clone(project, seed, project.get("clone_timeout", args.clone_timeout), clone_env, log["clone"]):
         last = log["clone"][-1]
         # Git messages are not CMake diagnostics.
         result["failure_category"] = ("clone-timeout" if last["error"]
@@ -465,12 +532,10 @@ def evaluate(project, root, args, envs, tool_paths):
                              for env in envs]
     shutil.copytree(seed, run / "src", symlinks=True)
     oracle, oracle_errors, oracle_norm = configure_lane(
-        run, args, oracle_env, tool_paths[0], log["oracle"]
+        run, args, oracle_env, tool_paths[0], log["oracle"], extra
     )
     if oracle is None:
-        levels["L1"] = "oracle-red"
-        result["failure_category"] = "oracle-red"
-        return result
+        return oracle_failed(result, "L1", log["oracle"]["L1"], args)
     if oracle_errors:
         levels["L1"] = "unavailable"
         result["failure_category"] = "evaluation"
@@ -479,7 +544,7 @@ def evaluate(project, root, args, envs, tool_paths):
     run.mkdir()
     seed.rename(run / "src")
     candidate, candidate_errors, candidate_norm = configure_lane(
-        run, args, wefti_env, tool_paths[1], log["wefti"]
+        run, args, wefti_env, tool_paths[1], log["wefti"], extra
     )
     result["configure_usable"] = candidate is not None and not candidate_errors
     if candidate is None:
@@ -491,7 +556,7 @@ def evaluate(project, root, args, envs, tool_paths):
         levels["L1"] = "fail"
         result["l1_differences"] = differences
         if (not candidate_errors and REPEAT_ARTIFACTS & set(differences)
-                and oracle_unstable(run, wefti_dir, project["commit"], differences, oracle, candidate, args,
+                and oracle_unstable(run, wefti_dir, project, differences, oracle, candidate, args,
                                     oracle_env, tool_paths[0], clone_env, log)):
             levels["L1"] = result["failure_category"] = "oracle-unstable"
             return result
@@ -513,8 +578,7 @@ def evaluate(project, root, args, envs, tool_paths):
         with at_run_path(oracle_dir, run):
             reference = log["oracle"]["L2"] = run_lane_command(command, run, args.timeout, oracle_env)
         if not succeeded(reference):
-            levels["L2"] = result["failure_category"] = "oracle-red"
-            return result
+            return oracle_failed(result, "L2", reference, args)
         with at_run_path(wefti_dir, run):
             dry_run = log["wefti"]["L2"] = run_lane_command(command, run, args.timeout, wefti_env)
         if (not succeeded(dry_run)
@@ -550,25 +614,22 @@ def evaluate(project, root, args, envs, tool_paths):
     return result
 
 
-def setup_paths(root, args):
-    stage = args.stage.absolute()
-    if not (stage / f"cmake{EXE_SUFFIX}").is_file():
-        stage /= "bin"
-    oracle = executable(args.oracle)
-    tool_paths = [
-        {name: executable(oracle if name == "cmake" else oracle.with_name(name + EXE_SUFFIX))
-         for name in TOOLS},
-        {name: executable(stage / (name + EXE_SUFFIX)) for name in TOOLS},
-    ]
-    if tool_paths[0]["cmake"].resolve() == tool_paths[1]["cmake"].resolve():
-        raise ValueError("The oracle and stage must use different executables.")
+def oracle_tools(oracle):
+    """Return the oracle cmake and the ctest and cpack beside it."""
+    oracle = executable(oracle)
+    return {name: executable(oracle if name == "cmake" else oracle.with_name(name + EXE_SUFFIX))
+            for name in TOOLS}
+
+
+def lane_environments(root, lanes, timeout):
+    """Put the tools of each (lane, tools) pair first on a clean PATH. Return one environment per lane."""
     env = clean_environment()
     # Do not expose Cargo or rustc from the host PATH during project evaluation.
     path = os.pathsep.join(entry for entry in env["PATH"].split(os.pathsep) if entry
                            and not any(shutil.which(tool, path=entry) for tool in ("cargo", "rustc")))
     support = support_path(root, path)
     envs = []
-    for lane, tools in zip(("oracle", "wefti"), tool_paths):
+    for lane, tools in lanes:
         if os.name == "nt":
             # Links need extra rights on Windows. Use the installation directory.
             bin_dir = tools["cmake"].parent
@@ -579,12 +640,41 @@ def setup_paths(root, args):
                 (bin_dir / name).symlink_to(path)
         lane_env = {**env, "PATH": os.pathsep.join(map(str, [bin_dir, *support])),
                     "NINJA_STATUS": "[%f/%t] "}
-        verify_path(bin_dir, root, args.timeout, lane_env)
+        verify_path(bin_dir, root, timeout, lane_env)
         envs.append(lane_env)
         tools.update({name: bin_dir / (name + EXE_SUFFIX) for name in TOOLS})
+    return envs
+
+
+def setup_paths(root, args):
+    stage = args.stage.absolute()
+    if not (stage / f"cmake{EXE_SUFFIX}").is_file():
+        stage /= "bin"
+    tool_paths = [oracle_tools(args.oracle), {name: executable(stage / (name + EXE_SUFFIX)) for name in TOOLS}]
+    if tool_paths[0]["cmake"].resolve() == tool_paths[1]["cmake"].resolve():
+        raise ValueError("The oracle and stage must use different executables.")
+    envs = lane_environments(root, zip(("oracle", "wefti"), tool_paths), args.timeout)
     if args.generator == "Ninja" and not shutil.which("ninja", path=envs[0]["PATH"]):
         raise ValueError("Ninja is required on PATH.")
     return envs, tool_paths
+
+
+def environment_fingerprint(env, cwd):
+    """Name the tools that decide a configure result. The digest covers every field."""
+    def first_line(*command):
+        try:
+            result = run_lane_command(list(command), cwd, 60, env)
+        except OSError:
+            return None
+        lines = result["stdout"].splitlines() if succeeded(result) else []
+        return lines[0].strip() if lines else None
+
+    fields = {"system": platform.system(), "machine": platform.machine(),
+              "cmake": first_line("cmake", "--version"), "ninja": first_line("ninja", "--version"),
+              "cc": first_line("cc", "--version"), "cxx": first_line("c++", "--version")}
+    if fields["system"] == "Darwin":
+        fields["sdk"] = first_line("xcrun", "--show-sdk-version")
+    return {**fields, "sha256": sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest()}
 
 
 def shard(value):
@@ -594,9 +684,33 @@ def shard(value):
     raise argparse.ArgumentTypeError("Use a one-based shard K/M with 1 <= K <= M.")
 
 
-def select_projects(args):
-    with args.manifest.open("rb") as file:
-        projects = tomllib.load(file)["project"]
+@dataclass(frozen=True)
+class Manifest:
+    """The projects of an unseen manifest. Schema 2 adds the suite and its frozen inputs."""
+
+    projects: list
+    schema_version: int = 1
+    suite: str | None = None
+    protocol: str | None = None
+    pool_sha256: str | None = None
+    environment_sha256: str | None = None
+
+
+def check_v2_project(project):
+    timeout = project.get("clone_timeout")
+    arguments = project.get("configure_args")
+    if (project.get("category") not in CATEGORIES or project.get("tier") not in TIERS
+            or not isinstance(project.get("submodules"), bool)
+            or not isinstance(arguments, list) or any(argument != POLICY_MINIMUM for argument in arguments)
+            or type(timeout) is not int or timeout <= 0):
+        raise ValueError("A schema 2 project has an invalid category, tier, submodules, "
+                         "configure_args, or clone_timeout value.")
+
+
+def load_manifest(path):
+    with path.open("rb") as file:
+        data = tomllib.load(file)
+    schema_version, projects = data.get("schema_version", 1), data["project"]
     names = set()
     for project in projects:
         validate_pin(project["name"], project["url"], project["commit"])
@@ -604,15 +718,56 @@ def select_projects(args):
         if key in names or project["split"] not in {"dev", "holdout"}:
             raise ValueError("The manifest contains a duplicate repository or an invalid split.")
         names.add(key)
-    selected = [project for project in projects
+        if schema_version == 2:
+            check_v2_project(project)
+    if schema_version == 1:
+        return Manifest(projects)
+    digests = [data.get(key) for key in ("pool_sha256", "environment_sha256")]
+    if (schema_version != 2 or data.get("suite") not in SUITES_V2 or data.get("protocol") != PROTOCOL_V2
+            or not all(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) for digest in digests)):
+        raise ValueError("The manifest has an unsupported schema, suite, protocol, or digest.")
+    return Manifest(projects, 2, data["suite"], data["protocol"], *digests)
+
+
+def select_projects(args, manifest=None):
+    manifest = manifest or load_manifest(args.manifest)
+    selected = [project for project in manifest.projects
                 if args.split == "all" or args.split == project["split"]]
     index, count = args.shard
     return selected[index - 1::count][:args.limit]
 
 
-def summary(results, level):
+def public_record(result, schema_version):
+    """Keep the fields that name no repository and quote no project text."""
+    keys = ("levels", "failure_category", "configure_usable")
+    if schema_version >= 2:
+        keys += ("category", "oracle_red_reason")
+    return {key: result[key] for key in keys if key in result}
+
+
+def verdict(result, rungs):
+    """Return pass or fail for an oracle-green project, or None for an ineligible one."""
+    states = [result["levels"].get(rung) for rung in rungs]
+    if "fail" in states:
+        return "fail"
+    return "pass" if all(state == "pass" for state in states) else None
+
+
+def category_rows(results, rungs):
+    """Count each public category. Leave out a category with too few eligible projects."""
+    rows = []
+    for category in CATEGORIES:
+        verdicts = Counter(verdict(result, rungs) for result in results if result.get("category") == category)
+        eligible = verdicts["pass"] + verdicts["fail"]
+        if eligible >= MIN_PUBLIC_CATEGORY_REPOS:
+            rows.append({"category": category, "reposTotal": eligible, "reposPassed": verdicts["pass"]})
+    return rows
+
+
+def summary(results, level, schema_version=1):
+    rungs = LEVELS[:LEVELS.index(level) + 1]
     rates = {}
-    for rung in LEVELS[:LEVELS.index(level) + 1]:
+    for rung in rungs:
         counts = Counter(result["levels"].get(rung) for result in results)
         passed, eligible = counts["pass"], counts["pass"] + counts["fail"]
         rates[rung] = {"passed": passed, "eligible": eligible,
@@ -622,8 +777,55 @@ def summary(results, level):
     usable = [result["configure_usable"] for result in results if "configure_usable" in result]
     usability = {"passed": sum(usable), "eligible": len(usable),
                  "rate": sum(usable) / len(usable) if usable else None}
-    return {"configure_usability": usability, "pass_rates": rates,
+    data = {"configure_usability": usability, "pass_rates": rates,
             "failure_categories": dict(sorted(histogram.items()))}
+    if schema_version >= 2:
+        reasons = Counter(result["oracle_red_reason"] for result in results if "oracle_red_reason" in result)
+        data.update(projects_total=len(results), oracle_red_reasons=dict(sorted(reasons.items())),
+                    categories=category_rows(results, rungs))
+    return data
+
+
+def build_report(rows, level, manifest, environment=None, shard_index=(1, 1), details=False):
+    """Summarize each split. Keep project details for the dev split, or for all with details."""
+    report = {}
+    if manifest.schema_version >= 2:
+        report.update(schema_version=2, suite=manifest.suite, protocol=manifest.protocol,
+                      pool_sha256=manifest.pool_sha256, environment=environment)
+        if shard_index[1] > 1:
+            report["shard"] = "{}/{}".format(*shard_index)
+    for split, results in rows.items():
+        report[split] = summary(results, level, manifest.schema_version)
+        if split == "dev" or details:
+            report[split]["projects"] = results
+        if "shard" in report:
+            report[split]["records"] = [public_record(result, 2) for result in results]
+    return report
+
+
+def merge_reports(paths):
+    """Combine the shard reports of one schema 2 run. Return the manifest data, rows, and environment."""
+    reports = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
+    first = reports[0]
+    same = ("schema_version", "suite", "protocol", "pool_sha256")
+    if any(report.get("schema_version") != 2 or "shard" not in report for report in reports):
+        raise ValueError("--merge reads only schema 2 shard reports.")
+    if any([report.get(key) for key in same] != [first.get(key) for key in same]
+           or report["environment"]["sha256"] != first["environment"]["sha256"] for report in reports):
+        raise ValueError("The shard reports come from different manifests or tool environments.")
+    try:
+        shards = sorted(shard(report["shard"]) for report in reports)
+    except argparse.ArgumentTypeError as error:
+        raise ValueError(str(error)) from None
+    if shards != [(index, shards[0][1]) for index in range(1, shards[0][1] + 1)]:
+        raise ValueError("The shard reports must cover shards 1 to M once each.")
+    rows = {}
+    for split in ("dev", "holdout"):
+        parts = [report[split] for report in reports if split in report]
+        if parts:
+            rows[split] = [row for part in parts for row in part.get("projects") or part["records"]]
+    manifest = Manifest([], 2, first["suite"], first["protocol"], first["pool_sha256"])
+    return manifest, rows, first["environment"]
 
 
 def percent(rate):
@@ -633,7 +835,16 @@ def percent(rate):
 def markdown(report):
     lines = ["# Unseen corpus results", "",
              "Pass rates use the projects that reached each level and passed the oracle check.", ""]
-    for split, data in report.items():
+    if "suite" in report:
+        environment = report["environment"]
+        lines.extend((f'Suite {report["suite"]}, protocol `{report["protocol"]}`. Tool environment '
+                      f'`{environment["sha256"][:12]}`'
+                      + ("" if environment.get("matches_manifest", True) else
+                         ", which differs from the qualification environment") + ".", ""))
+    for split in ("dev", "holdout"):
+        if split not in report:
+            continue
+        data = report[split]
         usability = data["configure_usability"]
         lines.extend((f"## {split}", "",
                       f'Configure usability: {usability["passed"]} of {usability["eligible"]} '
@@ -647,6 +858,15 @@ def markdown(report):
         lines.extend(f"- {category} ({count})" for category, count in data["failure_categories"].items())
         if not data["failure_categories"]:
             lines.append("None.")
+        if "categories" in data:
+            lines.extend(("", "### Oracle failure reasons", ""))
+            lines.extend(f"- {reason} ({count})" for reason, count in data["oracle_red_reasons"].items())
+            if not data["oracle_red_reasons"]:
+                lines.append("None.")
+            lines.extend(("", f"### Categories with at least {MIN_PUBLIC_CATEGORY_REPOS} eligible projects", "",
+                          "| Category | Passed | Eligible | Pass rate |", "| --- | ---: | ---: | ---: |"))
+            lines.extend(f'| {row["category"]} | {row["reposPassed"]} | {row["reposTotal"]} | '
+                         f'{percent(row["reposPassed"] / row["reposTotal"])} |' for row in data["categories"])
         if "projects" in data:
             lines.extend(("", "### Projects", ""))
             for result in data["projects"]:
@@ -662,22 +882,30 @@ def parse_args(argv=None):
     parser.add_argument("--split", choices=("dev", "holdout", "all"), default="dev")
     parser.add_argument("--limit", type=int, help="Limit the number of projects after sharding.")
     parser.add_argument("--shard", type=shard, default=(1, 1))
-    parser.add_argument("--stage", type=Path, required=True)
-    parser.add_argument("--oracle", type=Path, required=True)
+    parser.add_argument("--merge", type=Path, nargs="+", metavar="REPORT",
+                        help="Combine the JSON reports of all shards of one schema 2 run. Run nothing.")
+    parser.add_argument("--stage", type=Path)
+    parser.add_argument("--oracle", type=Path)
     parser.add_argument("--level", choices=LEVELS, default="L1")
     parser.add_argument("--generator", choices=GENERATORS, default="Ninja")
     parser.add_argument("--arch", help="Set the platform (-A) for a Visual Studio generator.")
     parser.add_argument("--config", default="Debug", help="Configuration for a multi-config generator.")
-    parser.add_argument("--timeout", type=int, default=120, help="Set the time limit per command in seconds.")
+    parser.add_argument("--timeout", type=int,
+                        help=f"Set the time limit per command in seconds. Default: {TIMEOUT}, or {TIMEOUT_V2} "
+                             "for a schema 2 manifest.")
     parser.add_argument("--clone-timeout", type=int,
                         help="Set the time limit per Git command. Default: max(--timeout, 240).")
     parser.add_argument("--out-json", type=Path, required=True)
     parser.add_argument("--out-md", type=Path, required=True)
     parser.add_argument("--show-holdout-details", action="store_true", help="Include holdout project details.")
+    parser.set_defaults(schema_version=1)
     args = parser.parse_args(argv)
+    if not args.merge and (args.stage is None or args.oracle is None):
+        parser.error("Specify --stage and --oracle, or --merge.")
     if args.clone_timeout is None:
-        args.clone_timeout = max(args.timeout, 240)
-    if min(args.timeout, args.clone_timeout) <= 0 or (args.limit is not None and args.limit <= 0):
+        args.clone_timeout = max(args.timeout or TIMEOUT, 240)
+    if ((args.timeout is not None and args.timeout <= 0) or args.clone_timeout <= 0
+            or (args.limit is not None and args.limit <= 0)):
         parser.error("Use positive values for --timeout, --clone-timeout, and --limit.")
     if args.arch and not args.generator.startswith("Visual Studio"):
         parser.error("Use --arch only with a Visual Studio generator.")
@@ -688,40 +916,56 @@ def parse_args(argv=None):
     return parser, args
 
 
-def main():
-    parser, args = parse_args()
-    results = {split: [] for split in ("dev", "holdout") if args.split in (split, "all")}
-    try:
-        projects = select_projects(args)
-        if not projects:
-            raise ValueError("The selection contains no projects.")
-        with tempfile.TemporaryDirectory(prefix="wefti-unseen-tools-", dir=SCRATCH) as directory:
-            envs, tool_paths = setup_paths(Path(directory).resolve(), args)
-            for project in projects:
-                split = project["split"]
-                details = split == "dev" or args.show_holdout_details
-                if details:
-                    print(f'Evaluate {project["name"]}.', flush=True)
-                with tempfile.TemporaryDirectory(prefix="wefti-unseen-project-", dir=SCRATCH) as work:
-                    try:
-                        result = evaluate(project, Path(work).resolve(), args, envs, tool_paths)
-                    except (OSError, KeyError, TypeError, ValueError) as error:
-                        result = {"name": project["name"], "levels": {},
-                                  "failure_category": "evaluation", "error": str(error)}
-                if not details:
-                    public = ("levels", "failure_category", "configure_usable")
-                    result = {key: result[key] for key in public if key in result}
-                results[split].append(result)
+def evaluate_manifest(args, manifest):
+    """Evaluate the selected projects. Return the rows of each split and the tool environment."""
+    args.schema_version = manifest.schema_version
+    if manifest.schema_version >= 2 and (args.level, args.generator) != ("L2", "Ninja"):
+        raise ValueError(f"The {PROTOCOL_V2} protocol requires --level L2 and the Ninja generator.")
+    if manifest.schema_version >= 2 and args.timeout not in (None, TIMEOUT_V2):
+        raise ValueError(f"The {PROTOCOL_V2} protocol uses --timeout {TIMEOUT_V2}.")
+    args.timeout = args.timeout or (TIMEOUT_V2 if manifest.schema_version >= 2 else TIMEOUT)
+    rows = {split: [] for split in ("dev", "holdout") if args.split in (split, "all")}
+    projects = select_projects(args, manifest)
+    if not projects:
+        raise ValueError("The selection contains no projects.")
+    environment = None
+    with tempfile.TemporaryDirectory(prefix="wefti-unseen-tools-", dir=SCRATCH) as directory:
+        envs, tool_paths = setup_paths(Path(directory).resolve(), args)
+        if manifest.schema_version >= 2:
+            environment = environment_fingerprint(envs[0], Path(directory))
+            environment["matches_manifest"] = environment["sha256"] == manifest.environment_sha256
+        for project in projects:
+            split = project["split"]
+            details = split == "dev" or args.show_holdout_details
+            if details:
+                print(f'Evaluate {project["name"]}.', flush=True)
+            with tempfile.TemporaryDirectory(prefix="wefti-unseen-project-", dir=SCRATCH) as work:
+                try:
+                    result = evaluate(project, Path(work).resolve(), args, envs, tool_paths)
+                except (OSError, KeyError, TypeError, ValueError) as error:
+                    result = {"name": project["name"], "levels": {},
+                              "failure_category": "evaluation", "error": str(error)}
+            rows[split].append(result if details else public_record(result, manifest.schema_version))
+    return rows, environment
 
-        report = {split: summary(rows, args.level) for split, rows in results.items()}
-        for split, rows in results.items():
-            if split == "dev" or args.show_holdout_details:
-                report[split]["projects"] = rows
+
+def main(argv=None):
+    parser, args = parse_args(argv)
+    try:
+        if args.merge:
+            manifest, rows, environment = merge_reports(args.merge)
+            level = "L2"
+        else:
+            manifest = load_manifest(args.manifest)
+            rows, environment = evaluate_manifest(args, manifest)
+            level = args.level
+        report = build_report(rows, level, manifest, environment,
+                              (1, 1) if args.merge else args.shard, args.show_holdout_details)
         write_json(args.out_json, report)
         args.out_md.parent.mkdir(parents=True, exist_ok=True)
         args.out_md.write_text(markdown(report), encoding="utf-8")
-        print(json.dumps({split: summary(rows, args.level) for split, rows in results.items()},
-                         sort_keys=True))
+        print(json.dumps({split: summary(results, level, manifest.schema_version)
+                          for split, results in rows.items()}, sort_keys=True))
     except (OSError, KeyError, TypeError, ValueError) as error:
         parser.exit(1, f"{error}\n")
 

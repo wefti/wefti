@@ -173,6 +173,13 @@ class RegistryTests(unittest.TestCase):
             self.assertTrue(Path(xmake["XMAKE_GLOBALDIR"]).is_relative_to(state))
             self.assertTrue(Path(xmake["XMAKE_CONFIGDIR"]).is_relative_to(layout.build))
 
+    def test_each_environment_warms_xcrun_in_its_private_home(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary, mock.patch.object(bench, "warm_xcrun") as warm:
+            layout = bench.Layout(Path(temporary) / "src", Path(temporary) / "build")
+            env = bench.tool_environment({"PATH": "/bin"}, Path(temporary) / "state", layout, "cmake", None)
+        warm.assert_called_once_with(env)
+        self.assertEqual(env["HOME"], str(Path(temporary) / "state/home"))
+
 
 class MeasurementTests(unittest.TestCase):
     def test_rss_parser_reads_bsd_and_gnu_time(self) -> None:

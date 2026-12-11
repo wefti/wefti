@@ -74,14 +74,14 @@ class StampMetricsTests(unittest.TestCase):
             code = stamper.main(list(args))
         return code, out.getvalue(), err.getvalue()
 
-    def test_worktree_markdown_markers_match_expected_25_keys(self):
+    def test_worktree_markdown_markers_match_the_expected_keys(self):
         readme_keys = {m.key for m in stamper.scan_markers(self.readme.read_text(encoding="utf-8"), "README.md")}
         writeup_keys = {
             m.key for m in stamper.scan_markers(self.writeup.read_text(encoding="utf-8"), "BUILD_WRITEUP.md")
         }
         self.assertEqual(len(readme_keys), 19)
         self.assertEqual(len(writeup_keys), 25)
-        self.assertEqual(readme_keys | writeup_keys, stamper.EXPECTED_KEYS)
+        self.assertEqual(readme_keys | writeup_keys, stamper.EXPECTED_KEYS - stamper.OPTIONAL_KEYS)
         self.assertTrue(readme_keys.issubset(writeup_keys))
 
         # Running --check against the current repo latest.json must verify all 25 stamped metrics.

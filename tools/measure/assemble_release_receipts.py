@@ -238,6 +238,14 @@ LANES: tuple[LaneSpec, ...] = (
         builder_flag="--ci-status-json",
     ),
     LaneSpec(
+        key="unseen_holdout_v2",
+        track="optional",
+        required=False,
+        canonical_name="unseen-holdout-v2.json",
+        candidates=("unseen-holdout-v2.json", "unseen_holdout_v2.json", "holdout-v2.json"),
+        builder_flag="--unseen-holdout-v2",
+    ),
+    LaneSpec(
         key="determinism",
         track="optional",
         required=False,

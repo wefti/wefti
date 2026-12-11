@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 from contextlib import redirect_stderr, redirect_stdout
+import hashlib
 import io
 import json
 import os
@@ -140,7 +141,7 @@ class UnseenEvalCaptureL1Test(unittest.TestCase):
 
 # One program acts as cmake, ctest, and ninja. A JSON plan per lane sets its behavior.
 FAKE_TOOL = r"""
-import json, os, sys
+import json, os, sys, time
 from pathlib import Path
 
 name, args = Path(sys.argv[0]).name, sys.argv[1:]
@@ -152,6 +153,9 @@ dirty = step == "configure" and Path(args[1], "generated.txt").exists()
 with calls.open("a") as stream:
     stream.write(json.dumps({"step": step, "args": args, "dirty": dirty}) + "\n")
 count = sum(json.loads(line)["step"] == step for line in calls.read_text().splitlines())
+time.sleep(plan.get(step + "_sleep", 0))
+if plan.get(step + "_signal"):
+    os.kill(os.getpid(), plan[step + "_signal"])
 
 
 def write(path, content):
@@ -163,6 +167,9 @@ if step == "configure":
     source, build = Path(args[1]), Path(args[3])
     write(source / "generated.txt", "in-source output")
     write(source / "CMakeLists.txt", "changed by configure")
+    if plan.get("policy_removed") and "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" not in args:
+        sys.stderr.write("Compatibility with CMake < 3.5 has been removed from CMake.\n")
+        sys.exit(1)
     sys.stderr.write(plan.get("stderr", ""))
     if plan.get("configure_exit"):
         sys.exit(plan["configure_exit"])
@@ -224,7 +231,7 @@ class UnseenEvalEvaluateTest(unittest.TestCase):
                         "commit": commit}
         self.runs = 0
 
-    def _evaluate(self, oracle: dict, wefti: dict, *options: str):
+    def _evaluate(self, oracle: dict, wefti: dict, *options: str, schema_version: int = 1):
         self.runs += 1
         root = self.root / f"run-{self.runs}"
         envs, tool_paths, plans = [], [], []
@@ -241,7 +248,10 @@ class UnseenEvalEvaluateTest(unittest.TestCase):
             tool_paths.append({name: bin_dir / name for name in ("cmake", "ctest", "cpack")})
         work = root / "work"
         work.mkdir()
-        result = unseen_eval.evaluate(self.project, work, _options(*options), envs, tool_paths)
+        args = _options(*options)
+        args.timeout = args.timeout or unseen_eval.TIMEOUT
+        args.schema_version = schema_version
+        result = unseen_eval.evaluate(self.project, work, args, envs, tool_paths)
         calls = []
         for plan_path in plans:
             record = Path(f"{plan_path}.calls")
@@ -423,6 +433,66 @@ class UnseenEvalEvaluateTest(unittest.TestCase):
                 self.assertEqual(result["levels"], {})
 
 
+    def _v2(self, oracle: dict, wefti: dict, **project):
+        self.project.update({"category": "Core C/C++ Libraries", "tier": "50-199", "submodules": False,
+                             "configure_args": [], "clone_timeout": 240, **project})
+        return self._evaluate(oracle, wefti, "--level", "L2", schema_version=2)
+
+    def test_schema_2_separates_an_oracle_timeout_from_an_oracle_failure(self) -> None:
+        self.project.update(category="Core C/C++ Libraries")
+        result, _, wefti = self._evaluate({"configure_sleep": 3}, {}, "--timeout", "1", schema_version=2)
+        self.assertEqual(result["levels"], {"L1": "oracle-timeout"}, result)
+        self.assertEqual(result["failure_category"], "oracle-timeout")
+        self.assertNotIn("oracle_red_reason", result)
+        self.assertEqual(wefti, [])
+        result, _, _ = self._evaluate({"configure_sleep": 3}, {}, "--timeout", "1")
+        self.assertEqual(result["levels"], {"L1": "oracle-red"})
+
+    def test_schema_2_names_each_oracle_failure_with_a_fixed_label(self) -> None:
+        cases = (
+            ({"configure_exit": 1, "stderr": "CMake Error at CMakeLists.txt:1 (cmake_minimum_required):\n"
+              "  Compatibility with CMake < 3.5 has been removed from CMake.\n"}, "L1", "cmake-minimum-removed"),
+            ({"configure_exit": 1, "stderr": "CMake Error: Could NOT find Boost\n"}, "L1", "missing-package"),
+            ({"configure_exit": 1, "stderr": "secret/project text\n"}, "L1", "other"),
+            ({"configure_signal": 6}, "L1", "crash"),
+            ({"dry_run_exit": 1}, "L2", "dry-run"),
+        )
+        for plan, level, reason in cases:
+            with self.subTest(reason=reason):
+                result, _, _ = self._v2(plan, {})
+                self.assertEqual(result["levels"][level], "oracle-red", result)
+                self.assertEqual(result["oracle_red_reason"], reason)
+                self.assertEqual(result["category"], "Core C/C++ Libraries")
+        result, _, _ = self._evaluate({"configure_exit": 1, "stderr": "CMake Error: x\n"}, {})
+        self.assertNotIn("oracle_red_reason", result)
+        self.assertNotIn("category", result)
+
+    def test_schema_2_passes_configure_args_to_both_lanes_and_runs_l2(self) -> None:
+        argument = unseen_eval.POLICY_MINIMUM
+        result, oracle, wefti = self._v2({}, {}, configure_args=[argument])
+        self.assertEqual(result["levels"], {"L1": "pass", "L2": "pass"}, result)
+        for calls in (oracle, wefti):
+            self.assertEqual(self._steps(calls), ["configure", "dry_run"])
+            self.assertEqual(calls[0]["args"][-1], argument)
+
+    def test_submodule_projects_clone_and_restore_their_submodules(self) -> None:
+        commands = []
+
+        def record(command, cwd, timeout, env):
+            commands.append(command)
+            return run_command(command, cwd, timeout, env)
+
+        run_command = unseen_eval.run_command
+        self.project.update(submodules=True, clone_timeout=99)
+        with mock.patch.object(unseen_eval, "run_command", record):
+            self.assertTrue(unseen_eval.clone(self.project, self.root / "checkout", 30, os.environ.copy(), []))
+        self.assertEqual(commands[-1], unseen_eval.SUBMODULES)
+        restore = unseen_eval.restore_commands("c" * 40, True)
+        self.assertEqual([command[1:3] for command in restore],
+                         [["reset", "--quiet"], ["clean", "-ffdxq"], ["submodule", "foreach"],
+                          ["submodule", "foreach"]])
+        self.assertEqual(unseen_eval.restore_commands("c" * 40, False), restore[:2])
+
 class UnseenEvalOptionsAndReportTest(unittest.TestCase):
     def test_option_defaults_and_rejected_combinations(self) -> None:
         defaults = _options()
@@ -561,6 +631,196 @@ class UnseenEvalOptionsAndReportTest(unittest.TestCase):
             )
             self.assertNotEqual(art_a["stderr"], art_c["stderr"])
 
+
+def _v2_project(index: int, split: str = "holdout", category: str = "Core C/C++ Libraries") -> dict:
+    org = "dev-org" if split == "dev" else "sealed-org"
+    return {"name": f"{org}/repo{index}", "url": f"https://github.com/{org}/repo{index}",
+            "commit": f"{index:040x}", "split": split, "category": category, "tier": "50-199",
+            "submodules": False, "configure_args": [], "clone_timeout": 240}
+
+
+def _write_v2_manifest(path: Path, projects: list, **header) -> Path:
+    fields = {"schema_version": 2, "suite": "holdout-v2", "protocol": unseen_eval.PROTOCOL_V2,
+              "pool_sha256": "a" * 64, "environment_sha256": "e" * 64, **header}
+    lines = [f"{key} = {json.dumps(value)}" for key, value in fields.items()]
+    for project in projects:
+        lines += ["", "[[project]]", *(f"{key} = {json.dumps(value)}" for key, value in project.items())]
+    path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    return path
+
+
+def _fake_v2_evaluate(project, root, args, envs, tool_paths):
+    index = int(project["name"].rsplit("repo", 1)[1])
+    result = {"name": project["name"], "split": project["split"], "category": project["category"],
+              "commands": {"detail": project["name"]}}
+    if index % 4 == 0:
+        result.update(levels={"L1": "oracle-red"}, failure_category="oracle-red", oracle_red_reason="other")
+    elif index % 5 == 0:
+        result.update(levels={"L1": "pass", "L2": "fail"}, failure_category="generator", configure_usable=True)
+    else:
+        result.update(levels={"L1": "pass", "L2": "pass"}, configure_usable=True)
+    return result
+
+
+class UnseenEvalSchema2Test(unittest.TestCase):
+    ENVIRONMENT = {"system": "Test", "cmake": "cmake version 4.5.1", "sha256": "e" * 64}
+
+    def setUp(self) -> None:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        self.root = Path(temporary.name)
+        self.projects = ([_v2_project(index, "dev") for index in range(1, 6)]
+                         + [_v2_project(index) for index in range(1, 25)])
+        self.manifest = _write_v2_manifest(self.root / "v2.toml", self.projects)
+
+    def _main(self, name: str, *argv: str) -> tuple[dict, str]:
+        out_json, out_md = self.root / f"{name}.json", self.root / f"{name}.md"
+        output = io.StringIO()
+        with redirect_stdout(output), \
+                mock.patch.object(unseen_eval, "setup_paths", return_value=([{}], [])), \
+                mock.patch.object(unseen_eval, "environment_fingerprint", return_value=dict(self.ENVIRONMENT)), \
+                mock.patch.object(unseen_eval, "evaluate", _fake_v2_evaluate):
+            unseen_eval.main(["--out-json", str(out_json), "--out-md", str(out_md), *argv])
+        text = out_json.read_text(encoding="utf-8") + out_md.read_text(encoding="utf-8") + output.getvalue()
+        return json.loads(out_json.read_text(encoding="utf-8")), text
+
+    def _run(self, name: str, *argv: str) -> tuple[dict, str]:
+        return self._main(name, "--manifest", str(self.manifest), "--stage", "s", "--oracle", "o",
+                          "--level", "L2", *argv)
+
+    def test_manifest_loads_and_rejects_invalid_values_without_naming_the_project(self) -> None:
+        manifest = unseen_eval.load_manifest(self.manifest)
+        self.assertEqual((manifest.schema_version, manifest.suite, manifest.environment_sha256),
+                         (2, "holdout-v2", "e" * 64))
+        for key, value in (("category", "Other"), ("tier", "1-2"), ("submodules", "yes"),
+                           ("configure_args", ["-DOTHER=1"]), ("clone_timeout", 0), ("clone_timeout", True)):
+            with self.subTest(key=key, value=value):
+                path = _write_v2_manifest(self.root / "bad.toml", [{**_v2_project(1), key: value}])
+                with self.assertRaises(ValueError) as error:
+                    unseen_eval.load_manifest(path)
+                self.assertNotIn("sealed-org", str(error.exception))
+        for key, value in (("suite", "holdout-v3"), ("protocol", "other"), ("pool_sha256", "abc"),
+                           ("schema_version", 3)):
+            with self.subTest(key=key):
+                path = _write_v2_manifest(self.root / "bad.toml", [_v2_project(1)], **{key: value})
+                with self.assertRaises(ValueError):
+                    unseen_eval.load_manifest(path)
+
+    def test_summary_counts_categories_and_leaves_out_small_ones(self) -> None:
+        core, media = "Core C/C++ Libraries", "Graphics, Audio, and Media"
+        both = {"L1": "pass", "L2": "pass"}
+        results = (
+            [{"levels": both, "category": core}] * 8
+            + [{"levels": {"L1": "fail"}, "category": core, "failure_category": "configure"}]
+            + [{"levels": {"L1": "pass", "L2": "fail"}, "category": core, "failure_category": "generator"}]
+            + [{"levels": {"L1": "pass", "L2": "oracle-red"}, "category": core,
+                "failure_category": "oracle-red", "oracle_red_reason": "dry-run"}]
+            + [{"levels": both, "category": media}] * 9
+            + [{"levels": {"L1": "oracle-timeout"}, "category": media, "failure_category": "oracle-timeout"}]
+        )
+        data = unseen_eval.summary(results, "L2", 2)
+        self.assertEqual(data["categories"], [{"category": core, "reposTotal": 10, "reposPassed": 8}])
+        self.assertEqual(data["oracle_red_reasons"], {"dry-run": 1})
+        self.assertEqual(data["projects_total"], 21)
+        self.assertEqual(data["failure_categories"]["oracle-timeout"], 1)
+        self.assertEqual(set(unseen_eval.summary(results, "L2")),
+                         {"configure_usability", "pass_rates", "failure_categories"})
+
+    def test_report_records_the_suite_and_publishes_no_holdout_names(self) -> None:
+        report, text = self._run("full", "--split", "holdout")
+        self.assertEqual({key: report[key] for key in ("schema_version", "suite", "protocol", "pool_sha256")},
+                         {"schema_version": 2, "suite": "holdout-v2", "protocol": unseen_eval.PROTOCOL_V2,
+                          "pool_sha256": "a" * 64})
+        self.assertEqual(report["environment"], {**self.ENVIRONMENT, "matches_manifest": True})
+        holdout = report["holdout"]
+        self.assertEqual(holdout["categories"],
+                         [{"category": "Core C/C++ Libraries", "reposTotal": 18, "reposPassed": 15}])
+        self.assertEqual((holdout["projects_total"], holdout["oracle_red_reasons"]), (24, {"other": 6}))
+        self.assertNotIn("records", holdout)
+        self.assertNotIn("projects", holdout)
+        self.assertNotIn("sealed-org", text)
+
+    def test_protocol_requires_l2(self) -> None:
+        with redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit):
+            self._main("l1", "--manifest", str(self.manifest), "--stage", "s", "--oracle", "o")
+        self.assertIn("requires --level L2", error.getvalue())
+
+    def test_reports_pass_the_dashboard_parser_and_the_release_leak_check(self) -> None:
+        import build_dashboard_json as builder
+        import verify_release_receipts
+        self.assertEqual(set(unseen_eval.ORACLE_RED_REASONS), builder.HOLDOUT_ORACLE_RED_REASONS)
+        self.assertEqual(unseen_eval.CATEGORIES, builder.HOLDOUT_CATEGORIES)
+        report, _ = self._run("full", "--split", "holdout")
+        report["holdout"]["oracle_red_reasons"] = dict.fromkeys(unseen_eval.ORACLE_RED_REASONS, 1)
+        report["holdout"]["failure_categories"]["oracle-timeout"] = 1
+        self.assertEqual(verify_release_receipts.find_holdout_leaks(report), [])
+        result = builder.parse_holdout(report, builder.HOLDOUT_GATES["unseenHoldoutV2"])
+        self.assertEqual((result.projects_total, result.aggregate["reposTotal"], result.aggregate["reposPassed"]),
+                         (24, 18, 15))
+        self.assertEqual(set(result.categories), {"Core C/C++ Libraries"})
+
+    def test_protocol_fixes_the_time_limit(self) -> None:
+        seen = []
+
+        def evaluate(project, root, args, envs, tool_paths):
+            seen.append(args.timeout)
+            return _fake_v2_evaluate(project, root, args, envs, tool_paths)
+
+        v1 = unseen_eval.Manifest([{"name": "dev-org/repo1", "split": "dev"}])
+        v2 = unseen_eval.load_manifest(self.manifest)
+        with mock.patch.object(unseen_eval, "setup_paths", return_value=([{}], [])), \
+                mock.patch.object(unseen_eval, "environment_fingerprint", return_value=dict(self.ENVIRONMENT)), \
+                mock.patch.object(unseen_eval, "evaluate", evaluate):
+            unseen_eval.evaluate_manifest(_options("--level", "L2", "--limit", "1"), v2)
+            unseen_eval.evaluate_manifest(_options(), v1)
+            with self.assertRaises(ValueError) as error:
+                unseen_eval.evaluate_manifest(_options("--level", "L2", "--timeout", "120"), v2)
+        self.assertEqual(seen, [unseen_eval.TIMEOUT_V2, unseen_eval.TIMEOUT])
+        self.assertIn(f"--timeout {unseen_eval.TIMEOUT_V2}", str(error.exception))
+
+    def test_shard_reports_merge_into_the_unsharded_report(self) -> None:
+        whole, _ = self._run("whole", "--split", "all")
+        paths = []
+        for index in (1, 2, 3):
+            report, text = self._run(f"shard{index}", "--split", "all", "--shard", f"{index}/3")
+            self.assertEqual(report["shard"], f"{index}/3")
+            self.assertNotIn("sealed-org", text)
+            paths.append(str(self.root / f"shard{index}.json"))
+        merged, text = self._main("merged", "--merge", *reversed(paths))
+        self.assertNotIn("sealed-org", text)
+        self.assertNotIn("shard", merged)
+        self.assertEqual(merged["holdout"], whole["holdout"])
+        self.assertEqual({key: value for key, value in merged["dev"].items() if key != "projects"},
+                         {key: value for key, value in whole["dev"].items() if key != "projects"})
+        self.assertCountEqual(merged["dev"]["projects"], whole["dev"]["projects"])
+
+    def test_merge_rejects_missing_or_mixed_shards(self) -> None:
+        paths = []
+        for index in (1, 2):
+            self._run(f"part{index}", "--split", "all", "--shard", f"{index}/2")
+            paths.append(self.root / f"part{index}.json")
+        other = json.loads(paths[1].read_text(encoding="utf-8"))
+        other["pool_sha256"] = "b" * 64
+        (self.root / "other.json").write_text(json.dumps(other), encoding="utf-8")
+        for inputs in ([paths[0]], [paths[0], self.root / "other.json"], [paths[0], paths[0]]):
+            with self.subTest(inputs=[path.name for path in inputs]):
+                with self.assertRaises(ValueError):
+                    unseen_eval.merge_reports(inputs)
+
+    @unittest.skipIf(os.name == "nt", "The fake tools need POSIX executable scripts.")
+    def test_environment_fingerprint_names_the_tools_and_hashes_the_fields(self) -> None:
+        tools = self.root / "tools"
+        tools.mkdir()
+        for name, line in (("cmake", "cmake version 4.5.1"), ("ninja", "1.13.2"), ("cc", "cc 1.0"),
+                           ("xcrun", "15.0")):
+            (tools / name).write_text(f"#!/bin/sh\necho '{line}'\necho second\n", encoding="utf-8")
+            (tools / name).chmod(0o755)
+        fingerprint = unseen_eval.environment_fingerprint({"PATH": str(tools)}, self.root)
+        fields = {key: value for key, value in fingerprint.items() if key != "sha256"}
+        self.assertEqual((fields["cmake"], fields["ninja"], fields["cc"], fields["cxx"]),
+                         ("cmake version 4.5.1", "1.13.2", "cc 1.0", None))
+        self.assertEqual(fingerprint["sha256"],
+                         hashlib.sha256(json.dumps(fields, sort_keys=True).encode()).hexdigest())
 
 class UnseenEvalDiffSampleTest(unittest.TestCase):
     """Check the sample limits. These tests also run on Windows."""

@@ -744,6 +744,9 @@ class BenchmarkFlowTests(unittest.TestCase):
             link_work,
             probe_cache_dir=link_probe,
         )
+        with mock.patch.object(bg, "warm_xcrun") as warm:
+            warmed = bg.trial_env({"PATH": os.environ.get("PATH", "")}, link_work)
+        warm.assert_called_once_with(warmed)
         for key in ("HOME", "XDG_CACHE_HOME", "WEFTI_CACHE_DIR", "WEFTI_PROBE_CACHE_DIR", "TMPDIR"):
             self.assertNotIn("symlink-area", t_env[key])
             self.assertEqual(t_env[key], str(Path(t_env[key]).resolve()))

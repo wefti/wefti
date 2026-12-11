@@ -26,7 +26,8 @@ Benchmark categories:
 Each tool has a private probe store under the scratch directory. The harness
 removes inherited ``WEFTI_*`` settings (except ``WEFTI_VENDORED_DATA_ROOT``),
 so the user's own probe cache and settings do not change the results. A cold
-configure empties the store before each run.
+configure empties the store before each run. The two tools take turns run by
+run, so that a change of machine load or temperature affects both tools.
 
 Example:
 
@@ -55,6 +56,11 @@ import tempfile
 import threading
 import time
 from typing import Callable
+
+if __package__:
+    from ._proc import warm_xcrun
+else:
+    from _proc import warm_xcrun
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -731,33 +737,39 @@ class Result:
         }
 
 
-def run_bench(bench: Bench, cx: Context, runs: int, warmup: int, timeout: float,
-              method: str) -> Result:
-    """Run the setup, the warm-up runs, and the timed runs of one benchmark."""
-    result = Result()
-    log = cx.scratch / "last-run.log"
-    try:
-        if bench.setup:
-            bench.setup(cx)
-    except (OSError, subprocess.SubprocessError) as error:
-        detail = getattr(error, "stderr", b"") or b""
-        result.error = f"setup failed: {error} {detail.decode('utf-8', 'replace')[-400:]}".strip()
-        return result
+def run_bench(bench: Bench, contexts: dict[str, Context], order: tuple[str, ...], runs: int,
+              warmup: int, timeout: float, method: str) -> dict[str, Result]:
+    """Run the setup of each tool, then the warm-up and timed runs with the tools in turn.
+
+    Each run reverses the tool order of the run before it. A tool that fails stops,
+    and the other tools continue.
+    """
+    results = {tool: Result() for tool in order}
+    for tool in order:
+        try:
+            if bench.setup:
+                bench.setup(contexts[tool])
+        except (OSError, subprocess.SubprocessError) as error:
+            detail = getattr(error, "stderr", b"") or b""
+            results[tool].error = f"setup failed: {error} {detail.decode('utf-8', 'replace')[-400:]}".strip()
     for index in range(warmup + runs):
-        if bench.prepare:
-            bench.prepare(cx)
-        command, cwd = bench.command(cx)
-        sample = measure(command, cwd, cx.env, timeout, method, log)
-        if sample.error:
-            result.error = sample.error
-            return result
-        hits = probe_hits(read_text(log)) if bench.empty_probe_cache else None
-        if hits:
-            result.error = f"a cold run reported {hits} probe cache hits"
-            return result
-        if index >= warmup:
-            result.samples.append(sample)
-    return result
+        for tool in order if index % 2 == 0 else order[::-1]:
+            result, cx = results[tool], contexts[tool]
+            if result.error:
+                continue
+            if bench.prepare:
+                bench.prepare(cx)
+            command, cwd = bench.command(cx)
+            log = cx.scratch / "last-run.log"
+            sample = measure(command, cwd, cx.env, timeout, method, log)
+            hits = probe_hits(read_text(log)) if bench.empty_probe_cache and not sample.error else None
+            if sample.error:
+                result.error = sample.error
+            elif hits:
+                result.error = f"a cold run reported {hits} probe cache hits"
+            elif index >= warmup:
+                result.samples.append(sample)
+    return results
 
 
 def fmt_ms(summary: dict) -> str:
@@ -786,7 +798,7 @@ def markdown_table(rows: list[dict], meta: dict) -> str:
         f"- Oracle: `{meta['oracle']['version']}`",
         f"- Host: {meta['host']['system']} {meta['host']['machine']}, "
         f"{meta['host']['cpus']} CPUs; generator {meta['generator']}; "
-        f"{meta['runs']} runs + {meta['warmup']} warm-up; RSS via {meta['rss_method']}",
+        f"{meta['runs']} runs + {meta['warmup']} warm-up, tools in turns; RSS via {meta['rss_method']}",
         f"- Hardware: {describe_hardware(meta['host'])}",
         f"- Wefti probe jobs: {meta['probe_jobs'] or 'default (smaller of 4 and the CPU count)'}; "
         "cold runs start with an empty probe store",
@@ -889,15 +901,14 @@ def main() -> int:
             jobs = args.probe_jobs if name == "wefti" else None
             contexts[name] = Context(name, binary, scratch / name, generator,
                                      tool_env(env, scratch / name, jobs))
+            warm_xcrun(contexts[name].env)
 
         rows = []
         for bench in benches:
             row = {"name": bench.name, "category": bench.category, "notes": bench.notes}
-            # Alternate the tool order to spread any cache or thermal effects.
             order = ("oracle", "wefti") if len(rows) % 2 == 0 else ("wefti", "oracle")
-            for tool in order:
-                result = run_bench(bench, contexts[tool], args.runs, args.warmup,
-                                   args.timeout, method)
+            results = run_bench(bench, contexts, order, args.runs, args.warmup, args.timeout, method)
+            for tool, result in results.items():
                 row[tool] = result.summary()
             row["speedup"] = speedup(row["oracle"], row["wefti"])
             rows.append(row)
@@ -919,6 +930,7 @@ def main() -> int:
                      **host_hardware()},
             "probe_jobs": args.probe_jobs,
             "probe_store": "private per tool; emptied before each cold run",
+            "run_order": "tools alternate run by run",
             "wefti": {"path": str(wefti), "version": tool_version(wefti),
                        "profile": build_profile(wefti, args.profile)},
             "oracle": {"path": str(oracle), "version": tool_version(oracle)},

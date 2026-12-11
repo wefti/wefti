@@ -62,6 +62,7 @@ EXPECTED_KEYS = frozenset({
     "large_projects_l1",
     "large_projects_l2",
     "unseen_holdout",
+    "unseen_holdout_v2",
     "vcpkg_matrix",
     "conan_ecosystem",
     "path_swap_eval",
@@ -76,6 +77,8 @@ EXPECTED_KEYS = frozenset({
     "binary_size_macos",
     "known_parity_gaps",
 })
+
+OPTIONAL_KEYS = frozenset({"unseen_holdout_v2"})
 
 MARKER_RE = re.compile(r"<!--\s*METRIC:([a-z0-9_]+)\s*-->(.*?)<!--\s*/METRIC\s*-->", re.DOTALL)
 OPEN_TAG_RE = re.compile(r"<!--\s*METRIC:[^>]*-->")
@@ -420,7 +423,7 @@ def extract_metrics(
     receipts_manifest: dict[str, Any] | None = None,
     receipts: dict[str, dict[str, Any]] | None = None,
 ) -> tuple[dict[str, str], dict[str, str]]:
-    """Derive formatted markdown strings for all 25 known METRIC keys."""
+    """Derive formatted Markdown strings for every key in EXPECTED_KEYS."""
     receipts = receipts or {}
     tracks = dashboard.get("tracks", {})
     resolved: dict[str, str] = {}
@@ -535,21 +538,22 @@ def extract_metrics(
     else:
         record("large_projects_l2", None, "bossFight L2 is pending or missing counts")
 
-    holdout = tracks.get("unseenHoldout", {})
-    if (
-        holdout.get("sealed") is True
-        and holdout.get("status") != "pending"
-        and is_number(holdout.get("passRate"))
-        and is_int(holdout.get("reposPassed"))
-        and is_int(holdout.get("reposTotal"))
-    ):
-        record(
-            "unseen_holdout",
-            f"{holdout['passRate']:.2f}% ({holdout['reposPassed']:,} / {holdout['reposTotal']:,} repositories)",
-            "",
-        )
-    else:
-        record("unseen_holdout", None, "unseenHoldout is pending or missing aggregate counts")
+    for key, name in (("unseen_holdout", "unseenHoldout"), ("unseen_holdout_v2", "unseenHoldoutV2")):
+        holdout = tracks.get(name, {})
+        if (
+            holdout.get("sealed") is True
+            and holdout.get("status") != "pending"
+            and is_number(holdout.get("passRate"))
+            and is_int(holdout.get("reposPassed"))
+            and is_int(holdout.get("reposTotal"))
+        ):
+            record(
+                key,
+                f"{holdout['passRate']:.2f}% ({holdout['reposPassed']:,} / {holdout['reposTotal']:,} repositories)",
+                "",
+            )
+        else:
+            record(key, None, f"{name} is pending or missing aggregate counts")
 
     vcpkg = tracks.get("vcpkgMatrix", {})
     if (

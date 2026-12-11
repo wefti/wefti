@@ -62,8 +62,6 @@ RUNCMAKE_MIN_SUITES = {
 INDEPENDENT_MIN_SCENARIOS = 20
 LARGE_PROJECTS_MIN_COUNT = 10
 VCPKG_REQUIRED_SHARDS = 64
-UNSEEN_MIN_REPOS = builder.HOLDOUT_MIN_REPOS
-UNSEEN_MIN_PASS_RATE = builder.HOLDOUT_MIN_PASS_RATE
 PROBE_CACHE_MIN_CHECKS = 16
 MUTATION_MIN_STEPS = 20
 FUZZ_MIN_ITERATIONS = 14_000_000
@@ -84,6 +82,13 @@ HOLDOUT_FORBIDDEN_KEYS = frozenset({
     "repo_name", "repo_names", "repository_name", "repository_names",
     "url", "urls", "git_url", "clone_url", "github",
 })
+HOLDOUT_LABEL_KEYS = {
+    "failure_categories": builder.HOLDOUT_FAILURE_CATEGORIES,
+    "failureCategories": builder.HOLDOUT_FAILURE_CATEGORIES,
+    "oracle_red_reasons": builder.HOLDOUT_ORACLE_RED_REASONS,
+    "oracleRedReasons": builder.HOLDOUT_ORACLE_RED_REASONS,
+    "categories": builder.HOLDOUT_CATEGORIES,
+}
 HOLDOUT_LEAK_VALUE_RE = re.compile(
     r"(?:https?://|git@|github\.com|gitlab\.com|bitbucket\.org|\.git(?:\b|/|$)"
     r"|(?<![\w./+-])[\w.-]+/[\w.-]+(?![\w./+-]))",
@@ -108,6 +113,7 @@ DISCOVERY_CANDIDATES: dict[str, tuple[str, ...]] = {
     "vcpkg": ("vcpkg.json", "vcpkg-matrix.json", "vcpkg_matrix.json", "vcpkg"),
     "conan": ("conan.json", "ecosystem.json", "conan-ecosystem.json", "conan_ecosystem.json"),
     "unseen_holdout": ("unseen-holdout.json", "unseen_holdout.json", "unseen.json", "holdout.json"),
+    "unseen_holdout_v2": ("unseen-holdout-v2.json", "unseen_holdout_v2.json", "holdout-v2.json"),
     "benchmarks_giants": (
         "bench-giants.json",
         "bench_giants.json",
@@ -992,15 +998,16 @@ def find_holdout_leaks(value: Any, path: str = "$") -> list[str]:
     """Return JSON paths that expose sealed holdout repository identities or URLs."""
     leaks: list[str] = []
     if isinstance(value, dict):
+        labels = HOLDOUT_LABEL_KEYS.get(path.rsplit(".", 1)[-1])
         for key, item in value.items():
             child_path = f"{path}.{key}"
-            if HOLDOUT_LEAK_VALUE_RE.search(key) or (
-                path.endswith((".failure_categories", ".failureCategories"))
-                and key not in builder.HOLDOUT_FAILURE_CATEGORIES
-            ):
+            if HOLDOUT_LEAK_VALUE_RE.search(key) or (labels is not None and key not in labels):
                 leaks.append(f"{path}.<redacted>")
                 continue
             if str(key).lower() in HOLDOUT_FORBIDDEN_KEYS:
+                leaks.append(child_path)
+                continue
+            if key == "category" and item not in builder.HOLDOUT_CATEGORIES:
                 leaks.append(child_path)
                 continue
             # Allow top-level manifest artifact links on wrapper fields only, not inside payload.
@@ -1016,7 +1023,8 @@ def find_holdout_leaks(value: Any, path: str = "$") -> list[str]:
     return leaks
 
 
-def check_unseen_holdout(record: ReceiptRecord, findings: list[Finding]) -> None:
+def check_holdout(record: ReceiptRecord, findings: list[Finding], gate: builder.HoldoutGate) -> None:
+    """Check one sealed holdout receipt against its gate. Publish no repository identity."""
     payload = record.payload
     leaks = find_holdout_leaks(payload)
     if leaks:
@@ -1039,51 +1047,56 @@ def check_unseen_holdout(record: ReceiptRecord, findings: list[Finding]) -> None
             detail="Unseen holdout receipt must be marked sealed.",
         ))
 
-    aggregate = payload.get("aggregate")
-    split = payload.get("holdout", payload)
-    if isinstance(aggregate, dict):
-        total = aggregate.get("reposTotal", aggregate.get("repos_total"))
-        passed = aggregate.get("reposPassed", aggregate.get("repos_passed"))
-    elif isinstance(split, dict) and "pass_rates" in split:
-        try:
-            counts, _ = builder.parse_holdout_pass_rates(split["pass_rates"])
-            total, passed = counts["reposTotal"], counts["reposPassed"]
-        except (KeyError, ValueError):
-            total = passed = None
-    else:
-        total = payload.get("reposTotal", payload.get("repos_total"))
-        passed = payload.get("reposPassed", payload.get("repos_passed"))
-
-    if not (is_int(total) and is_int(passed) and total > 0 and 0 <= passed <= total):
+    try:
+        result = builder.parse_holdout(payload, gate)
+    except (AttributeError, KeyError, TypeError, ValueError) as error:
         findings.append(Finding(
             track=record.track,
             receipt=record.key,
             kind="invalid",
-            expected=f"aggregate repos_total >= {UNSEEN_MIN_REPOS}",
-            actual=f"passed={passed}, total={total}",
+            expected=f"valid aggregate counts of {gate.min_projects} or more repositories",
+            actual=str(error),
             detail="Unseen holdout receipt lacks valid aggregate repository counts.",
         ))
         return
 
-    pass_rate = 100.0 * passed / total
-    if total < UNSEEN_MIN_REPOS:
+    eligible, passed = result.aggregate["reposTotal"], result.aggregate["reposPassed"]
+    if result.projects_total < gate.min_projects:
         findings.append(Finding(
             track=record.track,
             receipt=record.key,
             kind="failed",
-            expected=f">= {UNSEEN_MIN_REPOS} repositories",
-            actual=f"{total} repositories",
-            detail="Unseen holdout receipt does not cover the full 240-repository holdout.",
+            expected=f">= {gate.min_projects} repositories",
+            actual=f"{result.projects_total} repositories",
+            detail=f"Unseen holdout receipt does not cover the full {gate.min_projects}-repository manifest.",
         ))
-    if payload.get("status") in {"fail", "pending"} or pass_rate < UNSEEN_MIN_PASS_RATE:
+    if eligible < gate.min_eligible:
         findings.append(Finding(
             track=record.track,
             receipt=record.key,
             kind="failed",
-            expected=f"status pass and >= {UNSEEN_MIN_PASS_RATE:.1f}%",
-            actual=f"status={payload.get('status')}, pass_rate={pass_rate:.2f}% ({passed}/{total})",
+            expected=f">= {gate.min_eligible} eligible repositories",
+            actual=f"{eligible} eligible repositories",
+            detail="Too few holdout repositories configured with CMake 4.5.1 to measure parity.",
+        ))
+    pass_rate = 100.0 * passed / eligible if eligible else 0.0
+    if payload.get("status") in {"fail", "pending"} or result.failed or pass_rate < gate.min_pass_rate:
+        findings.append(Finding(
+            track=record.track,
+            receipt=record.key,
+            kind="failed",
+            expected=f"status pass and >= {gate.min_pass_rate:.1f}%",
+            actual=f"status={payload.get('status')}, pass_rate={pass_rate:.2f}% ({passed}/{eligible})",
             detail="Sealed unseen holdout aggregate pass rate is below threshold.",
         ))
+
+
+def check_unseen_holdout(record: ReceiptRecord, findings: list[Finding]) -> None:
+    check_holdout(record, findings, builder.HOLDOUT_GATES["unseenHoldout"])
+
+
+def check_unseen_holdout_v2(record: ReceiptRecord, findings: list[Finding]) -> None:
+    check_holdout(record, findings, builder.HOLDOUT_GATES["unseenHoldoutV2"])
 
 
 def _check_bench_row_health(row: dict[str, Any]) -> bool:
@@ -1928,6 +1941,9 @@ REQUIRED_RECEIPTS: tuple[ReceiptSpec, ...] = (
     ReceiptSpec("dist", "track6-ux-packaging", check_dist),
     ReceiptSpec("ci_jobs", "track6-ux-packaging", check_ci_jobs),
 )
+OPTIONAL_RECEIPTS: tuple[ReceiptSpec, ...] = (
+    ReceiptSpec("unseen_holdout_v2", "track2-ecosystem", check_unseen_holdout_v2),
+)
 
 
 def check_dashboard(
@@ -2070,17 +2086,17 @@ def check_dashboard(
             ))
 
     tracks = dashboard.get("tracks", {})
-    holdout = tracks.get("unseenHoldout", {})
-    holdout_leaks = find_holdout_leaks(holdout)
-    if holdout_leaks:
-        findings.append(Finding(
-            track="track2-ecosystem",
-            receipt="dashboard.unseenHoldout",
-            kind="leak",
-            expected="aggregate counts only",
-            actual=f"forbidden fields/values at {', '.join(holdout_leaks[:5])}",
-            detail="Dashboard unseenHoldout section leaked repository identities or URLs.",
-        ))
+    for name in builder.HOLDOUT_GATES:
+        holdout_leaks = find_holdout_leaks(tracks.get(name, {}))
+        if holdout_leaks:
+            findings.append(Finding(
+                track="track2-ecosystem",
+                receipt=f"dashboard.{name}",
+                kind="leak",
+                expected="aggregate counts only",
+                actual=f"forbidden fields/values at {', '.join(holdout_leaks[:5])}",
+                detail=f"Dashboard {name} section leaked repository identities or URLs.",
+            ))
 
     for track_name in ("coreConformance", "policies", "runCmakeOs", "bossFight", "unseenHoldout", "vcpkgMatrix"):
         status = tracks.get(track_name, {}).get("status")
@@ -2300,14 +2316,15 @@ def _verify_receipt_entries(
         check_identity(record, expected_commit, expected_binary, findings)
         spec.validator(record, findings)
 
-    # Also validate identity on any extra optional receipts in the manifest.
     required_keys = {spec.key for spec in REQUIRED_RECEIPTS}
+    optional = {spec.key: spec for spec in OPTIONAL_RECEIPTS}
     for extra_key in sorted(set(entries) - required_keys):
+        spec = optional.get(extra_key)
         try:
-            record = load_receipt_entry(extra_key, "extra", entries[extra_key], base_dir)
+            record = load_receipt_entry(extra_key, spec.track if spec else "extra", entries[extra_key], base_dir)
         except (OSError, ValueError, json.JSONDecodeError) as error:
             findings.append(Finding(
-                track="extra",
+                track=spec.track if spec else "extra",
                 receipt=extra_key,
                 kind="invalid",
                 expected="valid JSON receipt",
@@ -2317,6 +2334,8 @@ def _verify_receipt_entries(
             continue
         checked.append(extra_key)
         check_identity(record, expected_commit, expected_binary, findings)
+        if spec:
+            spec.validator(record, findings)
 
     return checked
 

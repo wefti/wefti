@@ -555,6 +555,55 @@ class VerifyReleaseReceiptsTests(unittest.TestCase):
         self.assertNotIn(secret_org, serialized)
         self.assertNotIn(secret_repo, serialized)
 
+    def holdout(self, passed: int, eligible: int, oracle_red: int, **fields) -> dict:
+        return {
+            "release_commit": COMMIT_OK, "binary_sha256": BINARY_OK, **fields.pop("header", {}),
+            "holdout": {"pass_rates": {"L1": {"passed": passed, "eligible": eligible}},
+                        "failure_categories": {"configure": eligible - passed, "oracle-red": oracle_red},
+                        **fields},
+        }
+
+    def test_holdout_gates_count_repositories_and_eligible_repositories_separately(self):
+        v2 = {"schema_version": 2, "suite": "holdout-v2", "protocol": "unseen-v2:L1+L2:Ninja",
+              "environment": {"system": "Darwin", "cmake": "cmake version 4.5.1", "sha256": "e" * 64}}
+        cases = (
+            ({"unseen_holdout": self.holdout(76, 77, 163)}, []),
+            ({"unseen_holdout": self.holdout(59, 59, 181)}, [("unseen_holdout", "failed")]),
+            ({"unseen_holdout": self.holdout(230, 230, 9)}, [("unseen_holdout", "failed")]),
+            ({"unseen_holdout_v2": self.holdout(291, 300, 60, header=v2, projects_total=360,
+                                                oracle_red_reasons={"dry-run": 60})}, []),
+            ({"unseen_holdout_v2": self.holdout(299, 299, 61, header=v2, projects_total=360)},
+             [("unseen_holdout_v2", "failed")]),
+            ({"unseen_holdout_v2": self.holdout(300, 300, 60, header=v2, projects_total=360,
+                                                oracle_red_reasons={"zlib": 1})},
+             [("unseen_holdout_v2", "leak")]),
+            ({"unseen_holdout_v2": self.holdout(300, 300, 60, projects_total=360)},
+             [("unseen_holdout_v2", "invalid")]),
+        )
+        for index, (receipts, expected) in enumerate(cases):
+            with self.subTest(index=index):
+                json_out = self.root / f"holdout-{index}.json"
+                manifest = self.write_manifest({**self.build_valid_receipts(), **receipts})
+                code, _, stderr = self.run_cli("--manifest", str(manifest), "--json-out", str(json_out))
+                report = json.loads(json_out.read_text(encoding="utf-8"))
+                self.assertEqual([(row["receipt"], row["kind"]) for row in report["findings"]], expected, stderr)
+                self.assertEqual(code, 1 if expected else 0)
+                self.assertNotIn("zlib", json_out.read_text(encoding="utf-8") + stderr)
+
+    def test_holdout_leak_check_allows_only_fixed_labels(self):
+        reasons = dict.fromkeys(verifier.builder.HOLDOUT_ORACLE_RED_REASONS, 1)
+        failures = dict.fromkeys(verifier.builder.HOLDOUT_FAILURE_CATEGORIES, 1)
+        rows = [{"category": label, "reposTotal": 10, "reposPassed": 10}
+                for label in verifier.builder.HOLDOUT_CATEGORIES]
+        clean = {"holdout": {"failure_categories": failures, "oracle_red_reasons": reasons, "categories": rows},
+                 "tracks": {"oracleRedReasons": reasons, "failureCategories": failures}}
+        self.assertEqual(verifier.find_holdout_leaks(clean), [])
+        for leaking in ({"oracle_red_reasons": {"zlib": 1}}, {"oracleRedReasons": {"zlib": 1}},
+                        {"categories": [{"category": "zlib", "reposTotal": 1, "reposPassed": 1}]},
+                        {"categories": {"zlib": {"reposTotal": 1, "reposPassed": 1}}}):
+            with self.subTest(leaking=leaking):
+                self.assertTrue(verifier.find_holdout_leaks({"holdout": leaking}))
+
     def test_rejects_failing_soundness_ecosystem_benchmark_and_packaging_gates(self):
         payloads = self.build_valid_receipts()
         payloads["probe_cache"]["mode"] = "smoke"
