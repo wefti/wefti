@@ -341,6 +341,35 @@ set_tests_properties(h PROPERTIES LABELS "lab;other")
 }
 
 #[test]
+fn verbose_start_lists_the_environment_properties() -> TestResult {
+    let host = tree(
+        r#"
+add_test(a "/work/tool")
+set_tests_properties(a PROPERTIES
+    ENVIRONMENT "X=1;Y=2;UNSETME"
+    ENVIRONMENT_MODIFICATION "PATH=path_list_prepend:/opt;Z=set:3;X=unset:")
+"#,
+    )?;
+    host.seed_file(Path::new("/work/tool"), b"")?;
+    host.set_command_handler(|_, _, _| Ok(output(ProcessResult::Exited(0), b"")))?;
+    assert_eq!(invoke(&host, &["-V"]), 0);
+    let stdout = String::from_utf8(host.stream_bytes(Stream::Stdout).to_vec())?;
+    // The lines that CTest 4.5.1 writes for the same test.
+    let expected = "1: Working Directory: /work\n\
+                    1: Environment variables: \n\
+                    1:  X=1\n\
+                    1:  Y=2\n\
+                    1:  UNSETME\n\
+                    1: Environment variable modifications: \n\
+                    1:  PATH=path_list_prepend:/opt\n\
+                    1:  Z=set:3\n\
+                    1:  X=unset:\n\
+                    1: Test timeout computed to be: 10000000\n";
+    assert!(stdout.contains(expected), "{stdout}");
+    Ok(())
+}
+
+#[test]
 fn aligns_start_lines_with_the_progress_column() -> TestResult {
     let script: String = (1..=10)
         .map(|index| format!("add_test(t{index} \"/work/tool\")\n"))

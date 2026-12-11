@@ -360,6 +360,21 @@ impl<'a> Report<'a> {
                 test.number,
                 path::from_native_cmake(&request.cwd)
             ));
+            for (property, title) in [
+                (b"ENVIRONMENT".as_slice(), "Environment variables"),
+                (
+                    b"ENVIRONMENT_MODIFICATION".as_slice(),
+                    "Environment variable modifications",
+                ),
+            ] {
+                let entries = test.list(property);
+                if !entries.is_empty() {
+                    self.write(format_args!("{}: {title}: \n", test.number));
+                    for entry in entries {
+                        self.write(format_args!("{}:  {entry}\n", test.number));
+                    }
+                }
+            }
             if let Some((_, profile)) = request
                 .env
                 .iter()
