@@ -1,7 +1,9 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
-use wefti_api::{ApiError, CompletionKind, ConfigureResult, ResolvedEntry, SourceLocation};
+use wefti_api::{
+    ApiError, CompletionKind, ConfigureResult, ResolvedEntry, SourceLocation, file_generate,
+};
 use wefti_base::{list, truth};
 use wefti_diag::{Diagnostic, Location, MessageKind, SourceMap};
 use wefti_gen_common::{compile_commands, write_if_changed};
@@ -47,7 +49,7 @@ fn reply(
 }
 
 pub(super) fn api_error(error: &ApiError, events: &[IoEvent]) -> Value {
-    let (diagnostics, sources) = match error {
+    let (reported, sources) = match error {
         ApiError::ConfigureFailed {
             diagnostics,
             sources,
@@ -60,29 +62,17 @@ pub(super) fn api_error(error: &ApiError, events: &[IoEvent]) -> Value {
         } => (diagnostics, sources),
         _ => return failure("CONFIGURE", &error.to_string()),
     };
-    let mut diagnostics: Vec<_> = diagnostics
-        .iter()
-        .map(|diag| diagnostic(diag, sources.as_deref()))
-        .collect();
+    let mut diagnostics = Vec::new();
+    for diag in reported {
+        push_unique(&mut diagnostics, diagnostic(diag, sources.as_deref()));
+    }
     if diagnostics.is_empty() || matches!(error, ApiError::GenerateFailed { .. }) {
-        diagnostics.extend(
-            events
-                .iter()
-                .filter(|event| event.stream == Stream::Stderr)
-                .filter_map(|event| {
-                    let message = text(&event.bytes);
-                    message.starts_with("CMake Error").then(|| {
-                        Value::object_from([
-                            ("severity", Value::string("error")),
-                            ("category", Value::string("GENERATE")),
-                            ("message", Value::string(message.trim_end())),
-                            ("file", Value::string("")),
-                            ("line", Value::UInt(0)),
-                            ("column", Value::UInt(0)),
-                        ])
-                    })
-                }),
-        );
+        for event in events.iter().filter(|event| event.stream == Stream::Stderr) {
+            let message = text(&event.bytes);
+            if message.trim_start().starts_with("CMake Error") {
+                push_unique(&mut diagnostics, message_diagnostic(&message));
+            }
+        }
     }
     if diagnostics.is_empty() {
         return failure("CONFIGURE", &error.to_string());
@@ -96,7 +86,65 @@ pub(super) fn api_error(error: &ApiError, events: &[IoEvent]) -> Value {
     )
 }
 
+fn push_unique(diagnostics: &mut Vec<Value>, diagnostic: Value) {
+    fn message(value: &Value) -> Option<&str> {
+        value.get("message").and_then(Value::as_str).map(str::trim)
+    }
+    if let Some(existing) = diagnostics
+        .iter_mut()
+        .find(|existing| message(existing) == message(&diagnostic))
+    {
+        let located = |value: &Value| value.get("line").and_then(Value::as_u64).unwrap_or(0) > 0;
+        if !located(existing) && located(&diagnostic) {
+            *existing = diagnostic;
+        }
+        return;
+    }
+    diagnostics.push(diagnostic);
+}
+
+/// Convert one CMake error block to a generate diagnostic. The header gives the
+/// location, for example `CMake Error at CMakeLists.txt:4 (file):` or
+/// `CMake Error in CMakeLists.txt:`. The indented lines after it are the message.
+fn message_diagnostic(block: &str) -> Value {
+    let block = block.trim_matches('\n');
+    let (header, body) = block.split_once('\n').unwrap_or((block, ""));
+    let rest = header.strip_prefix("CMake Error").unwrap_or(header);
+    let (file, line, inline) = if let Some(site) = rest.strip_prefix(" at ") {
+        let site = site.strip_suffix(':').unwrap_or(site);
+        let site = site.rsplit_once(" (").map_or(site, |(site, _)| site);
+        match site.rsplit_once(':') {
+            Some((file, line)) => (file, line.parse().unwrap_or(0), ""),
+            None => (site, 0, ""),
+        }
+    } else if let Some(file) = rest.strip_prefix(" in ") {
+        (file.strip_suffix(':').unwrap_or(file), 0, "")
+    } else {
+        ("", 0, rest.strip_prefix(':').unwrap_or(rest).trim())
+    };
+    let body = body
+        .lines()
+        .map(|line| line.strip_prefix("  ").unwrap_or(line))
+        .collect::<Vec<_>>()
+        .join("\n");
+    let message = format!("{inline}\n{body}");
+    Value::object_from([
+        ("severity", Value::string("error")),
+        ("category", Value::string("GENERATE")),
+        ("file", Value::string(display_source(file.as_bytes()))),
+        ("line", Value::UInt(line)),
+        ("column", Value::UInt(u64::from(line > 0))),
+        ("message", Value::string(message.trim())),
+    ])
+}
+
 fn diagnostic(diagnostic: &Diagnostic, sources: Option<&SourceMap>) -> Value {
+    if matches!(diagnostic.location, Location::None) && diagnostic.annotations.is_none() {
+        let body = text(&diagnostic.body);
+        if body.trim_start().starts_with("CMake Error") {
+            return message_diagnostic(&body);
+        }
+    }
     let severity = match diagnostic.kind {
         MessageKind::Error
         | MessageKind::InternalError
@@ -140,28 +188,21 @@ fn diagnostic(diagnostic: &Diagnostic, sources: Option<&SourceMap>) -> Value {
     ])
 }
 
-pub(super) fn configure(project: &Evaluated) -> Value {
-    let result = &project.result;
-    let diagnostics: Vec<_> = result
+pub(super) fn configure(project: &mut Evaluated) -> Value {
+    let mut diagnostics: Vec<_> = project
+        .result
         .diagnostics
         .iter()
-        .map(|diag| diagnostic(diag, result.facts.source_map.as_deref()))
+        .map(|diag| diagnostic(diag, project.result.facts.source_map.as_deref()))
         .collect();
-    let mut diagnostics = diagnostics;
     let files = match generate(project) {
         Ok(files) => files,
         Err(message) => {
-            diagnostics.push(Value::object_from([
-                ("severity", Value::string("error")),
-                ("category", Value::string("GENERATE")),
-                ("file", Value::string("")),
-                ("line", Value::UInt(0)),
-                ("column", Value::UInt(0)),
-                ("message", Value::string(message)),
-            ]));
+            push_unique(&mut diagnostics, message_diagnostic(&message));
             BTreeMap::new()
         }
     };
+    let result = &project.result;
     let ok = files.contains_key("build.ninja")
         && !diagnostics
             .iter()
@@ -330,7 +371,7 @@ fn list_text(value: &[u8], source_relative: bool) -> impl Iterator<Item = String
         })
 }
 
-fn generate(project: &Evaluated) -> Result<BTreeMap<String, String>, String> {
+fn generate(project: &mut Evaluated) -> Result<BTreeMap<String, String>, String> {
     let result = &project.result;
     let host = project.host.as_ref();
     let build = &project.build;
@@ -373,7 +414,12 @@ fn generate(project: &Evaluated) -> Result<BTreeMap<String, String>, String> {
             .map_or(b"/usr/local".as_slice(), |value| value.as_slice());
         write_install(project, prefix)?;
     }
-    build_files(host, build).map_err(|error| error.to_string())
+    let result = &mut project.result;
+    if let Some(generation) = &result.generation {
+        file_generate::write(&mut result.model, generation, project.host.as_ref(), None)
+            .map_err(|error| error.to_string())?;
+    }
+    build_files(project.host.as_ref(), &project.build).map_err(|error| error.to_string())
 }
 
 fn write_install(project: &Evaluated, prefix: &[u8]) -> Result<(), String> {
@@ -443,9 +489,7 @@ fn build_files(host: &dyn Host, build: &Path) -> wefti_host::HostResult<BTreeMap
                 FileKind::File => {
                     let content =
                         host.read(&build.join(&relative), ReadRange::All { limit: u64::MAX })?;
-                    if let Ok(content) = String::from_utf8(content) {
-                        files.insert(text(&path::from_native_cmake(&relative)), content);
-                    }
+                    files.insert(text(&path::from_native_cmake(&relative)), text(&content));
                 }
                 _ => {}
             }

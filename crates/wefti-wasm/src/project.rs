@@ -12,6 +12,24 @@ use crate::{response, strings};
 
 /// Recursion depth limit and ceiling for WebAssembly configures.
 pub(crate) const WASM_MAX_RECURSION: u32 = 200;
+pub(crate) const WASM_STEP_BUDGET: u64 = 100_000;
+
+pub(crate) fn wasm_limits() -> wefti_base::Limits {
+    wefti_base::Limits {
+        // WebAssembly has a small call stack and no native stack guard, so recursion stops
+        // at a low fixed depth that no script can raise.
+        max_recursion: WASM_MAX_RECURSION,
+        max_recursion_ceiling: WASM_MAX_RECURSION,
+        max_value_bytes: 1 << 20,
+        max_file_read: 1 << 20,
+        regex_steps: 100_000,
+        wall_budget: None,
+        max_command_arguments: 1 << 16,
+        max_command_argument_bytes: 4 << 20,
+        max_cache_bytes: 16 << 20,
+        max_live_variable_bytes: 64 << 20,
+    }
+}
 
 mod toolchain;
 
@@ -168,17 +186,10 @@ impl<'a> Project<'a> {
         let cmake_root = virtual_path(CMAKE_ROOT);
         toolchain::seed(&host, &build, &cmake_root).map_err(host_error)?;
 
-        // WebAssembly has a small call stack and no native stack guard, so recursion stops
-        // at a low fixed depth that no script can raise.
-        let limits = wefti_base::Limits {
-            max_recursion: WASM_MAX_RECURSION,
-            max_recursion_ceiling: WASM_MAX_RECURSION,
-            ..wefti_base::Limits::default()
-        };
         let mut request = ConfigureRequest::new(source, &build, cmake_root, host.clone())
             .generator(generator)
-            .limits(limits)
-            .step_budget(100_000)
+            .limits(wasm_limits())
+            .step_budget(WASM_STEP_BUDGET)
             .collect_index(true)
             .define(CacheDefine {
                 name: "CMAKE_PLATFORM_INFO_INITIALIZED".into(),

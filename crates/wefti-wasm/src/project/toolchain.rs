@@ -28,7 +28,13 @@ set(CMAKE_SIZEOF_VOID_P 8)
         ),
         (
             "CMakeSystemSpecificInitialize.cmake",
-            "set(CMAKE_SYSTEM_SPECIFIC_INITIALIZE_LOADED 1)",
+            include_str!(
+                "../../../../modules/cmake-4.5/Modules/CMakeSystemSpecificInitialize.cmake"
+            ),
+        ),
+        (
+            "Platform/Linux-Initialize.cmake",
+            include_str!("../../../../modules/cmake-4.5/Modules/Platform/Linux-Initialize.cmake"),
         ),
         (
             "CMakeSystemSpecificInformation.cmake",

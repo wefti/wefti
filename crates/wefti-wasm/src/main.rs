@@ -59,7 +59,7 @@ fn dispatch(input: &[u8]) -> Vec<u8> {
         return render_explain_json(&report, config).into();
     }
     let output = match project {
-        Ok(project) => response::configure(&project),
+        Ok(mut project) => response::configure(&mut project),
         Err(error) => error,
     };
     write_compact(&output).into()
