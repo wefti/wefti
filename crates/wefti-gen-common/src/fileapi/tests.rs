@@ -2419,3 +2419,42 @@ fn xcode_force_linker_source_reads_the_languages_of_used_object_libraries() -> T
     assert_eq!(path(&target, &c_library), Some(force.into()));
     Ok(())
 }
+
+#[test]
+fn make_and_ninja_compile_fragments_escape_dollar_for_the_build_file() -> TestResult {
+    for (generator, expected) in [
+        (GeneratorKind::Ninja, "\"-Wopt\\$$v\""),
+        (GeneratorKind::UnixMakefiles, "\"-Wopt\\$$v\""),
+        (GeneratorKind::Xcode, "'-Wopt$v'"),
+    ] {
+        let host = PureHost::default();
+        let source = Path::new("/src");
+        let build = Path::new("/build");
+        let reply = build.join(API_DIR).join("reply");
+        let (mut model, mut result) = fixture(source, build)?;
+        model.generator = Some(generator);
+        let group = result
+            .targets
+            .iter_mut()
+            .find(|target| target.metadata.name == "app")
+            .and_then(|target| target.compile_groups.first_mut())
+            .ok_or("missing app compile group")?;
+        group.flags = vec![tagged(source, 9, "target_compile_options", b"-Wopt$v")];
+        group.defines = vec![tagged(source, 8, "target_compile_definitions", b"D=a$b")];
+        query_files(&host, build)?;
+        write_replies(&model, &result, &host, build)?;
+        let (_, index) = index(&host, &reply)?;
+        let codemodel = follow(&host, &reply, get(get(&index, "reply"), "codemodel-v2"))?;
+        let config = at(items(get(&codemodel, "configurations")), 0)?;
+        let app = follow(&host, &reply, entry(get(config, "targets"), "name", "app"))?;
+        let group = at(items(get(&app, "compileGroups")), 0)?;
+        let fragments: Vec<&[u8]> = items(get(group, "compileCommandFragments"))
+            .iter()
+            .map(|fragment| string(get(fragment, "fragment")))
+            .collect();
+        assert_eq!(fragments, [expected.as_bytes()], "{generator:?}");
+        let define = at(items(get(group, "defines")), 0)?;
+        assert_eq!(string(get(define, "define")), b"D=a$b", "{generator:?}");
+    }
+    Ok(())
+}

@@ -1571,13 +1571,26 @@ impl CompileData {
         }
         // `cmLocalGenerator::AppendCompileOptions` escapes each option with
         // `AppendFlagEscape`, which `cmLocalXCodeGenerator` replaces with the
-        // Xcode flag escape.
+        // Xcode flag escape. The Makefile and Ninja escapes also write `$` as `$$`.
         let xcode = api.model.generator == Some(GeneratorKind::Xcode);
+        let build_file = api
+            .model
+            .generator
+            .is_some_and(GeneratorKind::is_make_or_ninja);
         let escape_flag = |flag: &BString| {
             flag.strip_prefix(b"SHELL:").map_or_else(
                 || {
                     if xcode {
                         wefti_resolve::lower::xcode_flag_escape(flag)
+                    } else if build_file {
+                        let mut escaped = BString::default();
+                        for &byte in wefti_resolve::lower::cmake_posix_quote(flag).iter() {
+                            if byte == b'$' {
+                                escaped.push(b'$');
+                            }
+                            escaped.push(byte);
+                        }
+                        escaped
                     } else {
                         wefti_resolve::lower::cmake_posix_quote(flag)
                     }
