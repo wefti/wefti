@@ -541,6 +541,19 @@ def read_process_rss_bytes(pid: int, system: str | None = None) -> int | None:
     return None
 
 
+def linux_command_rss(pid: int, wrapped: bool) -> int | None:
+    """Sample the command itself, excluding GNU time and any grandchildren."""
+    if wrapped:
+        try:
+            children = Path(f"/proc/{pid}/task/{pid}/children").read_text(encoding="ascii").split()
+        except OSError:
+            return None
+        if len(children) != 1 or not children[0].isdigit():
+            return None
+        pid = int(children[0])
+    return read_process_rss_bytes(pid, "Linux")
+
+
 def measure_command(
     command: Sequence[str],
     cwd: Path,
@@ -601,14 +614,35 @@ def measure_command(
             timed_out.set()
             kill_group()
 
-        timer = threading.Timer(timeout, on_timeout)
+        finished = threading.Event()
+
+        def monitor() -> None:
+            nonlocal self_peak_rss
+            if system != "Linux":
+                if not finished.wait(timeout):
+                    on_timeout()
+                return
+            # Linux drops VmHWM on exit. Sample it while the command is alive.
+            deadline = time.monotonic() + timeout
+            while not finished.is_set():
+                sample = linux_command_rss(proc.pid, use_linux_time)
+                if sample is not None:
+                    self_peak_rss = max(self_peak_rss or 0, sample)
+                remaining = deadline - time.monotonic()
+                if remaining <= 0:
+                    if not finished.is_set():
+                        on_timeout()
+                    return
+                finished.wait(min(remaining, 0.01))
+
+        timer = threading.Thread(target=monitor)
         timer.start()
         try:
             if use_wait4:
                 # Hold the exited process with WNOWAIT so we can read its exact
                 # kernel-tracked lifetime peak memory before wait4 reaps the PID
                 # (zero polling overhead, zero PID-reuse race).
-                if hasattr(os, "waitid") and hasattr(os, "P_PID") and hasattr(os, "WEXITED") and hasattr(os, "WNOWAIT"):
+                if use_darwin_wait4 and all(hasattr(os, key) for key in ("waitid", "P_PID", "WEXITED", "WNOWAIT")):
                     try:
                         os.waitid(os.P_PID, proc.pid, os.WEXITED | os.WNOWAIT)
                         self_peak_rss = read_process_rss_bytes(proc.pid, system)
@@ -632,7 +666,7 @@ def measure_command(
                 proc.wait()
             raise
         finally:
-            timer.cancel()
+            finished.set()
             timer.join()
 
         out_file.seek(max(0, out_file.seek(0, os.SEEK_END) - 131072))

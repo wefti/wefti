@@ -310,6 +310,22 @@ class ParsingAndHelpersTests(unittest.TestCase):
         self.assertEqual(bg.parse_proc_status_rss_bytes(linux_rss_only), 32000 * bg.KIB)
         self.assertIsNone(bg.parse_proc_status_rss_bytes("Name:\twefti\nVmHWM:\t0 kB\n"))
 
+    def test_linux_memory_samples_follow_only_the_timed_command(self):
+        with mock.patch.object(bg, "read_process_rss_bytes", return_value=2048) as sample:
+            with mock.patch.object(Path, "read_text", return_value="42 ") as children:
+                self.assertEqual(bg.linux_command_rss(31, True), 2048)
+                children.assert_called_once_with(encoding="ascii")
+                sample.assert_called_once_with(42, "Linux")
+                children.return_value = ""
+                self.assertIsNone(bg.linux_command_rss(31, True))
+                children.return_value = "42 43"
+                self.assertIsNone(bg.linux_command_rss(31, True))
+                children.side_effect = FileNotFoundError()
+                self.assertIsNone(bg.linux_command_rss(31, True))
+                sample.assert_called_once()
+                self.assertEqual(bg.linux_command_rss(31, False), 2048)
+                sample.assert_called_with(31, "Linux")
+
     def test_measure_command_isolates_self_rss_and_handles_fast_exit_fallback(self):
         with TemporaryDirectory() as tmp:
             cwd = Path(tmp).resolve()
