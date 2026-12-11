@@ -692,6 +692,28 @@ fn reruns_all_when_the_failure_log_is_empty_and_keeps_previous_failures() -> Tes
 }
 
 #[test]
+fn unlimited_parallel_level_starts_all_ready_tests_before_the_first_result() -> TestResult {
+    let script: String = (1..=32)
+        .map(|number| format!("add_test(t{number} runner)\n"))
+        .collect();
+    let host = tree(&script)?;
+    host.set_command_handler(|_, _, _| Ok(output(ProcessResult::Exited(0), b"")))?;
+    assert_eq!(invoke(&host, &["-j0"]), 0);
+    let stdout = String::from_utf8(host.stream_bytes(Stream::Stdout).to_vec())?;
+    let lines: Vec<_> = stdout.lines().collect();
+    let first_result = lines
+        .iter()
+        .position(|line| line.contains(" Test #"))
+        .ok_or("no result line")?;
+    let starts = lines[..first_result]
+        .iter()
+        .filter(|line| line.trim_start().starts_with("Start "))
+        .count();
+    assert_eq!(starts, 32, "{stdout}");
+    Ok(())
+}
+
+#[test]
 fn limits_workers_by_processor_slots_and_exclusive_properties() -> TestResult {
     let host = tree(
         r#"

@@ -739,7 +739,11 @@ pub(crate) fn run(
             {
                 tokens.return_spare();
             }
-            let completion = pending_event.take().or_else(|| receive.try_recv().ok());
+            // A start batch (`budget` is set) starts every ready test that fits
+            // before it reads a finished test, as `ctest -j0` does.
+            let completion = pending_event
+                .take()
+                .or_else(|| budget.is_none().then(|| receive.try_recv().ok()).flatten());
             let event = if let Some(completion) = completion {
                 budget = None;
                 completion
