@@ -74,10 +74,35 @@ pub(crate) struct SavedTrace {
 
 /// Read the saved trace of `build` through the artifact reader and check it.
 ///
-/// `explain --find` and `diff-config` both use this function, so they apply the
-/// same containment, size, schema, and freshness rules. The cache stamp is bound to
-/// the `CMakeCache.txt` of `build`. Return `None` when no valid trace exists.
+/// `explain --find` uses this function, and `diff-config` and `modernize` use
+/// [`load_saved_state`], so they apply the same containment, size, schema, and
+/// freshness rules. The cache stamp is bound to the `CMakeCache.txt` of `build`.
+/// Return `None` when no valid trace exists.
 pub(crate) fn load_saved(host: &dyn Host, build: &Path) -> Option<SavedTrace> {
+    load(host, build, InputCheck::All)
+}
+
+/// Read the saved trace of `build` as evidence of its configured state.
+///
+/// `diff-config` compares the state that the last configure recorded, not the
+/// result of a new configure. So the trace is current when it belongs to the
+/// current `CMakeCache.txt` and no recorded input changed, even when the input
+/// list is incomplete. A search that finds nothing checks more locations than
+/// the trace keeps, so its input list is never complete.
+pub(crate) fn load_saved_state(host: &dyn Host, build: &Path) -> Option<SavedTrace> {
+    load(host, build, InputCheck::Recorded)
+}
+
+/// Which inputs a saved trace must cover to be current.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum InputCheck {
+    /// The trace must list every input, and no input may have changed.
+    All,
+    /// No input that the trace lists may have changed.
+    Recorded,
+}
+
+fn load(host: &dyn Host, build: &Path, check: InputCheck) -> Option<SavedTrace> {
     let limit = u64::try_from(FIND_TRACE_MAX_BYTES).unwrap_or(u64::MAX);
     let mut reader = ArtifactReader::new(
         host,
@@ -103,6 +128,10 @@ pub(crate) fn load_saved(host: &dyn Host, build: &Path) -> Option<SavedTrace> {
     document.build = Lexical::new(&document.build).normalize();
     document.source = Lexical::new(&document.source).normalize();
     let cache = cache_path(&root);
+    let inputs_complete = document.inputs_complete;
+    if check == InputCheck::Recorded {
+        document.inputs_complete = true;
+    }
     let freshness = document.freshness(
         &Lexical::new(&root).normalize(),
         &source,
@@ -110,6 +139,7 @@ pub(crate) fn load_saved(host: &dyn Host, build: &Path) -> Option<SavedTrace> {
         |file| stamp(host, file),
         |name| host.env_get(name),
     );
+    document.inputs_complete = inputs_complete;
     Some(SavedTrace {
         document,
         freshness,

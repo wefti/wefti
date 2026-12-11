@@ -866,7 +866,7 @@ fn prove_project(
 }
 
 fn trace_input(host: &dyn Host, build: &Path) -> TraceInput {
-    let Some(saved) = crate::configure::find_hints::load_saved(host, build) else {
+    let Some(saved) = crate::configure::find_hints::load_saved_state(host, build) else {
         return TraceInput::Missing;
     };
     match saved.freshness {

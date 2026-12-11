@@ -354,7 +354,7 @@ fn prepare(host: &dyn Host, dir: &Path) -> Result<Vec<PathBuf>, String> {
 
 /// Load the native find trace of `dir` with the shared typed parser and freshness check.
 fn trace_input(host: &dyn Host, dir: &Path) -> TraceInput {
-    let Some(saved) = find_hints::load_saved(host, dir) else {
+    let Some(saved) = find_hints::load_saved_state(host, dir) else {
         return TraceInput::Missing;
     };
     match saved.freshness {
@@ -796,6 +796,60 @@ mod tests {
             host.stream_bytes(Stream::Stdout)
                 .contains_str("\x1b[32mNo differences.\x1b[0m")
         );
+    }
+
+    #[test]
+    fn a_package_that_was_not_found_keeps_identical_trees_equal() {
+        let host = crate::driver_tests::project_host();
+        // The search checks more locations than the trace keeps, so the trace
+        // cannot list every input.
+        let mut paths = String::new();
+        for index in 0..200 {
+            host.seed_file(Path::new(&format!("/prefix/{index}/README")), b"")
+                .expect("seed prefix");
+            paths.push_str(&format!(" /prefix/{index}"));
+        }
+        host.seed_file(
+            Path::new("/work/CMakeLists.txt"),
+            format!(
+                "cmake_minimum_required(VERSION 3.20)\nproject(example NONE)\nfind_package(Missing CONFIG QUIET NO_DEFAULT_PATH PATHS{paths})\n"
+            )
+            .as_bytes(),
+        )
+        .expect("seed project");
+        let run_args = |args: &[&str]| {
+            let args: Vec<_> = args.iter().copied().map(BString::from).collect();
+            crate::run(&args, host.clone())
+        };
+        assert_eq!(
+            run_args(&["wefti", "-S", ".", "-B", "out", "-G", "Ninja"]),
+            0,
+            "{}",
+            host.stream_bytes(Stream::Stderr)
+        );
+        let out = Path::new("/work/out");
+        let strict = find_hints::load_saved(host.as_ref(), out).expect("saved trace");
+        assert!(!strict.document.inputs_complete);
+        assert!(matches!(strict.freshness, Freshness::Past(_)));
+        let state = find_hints::load_saved_state(host.as_ref(), out).expect("saved trace");
+        assert_eq!(state.freshness, Freshness::Current);
+
+        let diff = [
+            "wefti",
+            "diff-config",
+            "out",
+            "out",
+            "--only",
+            "packages,cache",
+        ];
+        assert_eq!(run_args(&diff), 0, "{}", host.stream_bytes(Stream::Stderr));
+
+        // A changed cache still makes the trace evidence of a past run.
+        let cache = out.join("CMakeCache.txt");
+        let mut text = host.read_regular(&cache, 1 << 20).expect("read cache");
+        text.extend_from_slice(b"EXTRA:STRING=1\n");
+        host.seed_file(&cache, &text).expect("seed cache");
+        assert_eq!(run_args(&diff), 2);
     }
 
     #[test]
