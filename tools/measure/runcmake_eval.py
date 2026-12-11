@@ -400,8 +400,10 @@ HELPERS = {
     "EXIT_CODE_EXE": "exit_code",
     "EXIT_CRASH_EXE": "exit_crash",
     "PRINT_STDIN_EXE": "print_stdin",
+    "TEST_PRINT_STDIN": "print_stdin",
     "LLVM_RC": "pseudo_llvm-rc",
 }
+HELPER_SUITES = frozenset({"CommandLine", "execute_process", "CTestCommandLine"})
 TEST_ENVIRONMENT = (
     "PATH", "HOME", "USER", "LOGNAME", "LANG", "LC_ALL", "LC_CTYPE", "LC_MESSAGES",
     "SDKROOT", "DEVELOPER_DIR", "WEFTI_VENDORED_DATA_ROOT", "APPIMAGE_EXTRACT_AND_RUN",
@@ -597,12 +599,12 @@ def run(command, cwd, env, timeout):
 
 
 def prepare_helpers(source, directory, env, timeout):
-    """Build the small C fixtures used by CommandLine and execute_process."""
+    """Build the small C fixtures that the HELPER_SUITES read from the HELPERS variables."""
     directory.mkdir()
     compiler = shutil.which("cc")
     if compiler is None:
         raise ValueError("Install a C compiler named cc for the upstream test fixtures.")
-    for name in HELPERS.values():
+    for name in dict.fromkeys(HELPERS.values()):
         code, timed_out, log = run(
             [compiler, str(source / f"{name}.c"), "-o", str(directory / name)],
             directory, env, timeout,
@@ -1384,7 +1386,7 @@ def evaluate(
             suite: sorted({entry.generator for entry in entries}) for suite, entries in registered.items()
         }
         inventory["suite_generators"].update({suite: [generator] for suite in suites if suite in legacy})
-        if {"CommandLine", "execute_process"}.intersection(suites, legacy):
+        if HELPER_SUITES.intersection(suites, legacy):
             settings.update(prepare_helpers(source, work / "helpers", env, timeout))
         relative_source = source.relative_to(source.parents[1])
         lanes = (("oracle", driver), ("wefti", candidate))

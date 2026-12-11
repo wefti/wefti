@@ -124,6 +124,58 @@ class DebuggerBranchTests(unittest.TestCase):
                         self.assertEqual(case["status"], "failed")
 
 
+class HelperFixtureTests(unittest.TestCase):
+    def test_prepare_helpers_builds_print_stdin_once_for_each_variable(self):
+        with TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            commands = []
+
+            def compile_helper(command, cwd, env, timeout):
+                commands.append(command)
+                return 0, False, ""
+
+            with (patch.object(runcmake_eval.shutil, "which", return_value="cc"),
+                  patch.object(runcmake_eval, "run", side_effect=compile_helper)):
+                helpers = runcmake_eval.prepare_helpers(work, work / "helpers", {}, 10)
+            outputs = [Path(command[-1]).name for command in commands]
+            self.assertEqual(outputs.count("print_stdin"), 1)
+            self.assertEqual(helpers["TEST_PRINT_STDIN"], work / "helpers" / "print_stdin")
+            self.assertEqual(helpers["PRINT_STDIN_EXE"], helpers["TEST_PRINT_STDIN"])
+
+    @unittest.skipUnless(os.name == "posix", "CTestCommandLine runs as a legacy suite on POSIX hosts")
+    def test_ctest_command_line_lanes_receive_the_print_stdin_fixture(self):
+        with TemporaryDirectory() as temporary:
+            work = Path(temporary)
+            source = work / "Tests" / "RunCMake"
+            (source / "CTestCommandLine").mkdir(parents=True)
+            (source / "CTestCommandLine" / "RunCMakeTest.cmake").touch()
+            (source / "RunCMake.cmake").touch()
+            candidate = work / "candidate"
+            candidate.touch()
+            candidate.chmod(0o755)
+            fixture = work / "helpers" / "print_stdin"
+            received = []
+
+            def run_lane(driver, target, suite_source, build, wrapper, settings, env, timeout):
+                received.append(settings.get("TEST_PRINT_STDIN"))
+                return {("TestStdin", 1): {"passed": True, "detail": ""}}, {
+                    "complete": True, "timed_out": False, "driver_errors": []}
+
+            argv = ["runcmake_eval.py", "--suite", "CTestCommandLine", "--wefti-bin", str(candidate),
+                    "--json", str(work / "report.json")]
+            with (patch.object(sys, "argv", argv),
+                  patch.dict(os.environ, WEFTI_ORACLE_CMAKE=str(work / "oracle"),
+                             WEFTI_ORACLE_RUNCMAKE_DIR=str(source)),
+                  patch.object(runcmake_eval.subprocess, "check_output", return_value="cmake version 4.5.1\n"),
+                  patch.object(runcmake_eval, "prepare_helpers",
+                               return_value={"TEST_PRINT_STDIN": fixture}) as prepare,
+                  patch.object(runcmake_eval, "run_suite", side_effect=run_lane),
+                  redirect_stdout(io.StringIO()), redirect_stderr(io.StringIO())):
+                self.assertEqual(runcmake_eval.main(), 0)
+            prepare.assert_called_once()
+            self.assertEqual(received, [fixture, fixture])
+
+
 class ParallelSuiteTests(unittest.TestCase):
     def test_jobs_requires_a_positive_integer(self):
         for value in ("0", "-2", "1.5"):
