@@ -3828,7 +3828,7 @@ fn compile_lines_drop_function_style_and_hash_definitions_with_one_warning_each(
     );
 
     let host = wefti_host::PureHost::new("/project".into(), "/usr/bin/cmake".into());
-    compile::dropped_define_warnings(&host, &[t, u, t_release]);
+    compile::dropped_define_warnings(model.generator, &host, &[t, u, t_release]);
     let stderr = host
         .events()
         .into_iter()
@@ -3957,5 +3957,66 @@ fn framework_copies_only_listed_files_that_are_target_sources() -> TestResult {
             "{generator:?}"
         );
     }
+    Ok(())
+}
+
+#[test]
+fn ninja_framework_copies_headers_first_then_other_sources_in_source_order() -> TestResult {
+    let mut model = fixture("Darwin");
+    model.generator = Some(wefti_model::GeneratorKind::Ninja);
+    let mut framework = raw_target("f", TargetKind::SharedLibrary);
+    for (key, value) in [
+        ("FRAMEWORK", "TRUE"),
+        ("PUBLIC_HEADER", "h1.h;h2.h;r0.txt;p1.h"),
+        ("PRIVATE_HEADER", "p1.h"),
+        ("RESOURCE", "r0.txt;r1.txt"),
+    ] {
+        framework.props.set(key.into(), value.into());
+    }
+    let sources = [
+        "r1.txt", "h2.h", "m.c", "p1.h", "loc.dat", "c2.c", "h1.h", "r0.txt",
+    ];
+    framework.sources.extend(sources.map(bt));
+    model.add_target(framework)?;
+    for source in ["loc.dat", "c2.c", "h1.h"] {
+        model
+            .dir_mut(DirId::ROOT)
+            .source_props
+            .entry(format!("/project/{source}").into())
+            .or_default()
+            .set("MACOSX_PACKAGE_LOCATION".into(), "Resources/data".into());
+    }
+    let host = wefti_host::PureHost::default();
+    for source in sources {
+        host.seed_file(std::path::Path::new(&format!("/project/{source}")), b"")?;
+    }
+    let result = crate::resolve(&model, &host, &[ConfigId("Release".into())])?;
+    let graph = result.graphs.first().ok_or("missing graph")?;
+    let copied: Vec<_> = graph
+        .steps
+        .iter()
+        .filter_map(|step| match step {
+            BuildStep::Custom(step)
+                if step
+                    .comment
+                    .as_ref()
+                    .is_some_and(|comment| comment.starts_with(b"Copying OS X Content")) =>
+            {
+                step.outputs.first().map(ToString::to_string)
+            }
+            _ => None,
+        })
+        .collect();
+    assert_eq!(
+        copied,
+        [
+            "f.framework/Versions/A/Headers/h2.h",
+            "f.framework/Versions/A/PrivateHeaders/p1.h",
+            "f.framework/Versions/A/Headers/h1.h",
+            "f.framework/Versions/A/Resources/r1.txt",
+            "f.framework/Versions/A/Resources/data/loc.dat",
+            "f.framework/Versions/A/Resources/r0.txt",
+        ]
+    );
     Ok(())
 }

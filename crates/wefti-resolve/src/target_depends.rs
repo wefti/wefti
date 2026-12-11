@@ -776,16 +776,6 @@ impl Collector<'_> {
             .is_some_and(|target| self.model.is_in_build_system(target))
     }
 
-    fn executable_without_exports(&self, id: TargetId) -> bool {
-        self.model.target(id).is_some_and(|target| {
-            target.kind == TargetKind::Executable
-                && !target
-                    .props
-                    .get(b"ENABLE_EXPORTS")
-                    .is_some_and(|value| truth::is_on(value))
-        })
-    }
-
     fn links_objects(&self, id: TargetId) -> bool {
         self.model.target(id).is_some_and(|target| {
             matches!(
@@ -894,9 +884,6 @@ impl Collector<'_> {
             head: Some(handle(depender)),
             ..EvalContext::default()
         };
-        if self.executable_without_exports(dependee) {
-            return Ok(());
-        }
         // Each frame is one link interface and the position of its next item.
         let mut stack = vec![(usage.direct_link_items(dependee, true, &ctx)?, 0usize)];
         let mut interface_objects = Vec::new();
@@ -921,9 +908,7 @@ impl Collector<'_> {
                     continue;
                 }
                 self.add_target_depend(node, dependency, backtrace, true, false);
-                if !self.executable_without_exports(dependency)
-                    && self.model.target(dependency).is_some()
-                {
+                if self.model.target(dependency).is_some() {
                     stack.push((usage.direct_link_items(dependency, true, &ctx)?, 0));
                 }
             }
@@ -942,9 +927,6 @@ impl Collector<'_> {
         linking: bool,
         cross: bool,
     ) {
-        if linking && self.executable_without_exports(dependee) {
-            return;
-        }
         if !self.in_build_system(dependee) {
             // Follow the utilities of a target that is not in the build system.
             let mut pending: Vec<_> = self.graph.utility_items(dependee).iter().rev().collect();

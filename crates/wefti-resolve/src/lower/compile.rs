@@ -9,7 +9,7 @@ use std::sync::Arc;
 use indexmap::IndexSet;
 use wefti_base::{BString, list, path_lex::Lexical, shell::quote, truth};
 use wefti_genex::{ConfigId, EvalContext};
-use wefti_model::{DirId, GeneratorKind, ProjectModel, Target};
+use wefti_model::{BT, DirId, GeneratorKind, ProjectModel, Target};
 
 use super::artifacts::{compile_pdb, is_darwin};
 use super::launcher;
@@ -754,11 +754,7 @@ pub(super) fn formatted_defines(
     config: &ConfigId,
     group: &CompileGroup,
 ) -> BString {
-    let boundary = group.source_define_start.unwrap_or(group.defines.len());
-    let (target_defines, source_defines) = group
-        .defines
-        .split_at_checked(boundary)
-        .unwrap_or((&group.defines, &[]));
+    let (target_defines, source_defines) = split_defines(group);
     let mut target_defs: Vec<&[u8]> = target_defines
         .iter()
         .map(|define| define.value.as_slice())
@@ -812,46 +808,73 @@ fn dropped_define_reason(define: &[u8]) -> Option<&'static str> {
     }
 }
 
-/// Warn once for each preprocessor definition that the compile lines drop.
+fn split_defines(group: &CompileGroup) -> (&[BT<BString>], &[BT<BString>]) {
+    let boundary = group.source_define_start.unwrap_or(group.defines.len());
+    group
+        .defines
+        .split_at_checked(boundary)
+        .unwrap_or((&group.defines, &[]))
+}
+
+fn unique_target_defines(group: &CompileGroup) -> impl Iterator<Item = &BT<BString>> {
+    let mut seen = HashSet::new();
+    split_defines(group)
+        .0
+        .iter()
+        .filter(move |define| seen.insert(define.value.as_slice()))
+}
+
+/// Warn once for each preprocessor definition that the Makefile and Ninja compile lines drop.
 ///
-/// Source definitions warn for each source, and target definitions warn once for each
-/// target, configuration, and language.
-#[cfg_attr(
-    not(test),
-    expect(
-        dead_code,
-        reason = "`pipeline.rs` calls this after `cmp0128_warnings` in a follow-up change"
-    )
-)]
-pub(crate) fn dropped_define_warnings(host: &dyn wefti_host::Host, targets: &[ResolvedTarget]) {
+/// Source definitions warn for each source. Target definitions warn once for each unique
+/// value, target, configuration, and language. Ninja warns in source order. The Makefile
+/// generators warn for the target definitions of each language first, then for the sources.
+pub(crate) fn dropped_define_warnings(
+    generator: Option<GeneratorKind>,
+    host: &dyn wefti_host::Host,
+    targets: &[ResolvedTarget],
+) {
+    if generator.is_some_and(GeneratorKind::is_ide) {
+        return;
+    }
+    let languages_first = matches!(
+        generator,
+        Some(GeneratorKind::UnixMakefiles | GeneratorKind::NMakeMakefiles)
+    );
     let mut by_target = indexmap::IndexMap::<_, Vec<_>>::new();
     for facts in targets {
         by_target.entry(facts.id).or_default().push(facts);
     }
     for facts in by_target.into_values().flatten() {
-        let mut warned_languages = HashSet::new();
-        for unit in &facts.compile_units {
-            let Some(group) = facts.compile_groups.get(unit.group) else {
-                continue;
-            };
-            let boundary = group.source_define_start.unwrap_or(group.defines.len());
-            let (target_defines, source_defines) = group
-                .defines
-                .split_at_checked(boundary)
-                .unwrap_or((&group.defines, &[]));
-            let target_defines = if warned_languages.insert(group.language.as_slice()) {
-                target_defines
-            } else {
-                &[]
-            };
-            for define in source_defines.iter().chain(target_defines) {
-                if let Some(reason) = dropped_define_reason(&define.value) {
-                    let message = format!(
-                        "WARNING: {reason} may not be passed on the compiler command line because many compilers do not support it.\nCMake is dropping a preprocessor definition: {}\nConsider defining the macro in a (configured) header file.\n\n",
-                        define.value
-                    );
-                    host.write_out(wefti_host::Stream::Stderr, message.as_bytes());
+        let groups: Vec<_> = facts
+            .compile_units
+            .iter()
+            .filter_map(|unit| facts.compile_groups.get(unit.group))
+            .collect();
+        let mut dropped = Vec::new();
+        if languages_first {
+            let mut languages = std::collections::BTreeMap::new();
+            for group in &groups {
+                languages.entry(group.language.as_slice()).or_insert(*group);
+            }
+            dropped.extend(languages.into_values().flat_map(unique_target_defines));
+            dropped.extend(groups.iter().flat_map(|group| split_defines(group).1));
+        } else {
+            let mut warned_languages = HashSet::new();
+            for group in groups {
+                dropped.extend(split_defines(group).1);
+                if warned_languages.insert(group.language.as_slice()) {
+                    dropped.extend(unique_target_defines(group));
                 }
+            }
+        }
+        for define in dropped {
+            if let Some(reason) = dropped_define_reason(&define.value) {
+                let message = format!(
+                    "WARNING: {reason} may not be passed on the compiler command line because many compilers do not support it.\nCMake is dropping a preprocessor definition: {}\nConsider defining the macro in a (configured) header file.\n\n",
+                    define.value
+                );
+                host.write_out(wefti_host::Stream::Stderr, message.as_bytes());
             }
         }
     }

@@ -414,7 +414,7 @@ pub struct CompileGroup {
     pub flags: Vec<BT<BString>>,
     /// Index of the first source- or file-set-level compile flag, if present.
     pub source_flag_start: Option<usize>,
-    /// Source- and file-set-level `COMPILE_OPTIONS` entry spans `(start, len)` inside `flags`.
+    /// Source-level `COMPILE_OPTIONS` entry spans `(start, len)` inside `flags`.
     pub source_option_groups: Vec<(usize, usize)>,
     /// Preprocessor definitions (`NAME` or `NAME=value`).
     pub defines: Vec<BT<BString>>,

@@ -160,7 +160,21 @@ pub(crate) fn apply_compile_properties(
                         .flags
                         .push(BT::new(BString::from("SHELL:"), entry.backtrace));
                 } else {
-                    group.flags.extend(items);
+                    let xcode = usage.ide() == Some(crate::ide::IdeFlavor::Xcode);
+                    group.flags.extend(items.into_iter().map(|item| {
+                        if !item.value.starts_with(b"SHELL:") {
+                            return item;
+                        }
+                        let quoted = if xcode {
+                            crate::lower::xcode_flag_escape(&item.value)
+                        } else {
+                            crate::lower::cmake_posix_quote(&item.value)
+                        };
+                        BT::new(
+                            [b"SHELL:".as_slice(), &quoted].concat().into(),
+                            item.backtrace,
+                        )
+                    }));
                 }
                 group
                     .source_option_groups
@@ -176,12 +190,16 @@ pub(crate) fn apply_compile_properties(
                 for entry in property_entries(&member.set.props, &key) {
                     let items =
                         usage.file_set_paths(owner, &key, std::slice::from_ref(&entry), &ctx)?;
-                    if !items.is_empty() {
-                        let start = group.flags.len();
-                        group.flags.extend(items);
-                        group
-                            .source_option_groups
-                            .push((start, group.flags.len() - start));
+                    for item in items {
+                        if let Some(payload) = item.value.strip_prefix(b"SHELL:") {
+                            group.flags.extend(
+                                usage::link_options::shell_arguments(payload)
+                                    .into_iter()
+                                    .map(|arg| BT::new(arg, item.backtrace.clone())),
+                            );
+                        } else {
+                            group.flags.push(item);
+                        }
                     }
                 }
             }

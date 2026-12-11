@@ -563,23 +563,8 @@ impl<'a> UsageResolver<'a> {
         ctx: &EvalContext,
     ) -> Result<bool, ResolveError> {
         let target = self.target(owner)?;
-        if !self.has_runtime_default(target, lang) {
+        if target.is_imported() || !self.has_runtime_default(target, lang) {
             return Ok(false);
-        }
-        if target.is_imported() {
-            if !interface {
-                return Ok(false);
-            }
-            return Ok(super::artifacts::imported_property(
-                target,
-                b"IMPORTED_LINK_INTERFACE_LANGUAGES",
-                &ctx.config,
-            )
-            .is_some_and(|(_, langs)| {
-                list::split(&langs, list::Empty::Drop)
-                    .iter()
-                    .any(|item| item.as_slice() == lang)
-            }));
         }
         if interface
             && !matches!(
@@ -640,13 +625,8 @@ impl<'a> UsageResolver<'a> {
             if id == owner {
                 continue;
             }
-            let kind = match self.target(id)?.kind {
-                TargetKind::ObjectLibrary if !interface => ResolvedLinkKind::Objects(id),
-                TargetKind::InterfaceLibrary | TargetKind::ObjectLibrary => {
-                    ResolvedLinkKind::Interface(id)
-                }
-                _ => ResolvedLinkKind::Library(id),
-            };
+            let kind =
+                target_link_kind(id, self.target(id)?, !interface).unwrap_or(ResolvedLinkKind::Raw);
             resolved.push(ResolvedLinkItem {
                 text: BT::new(name, Default::default()),
                 kind,
@@ -848,20 +828,12 @@ impl<'a> UsageResolver<'a> {
                 }
                 continue;
             }
-            let linkable = match self.model.find_target(origin.lookup_dir, value) {
-                Some(id) => Some((id, self.target(id)?)).filter(|(_, target)| {
-                    target.kind != TargetKind::Executable || super::on(target, b"ENABLE_EXPORTS")
-                }),
+            let target_kind = match self.model.find_target(origin.lookup_dir, value) {
+                Some(id) => target_link_kind(id, self.target(id)?, direct),
                 None => None,
             };
-            let kind = if let Some((id, target)) = linkable {
-                match target.kind {
-                    TargetKind::ObjectLibrary if direct => ResolvedLinkKind::Objects(id),
-                    TargetKind::InterfaceLibrary | TargetKind::ObjectLibrary => {
-                        ResolvedLinkKind::Interface(id)
-                    }
-                    _ => ResolvedLinkKind::Library(id),
-                }
+            let kind = if let Some(kind) = target_kind {
+                kind
             } else if (wefti_base::path_lex::Lexical::new(value).absolute()
                 || self
                     .source_paths
@@ -990,6 +962,19 @@ fn literal_link(value: &[u8]) -> bool {
 
 pub(super) const DIRECT: &[u8] = b"INTERFACE_LINK_LIBRARIES_DIRECT";
 pub(super) const EXCLUDE: &[u8] = b"INTERFACE_LINK_LIBRARIES_DIRECT_EXCLUDE";
+
+/// Return the link kind of a target named by a link item, or `None` for an executable
+/// without `ENABLE_EXPORTS`, which links as a plain name.
+fn target_link_kind(id: TargetId, target: &Target, direct: bool) -> Option<ResolvedLinkKind> {
+    match target.kind {
+        TargetKind::Executable if !super::on(target, b"ENABLE_EXPORTS") => None,
+        TargetKind::ObjectLibrary if direct => Some(ResolvedLinkKind::Objects(id)),
+        TargetKind::InterfaceLibrary | TargetKind::ObjectLibrary => {
+            Some(ResolvedLinkKind::Interface(id))
+        }
+        _ => Some(ResolvedLinkKind::Library(id)),
+    }
+}
 
 #[derive(Default)]
 struct Injection {

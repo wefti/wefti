@@ -325,3 +325,67 @@ fn toolchains_come_from_the_enabled_compiler_variables() -> TestResult {
     assert_eq!(languages, ["CXX", "C"]);
     Ok(())
 }
+
+#[test]
+fn source_compile_options_keep_shell_prefix_and_file_sets_expand_it() -> TestResult {
+    let mut model = project();
+    model.generator = Some(wefti_model::GeneratorKind::Ninja);
+    let host = PureHost::default();
+    for path in ["/src/a.c", "/src/b.c"] {
+        host.seed_file(Path::new(path), b"")?;
+    }
+    let library = model.add_target(target("t", TargetKind::StaticLibrary, &["a.c"]))?;
+    let mut set = FileSet {
+        target: library,
+        name: "fs".into(),
+        kind: FileSetKind::Sources,
+        scope: UsageScope::Private,
+        base_dirs: vec![entry("/src")],
+        files: vec![entry("b.c")],
+        props: Default::default(),
+    };
+    set.props
+        .set("COMPILE_OPTIONS".into(), "SHELL:-e -f;-g h".into());
+    model.add_file_set(set)?;
+    model
+        .dir_mut(DirId::ROOT)
+        .source_props
+        .entry("/src/a.c".into())
+        .or_default()
+        .set("COMPILE_OPTIONS".into(), "SHELL:-a -b;-c d".into());
+    let result = resolve(&model, &host, &[])?;
+    let shell = |name: &str| {
+        result.graphs[0].steps.iter().find_map(|step| match step {
+            BuildStep::Compile {
+                source, invocation, ..
+            } if source.ends_with(name.as_bytes()) => Some(invocation.shell_text().to_string()),
+            _ => None,
+        })
+    };
+    let a = shell("a.c").ok_or("Missing a.c compile.")?;
+    let b = shell("b.c").ok_or("Missing b.c compile.")?;
+    assert!(a.contains(r#" "SHELL:-a -b" "-c d" "#), "{a}");
+    assert!(b.contains(r#" -e -f "-g h" "#), "{b}");
+    let resolved = &result.targets[0];
+    let group = |name: &str| {
+        resolved
+            .compile_units
+            .iter()
+            .find(|unit| unit.source.value.ends_with(name.as_bytes()))
+            .and_then(|unit| resolved.compile_groups.get(unit.group))
+    };
+    let b_group = group("b.c").ok_or("Missing b.c group.")?;
+    assert!(b_group.source_option_groups.is_empty());
+    let b_flags: Vec<_> = b_group
+        .flags
+        .iter()
+        .map(|flag| flag.value.to_string())
+        .collect();
+    assert!(
+        b_flags.ends_with(&["-e".into(), "-f".into(), "-g h".into()]),
+        "{b_flags:?}"
+    );
+    let a_group = group("a.c").ok_or("Missing a.c group.")?;
+    assert_eq!(a_group.source_option_groups.len(), 1);
+    Ok(())
+}

@@ -333,41 +333,10 @@ fn prepare_ninja(
     host: &dyn Host,
     paths: NinjaBundlePaths<'_>,
 ) -> Result<PreparedBundle, ResolveError> {
-    let source_dir = &model.dir(target.dir).source_dir;
     let relative = |path: &[u8]| build_relative(model, path);
     let mut mac_content_folders = indexmap::IndexSet::<BString>::new();
-    let mut content_entries: Vec<(BString, BString)> = Vec::new();
-    let mut seen_copies = indexmap::IndexSet::<(BString, BString)>::new();
-
     let sources = bundle_sources(model, target, resolved, inputs, paths.app)?;
-    if !paths.app {
-        for (property, directory) in [
-            (b"PUBLIC_HEADER".as_slice(), b"Headers".as_slice()),
-            (b"PRIVATE_HEADER", b"PrivateHeaders"),
-            (b"RESOURCE", b"Resources"),
-        ] {
-            let Some(values) = target.props.get(property).filter(|value| !value.is_empty()) else {
-                continue;
-            };
-            for value in list::split(values, list::Empty::Drop) {
-                let source = join(source_dir, &value);
-                if !sources.contains(&source) {
-                    continue;
-                }
-                let loc = BString::from(directory);
-                if seen_copies.insert((source.clone(), loc.clone())) {
-                    content_entries.push((source, loc));
-                }
-            }
-        }
-    }
-    for (source, location) in
-        collect_package_location_entries(model, target, inputs, paths.app, &sources)
-    {
-        if seen_copies.insert((source.clone(), location.clone())) {
-            content_entries.push((source, location));
-        }
-    }
+    let content_entries = bundle_content(model, target, inputs, paths.app, &sources);
 
     let mut steps = Vec::with_capacity(content_entries.len());
     for (source, raw_location) in content_entries {
@@ -557,6 +526,85 @@ fn collect_package_location_entries(
     }
     entries
 }
+
+/// Return the bundle content copies: header sources first, then the other sources that
+/// do not compile, each group in source order.
+fn bundle_content(
+    model: &ProjectModel,
+    target: &Target,
+    inputs: Option<&TargetInputs>,
+    app: bool,
+    sources: &indexmap::IndexSet<BString>,
+) -> Vec<(BString, BString)> {
+    let directory = model.dir(target.dir);
+    let mut listed = std::collections::HashMap::new();
+    if app {
+        listed.extend(collect_package_location_entries(
+            model, target, inputs, true, sources,
+        ));
+    } else {
+        for (property, folder) in [
+            (b"PUBLIC_HEADER".as_slice(), b"Headers".as_slice()),
+            (b"PRIVATE_HEADER", b"PrivateHeaders"),
+            (b"RESOURCE", b"Resources"),
+        ] {
+            for value in target
+                .props
+                .get(property)
+                .map(|values| list::split(values, list::Empty::Drop))
+                .unwrap_or_default()
+            {
+                listed.insert(join(&directory.source_dir, &value), BString::from(folder));
+            }
+        }
+    }
+    let mut headers = Vec::new();
+    let mut others = Vec::new();
+    for source in sources {
+        let props = crate::sources::properties(directory, source);
+        let Some(location) = listed
+            .get(source)
+            .or_else(|| props.get(b"MACOSX_PACKAGE_LOCATION"))
+            .cloned()
+        else {
+            continue;
+        };
+        let on = |name: &[u8]| props.get(name).is_some_and(|value| truth::is_on(value));
+        let (_, extension) = Lexical::new(source).stem_extension(true);
+        let extension = extension.strip_prefix(b".").unwrap_or(extension);
+        if on(b"HEADER_FILE_ONLY") {
+            headers.push((source.clone(), location));
+        } else if on(b"EXTERNAL_OBJECT")
+            || super::source_language(model, target, source).is_some()
+            || OTHER_KIND_EXTENSIONS.contains(&extension.to_ascii_lowercase().as_slice())
+        {
+            continue;
+        } else if HEADER_EXTENSIONS.contains(&extension) {
+            headers.push((source.clone(), location));
+        } else {
+            others.push((source.clone(), location));
+        }
+    }
+    headers.extend(others);
+    headers
+}
+
+const HEADER_EXTENSIONS: &[&[u8]] = &[
+    b"h", b"hh", b"h++", b"hm", b"hpp", b"hxx", b"in", b"txx", b"inl",
+];
+
+const OTHER_KIND_EXTENSIONS: &[&[u8]] = &[
+    b"o",
+    b"obj",
+    b"lo",
+    b"def",
+    b"idl",
+    b"resx",
+    b"appxmanifest",
+    b"manifest",
+    b"pfx",
+    b"xaml",
+];
 
 fn adjust_package_location(location: &[u8], desktop: bool) -> &[u8] {
     if desktop {

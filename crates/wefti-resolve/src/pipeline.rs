@@ -385,6 +385,7 @@ fn resolve_project_with_timing(
     }
     warn_link_flags(model, host, &targets);
     lower::cmp0128_warnings(model, host, &targets);
+    lower::compile::dropped_define_warnings(model.generator, host, &targets);
     let install_start = lower_timing.map(|_| host.monotonic());
     let install_result = lower::lower_install_manifest_with_configs(
         model,

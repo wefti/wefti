@@ -1291,3 +1291,75 @@ fn file_set_list_expansion_decodes_semicolons_without_stripping_literal_backslas
     assert_eq!(resolved_literal.targets.len(), 2);
     Ok(())
 }
+
+#[test]
+fn dropped_definitions_warn_in_generator_order() -> TestResult {
+    let expected = |values: &[&str]| {
+        values
+            .iter()
+            .map(|value| {
+                let reason = if value.contains('(') {
+                    "Function-style preprocessor definitions"
+                } else {
+                    "Preprocessor definitions containing '#'"
+                };
+                format!(
+                    "WARNING: {reason} may not be passed on the compiler command line because many compilers do not support it.\nCMake is dropping a preprocessor definition: {value}\nConsider defining the macro in a (configured) header file.\n\n"
+                )
+            })
+            .collect::<String>()
+    };
+    let cases = [
+        (
+            wefti_model::GeneratorKind::Ninja,
+            expected(&[
+                "C=s#t", "X=a#b", "F(x)=x", "Y=c#d", "D1=a#b", "S=s#t", "S=s#t", "G(y)=y", "X=a#b",
+                "F(x)=x", "D1=a#b", "A=s#t", "D1=a#b",
+            ]),
+        ),
+        (
+            wefti_model::GeneratorKind::UnixMakefiles,
+            expected(&[
+                "X=a#b", "F(x)=x", "D1=a#b", "X=a#b", "F(x)=x", "Y=c#d", "D1=a#b", "C=s#t",
+                "S=s#t", "S=s#t", "G(y)=y", "A=s#t", "D1=a#b",
+            ]),
+        ),
+        (wefti_model::GeneratorKind::Xcode, String::new()),
+    ];
+    for (generator, expected) in cases {
+        let (mut model, host) = fixture()?;
+        model.generator = Some(generator);
+        let root = if cfg!(windows) {
+            "C:/work/src"
+        } else {
+            "/work/src"
+        };
+        let sources = ["c.cpp", "b.c", "a.c", "m.c"].map(|name| format!("{root}/{name}"));
+        for path in &sources {
+            host.seed_file(Path::new(path), b"")?;
+        }
+        let mut t = target("t", TargetKind::StaticLibrary, &["c.cpp", "b.c", "a.c"]);
+        for define in [
+            "X=a#b",
+            "F(x)=x",
+            "X=a#b",
+            "$<$<COMPILE_LANGUAGE:CXX>:Y=c#d>",
+        ] {
+            t.usage.push(UsageField::CompileDefinitions, entry(define));
+        }
+        model.add_target(t)?;
+        model.add_target(target("e", TargetKind::Executable, &["m.c"]))?;
+        let dir = model.dir_mut(DirId::ROOT);
+        dir.usage
+            .push(UsageField::CompileDefinitions, entry("D1=a#b"));
+        for (path, defines) in sources.iter().zip(["C=s#t", "S=s#t;S=s#t;G(y)=y", "A=s#t"]) {
+            dir.source_props
+                .entry(path.as_str().into())
+                .or_default()
+                .set("COMPILE_DEFINITIONS".into(), defines.into());
+        }
+        resolve(&model, &host, &[])?;
+        assert_eq!(stderr(&host), expected, "{generator:?}");
+    }
+    Ok(())
+}
