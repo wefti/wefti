@@ -555,10 +555,20 @@ impl<'a> WalkDirs<'a> {
         Ok((!usable_only || self.usable(&snapshot)).then_some(snapshot))
     }
 
-    fn resolve(&self, directory: &Path, target: &Path) -> Option<(PathBuf, FileKind)> {
+    /// Resolve the link `target` in `directory` through usable snapshots.
+    ///
+    /// The flag is `true` if the result and each directory that the resolution
+    /// read are below `root`.
+    fn resolve(
+        &self,
+        root: &Path,
+        directory: &Path,
+        target: &Path,
+    ) -> Option<(PathBuf, FileKind, bool)> {
         let mut steps: Vec<_> = link_steps(target)?.into_iter().rev().collect();
         let mut current = directory.to_owned();
         let mut hops = 0;
+        let mut inside = true;
         while let Some(step) = steps.pop() {
             let LinkStep::Name(name) = step else {
                 if let Some(parent) = current.parent() {
@@ -566,6 +576,7 @@ impl<'a> WalkDirs<'a> {
                 }
                 continue;
             };
+            inside &= current.starts_with(root);
             let snapshot = self.snapshot(&current, true).ok()??;
             let (entry, target) = snapshot.find(&name)?;
             match entry.kind {
@@ -574,6 +585,7 @@ impl<'a> WalkDirs<'a> {
                     return Some((
                         current.join(wefti_host::path::to_native(&name)),
                         FileKind::File,
+                        inside,
                     ));
                 }
                 FileKind::Symlink if hops < MAX_LINK_HOPS => {
@@ -583,7 +595,8 @@ impl<'a> WalkDirs<'a> {
                 _ => return None,
             }
         }
-        Some((current, FileKind::Dir))
+        let inside = inside && current.starts_with(root);
+        Some((current, FileKind::Dir, inside))
     }
 
     pub(super) fn stamps(self) -> DirStamps {
@@ -689,14 +702,17 @@ fn sdk_link(
     target: PathBuf,
     child: PathBuf,
 ) -> HostResult<SdkEntry> {
-    if let Some((resolved, kind)) = walk.resolve(directory, &target) {
+    if let Some((resolved, kind, inside)) = walk.resolve(canonical, directory, &target) {
+        // A stamped walk resolves only through directories that this user
+        // cannot change, and keeps their stamps. Without stamps, the generation
+        // of the root covers only the directories below the root.
         return Ok(SdkEntry::SymlinkResolved {
+            observe: !inside && walk.store.is_none(),
             name,
             target,
             child,
             resolved,
             kind,
-            observe: false,
         });
     }
     let host = walk.host;

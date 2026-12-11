@@ -4,9 +4,9 @@ use std::path::Path;
 use std::sync::Arc;
 use std::sync::atomic::AtomicBool;
 
-use wefti_host::{Host, HostError, HostResult, PureHost, WriteMode};
+use wefti_host::{Host, HostError, HostResult, MemoHost, PureHost, WriteMode};
 
-use super::TraceMemo;
+use super::{TraceMemo, sdk_tree_listing_digest};
 
 fn io(error: std::io::Error) -> HostError {
     HostError::from_io(error, None)
@@ -48,6 +48,46 @@ fn verification_memos_keep_no_answers() -> HostResult<()> {
     base.write(&include.join("new.h"), b"n", WriteMode::CreateNew)?;
     assert_ne!(memo.sdk_digest(base.as_ref(), &include)?, first);
     assert_eq!(memo.sdk_graph_hits(), 0);
+    Ok(())
+}
+
+/// A host without directory stamps validates a listing only with the
+/// generation of its root. A link that leaves the root through `..` must keep
+/// its own check, so that a change outside the root gives a new listing.
+#[test]
+fn unstamped_listings_check_links_that_leave_the_root() -> HostResult<()> {
+    let base: Arc<dyn Host> = Arc::new(PureHost::new("/work".into(), "/work/cmake".into()));
+    assert!(!base.directory_times_track_names());
+    let include = sdk(base.as_ref(), Path::new("/work/sdk"))?;
+    let external = Path::new("/work/ext/inc");
+    base.create_dir_all(external)?;
+    base.write(&external.join("e.h"), b"e", WriteMode::CreateNew)?;
+    base.symlink(Path::new("../../../ext/inc/e.h"), &include.join("e.h"))?;
+    let host = Arc::new(MemoHost::from_shared(Arc::clone(&base)));
+    let memo = TraceMemo::with_generation(Arc::clone(&host));
+
+    let first = memo.sdk_digest(host.as_ref(), &include)?;
+    assert_eq!(first, sdk_tree_listing_digest(base.as_ref(), &include)?);
+    assert_eq!(memo.sdk_digest(host.as_ref(), &include)?, first);
+    assert_eq!(memo.sdk_graph_hits(), 1);
+    {
+        let sdk = memo
+            .sdk
+            .lock()
+            .map_err(|_| io(std::io::Error::other("lock")))?;
+        let listing = sdk
+            .done
+            .get(&include)
+            .ok_or_else(|| io(std::io::Error::other("no listing")))?;
+        // The links that stay below the root need no check of their own.
+        let links: Vec<_> = listing.links.iter().map(|link| link.path.clone()).collect();
+        assert_eq!(links, [include.join("e.h")]);
+    }
+
+    host.remove_file(&external.join("e.h"))?;
+    let second = memo.sdk_digest(host.as_ref(), &include)?;
+    assert_ne!(second, first);
+    assert_eq!(second, sdk_tree_listing_digest(base.as_ref(), &include)?);
     Ok(())
 }
 
