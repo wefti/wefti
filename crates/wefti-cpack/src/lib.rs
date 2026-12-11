@@ -59,6 +59,9 @@ pub enum CpackError {
     /// A host operation failed.
     #[error(transparent)]
     Host(#[from] wefti_host::HostError),
+    /// An install script failed. The script reported the cause when it failed.
+    #[error("Error when running the install script")]
+    InstallScript,
 }
 
 /// Parsed `cpack` command line.
@@ -364,6 +367,9 @@ fn run_with_factory(
         if generator.name() == "External" {
             generators::external::initialize(&mut interp)?;
         }
+        if generator.name() == "Bundle" {
+            generators::bundle::initialize(&mut interp)?;
+        }
         if let Err(err) = generator
             .prepare_config(host.as_ref(), &mut interp, &options.cwd)
             .and_then(|()| {
@@ -377,9 +383,11 @@ fn run_with_factory(
             })
         {
             let package_name = interp.cx().var_or_empty(b"CPACK_PACKAGE_NAME");
-            return Err(error(format!(
-                "{err}\nCPack Error: Error when generating package: {package_name}",
-            )));
+            let generating = format!("Error when generating package: {package_name}");
+            return Err(error(match err {
+                CpackError::InstallScript => generating,
+                err => format!("{err}\nCPack Error: {generating}"),
+            }));
         }
         let updated = snapshot(&mut interp);
         let mut cx = interp.cx();
@@ -502,6 +510,17 @@ fn package(
         host.as_ref(),
         format!("Create package using {}", generator.name()),
     );
+    if let Some(value) = stage::unknown_grouping(&cfg) {
+        host.write_out(
+            Stream::Stderr,
+            format!(
+                "CPack Warning: [{}] requested component grouping type <{}> UNKNOWN not in (ALL_COMPONENTS_IN_ONE,IGNORE,ONE_PER_GROUP)\n",
+                generator.name(),
+                BString::from(value)
+            )
+            .as_bytes(),
+        );
+    }
     log(host.as_ref(), "Install projects");
     if cli.verbose || cli.debug {
         let level = if cli.debug { "Debug" } else { "Verbose" };

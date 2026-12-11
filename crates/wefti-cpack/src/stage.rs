@@ -8,7 +8,7 @@ use std::sync::Arc;
 
 use wefti_base::{BString, ByteSlice, hash::HashAlgo, list, truth};
 use wefti_eval::{CmdError, CmdResult, Cx, Interp};
-use wefti_host::path::{from_native, to_native};
+use wefti_host::path::{from_native, from_native_cmake, to_native};
 use wefti_host::{
     CommandSpec, FileKind, Follow, Host, HostResult, Input, Output, ProcessResult, RunRequest,
 };
@@ -226,7 +226,7 @@ fn install_projects(
                     .then(|| component_files::snapshot(host.as_ref(), &scanned))
                     .transpose()?;
                 let installed =
-                    install_project(host, options, cfg, &build, config, component, location)?;
+                    install_project(host, cwd, options, cfg, &build, config, component, location)?;
                 let suffix = if separate {
                     linux_suffix(cfg, component)
                 } else {
@@ -382,8 +382,13 @@ impl InstallLocation {
     }
 }
 
+#[expect(
+    clippy::too_many_arguments,
+    reason = "each argument is one independent input of one project install"
+)]
 fn install_project(
     host: &Arc<dyn Host>,
+    cwd: &Path,
     options: &CPackOptions,
     cfg: &CpackConfig,
     build: &Path,
@@ -395,9 +400,12 @@ fn install_project(
         inner: Arc::clone(host),
         verbose: options.verbose,
     });
-    let mut interp = interpreter(&install_host, build, options, None)?;
+    // CPack runs the install script in its own working directory, which relative
+    // `if(EXISTS)` and `include()` paths use.
+    let mut interp = interpreter(&install_host, cwd, options, None)?;
     let _env = location.environment(host.as_ref());
     let mut cx = interp.cx();
+    clear_directories(&mut cx, build);
     cx.set_var(b"CMAKE_INSTALL_PREFIX", location.prefix);
     // The install script derives CMAKE_INSTALL_CONFIG_NAME from BUILD_TYPE.
     if !config.is_empty() {
@@ -432,8 +440,12 @@ fn install_project(
             cx.set_var(variable, value.into());
         }
     }
-    // Everything in an APK is relative to its root.
-    if cfg.get(b"CPACK_GENERATOR") == Some(b"APK") {
+    // These generators package only paths below the install prefix. The install
+    // script then stops at an absolute destination before it writes a file there.
+    if matches!(
+        cfg.get(b"CPACK_GENERATOR"),
+        Some(b"APK" | b"IFW" | b"NSIS" | b"NSIS64" | b"NuGet" | b"WIX")
+    ) {
         cx.set_var(b"CMAKE_ERROR_ON_ABSOLUTE_INSTALL_DESTINATION", "1".into());
     }
     for entry in cfg.list(b"CPACK_CUSTOM_INSTALL_VARIABLES") {
@@ -442,12 +454,12 @@ fn install_project(
             cx.set_var(name, value.into());
         }
     }
-    let file = build.join("cmake_install.cmake");
-    if interp.run_script(&file).exit_code != 0 {
-        return Err(error(format!(
-            "Error when running the install script: {}",
-            file.display()
-        )));
+    if interp
+        .run_script(&build.join("cmake_install.cmake"))
+        .exit_code
+        != 0
+    {
+        return Err(CpackError::InstallScript);
     }
     Ok(list::split(
         &interp
@@ -455,6 +467,33 @@ fn install_project(
             .var_or_empty(b"CMAKE_ABSOLUTE_DESTINATION_FILES"),
         list::Empty::Drop,
     ))
+}
+
+/// Give the install script the directory state of a CPack install, which has no
+/// source or binary directory.
+///
+/// The four directory variables are empty, and the directory itself is the root of
+/// the filesystem. A relative path in a file command, for example
+/// `file(INSTALL a DESTINATION etc)`, then resolves to `/etc` as in CMake. With
+/// `DESTDIR` set, the install script writes it below the staging directory.
+fn clear_directories(cx: &mut Cx<'_>, build: &Path) {
+    let root = build
+        .ancestors()
+        .last()
+        .map(from_native_cmake)
+        .unwrap_or_default();
+    let id = cx.current_dir_id();
+    let directory = cx.project().dir_mut(id);
+    directory.source_dir = root.clone();
+    directory.binary_dir = root;
+    for name in [
+        b"CMAKE_SOURCE_DIR".as_slice(),
+        b"CMAKE_BINARY_DIR",
+        b"CMAKE_CURRENT_SOURCE_DIR",
+        b"CMAKE_CURRENT_BINARY_DIR",
+    ] {
+        cx.set_var(name, BString::default());
+    }
 }
 
 const CPACK_DIRECTORY_PERMISSIONS: &[u8] = b"CPACK_INSTALL_DEFAULT_DIRECTORY_PERMISSIONS";
@@ -807,49 +846,69 @@ fn linux_suffix<'a>(cfg: &'a CpackConfig, component: &'a [u8]) -> &'a [u8] {
     }
 }
 
+/// The component grouping of the package (`CPACK_COMPONENTS_GROUPING`).
+///
+/// The value is case-sensitive. An unknown value selects the generator default (see
+/// [`unknown_grouping`]). Without a value, the legacy variables apply when they are
+/// defined, in this order: `CPACK_COMPONENTS_ONE_PACKAGE_PER_GROUP`,
+/// `CPACK_COMPONENTS_IGNORE_GROUPS`, and `CPACK_COMPONENTS_ALL_IN_ONE_PACKAGE`.
 pub(crate) fn grouping(cfg: &CpackConfig) -> ComponentGrouping {
-    if matches!(cfg.get(b"CPACK_GENERATOR"), Some(b"DEB" | b"RPM")) {
-        return match cfg.get(b"CPACK_COMPONENTS_GROUPING") {
-            Some(b"ALL_COMPONENTS_IN_ONE") => ComponentGrouping::AllComponentsInOne,
-            Some(b"IGNORE") => ComponentGrouping::Ignore,
-            Some(b"ONE_PER_GROUP") => ComponentGrouping::OnePerGroup,
-            _ if cfg.get(b"CPACK_COMPONENTS_ONE_PACKAGE_PER_GROUP").is_some() => {
-                ComponentGrouping::OnePerGroup
-            }
-            _ if cfg.get(b"CPACK_COMPONENTS_IGNORE_GROUPS").is_some() => ComponentGrouping::Ignore,
-            _ if cfg.get(b"CPACK_COMPONENTS_ALL_IN_ONE_PACKAGE").is_some() => {
-                ComponentGrouping::AllComponentsInOne
-            }
-            _ => ComponentGrouping::OnePerGroup,
-        };
+    if let Some(value) = requested_grouping(cfg) {
+        return named_grouping(value).unwrap_or_else(|| default_grouping(cfg));
     }
-    match cfg.get(b"CPACK_COMPONENTS_GROUPING") {
-        Some(value) if value.eq_ignore_ascii_case(b"ALL_COMPONENTS_IN_ONE") => {
-            ComponentGrouping::AllComponentsInOne
-        }
-        Some(value) if value.eq_ignore_ascii_case(b"IGNORE") => ComponentGrouping::Ignore,
-        Some(value) if value.eq_ignore_ascii_case(b"ONE_PER_GROUP") => {
-            ComponentGrouping::OnePerGroup
-        }
-        _ if cfg.on(b"CPACK_COMPONENTS_ALL_IN_ONE_PACKAGE") => {
-            ComponentGrouping::AllComponentsInOne
-        }
-        _ if cfg.on(b"CPACK_COMPONENTS_IGNORE_GROUPS") => ComponentGrouping::Ignore,
-        _ => ComponentGrouping::OnePerGroup,
+    if cfg.get(b"CPACK_COMPONENTS_ONE_PACKAGE_PER_GROUP").is_some() {
+        ComponentGrouping::OnePerGroup
+    } else if cfg.get(b"CPACK_COMPONENTS_IGNORE_GROUPS").is_some() {
+        ComponentGrouping::Ignore
+    } else if cfg.get(b"CPACK_COMPONENTS_ALL_IN_ONE_PACKAGE").is_some() {
+        ComponentGrouping::AllComponentsInOne
+    } else {
+        default_grouping(cfg)
+    }
+}
+
+/// The `CPACK_COMPONENTS_GROUPING` value when it names no grouping. CPack warns about
+/// it and uses the generator default.
+pub(crate) fn unknown_grouping(cfg: &CpackConfig) -> Option<&[u8]> {
+    requested_grouping(cfg).filter(|value| named_grouping(value).is_none())
+}
+
+fn requested_grouping(cfg: &CpackConfig) -> Option<&[u8]> {
+    cfg.get(b"CPACK_COMPONENTS_GROUPING")
+        .filter(|value| !value.is_empty())
+}
+
+fn named_grouping(value: &[u8]) -> Option<ComponentGrouping> {
+    match value {
+        b"ALL_COMPONENTS_IN_ONE" => Some(ComponentGrouping::AllComponentsInOne),
+        b"IGNORE" => Some(ComponentGrouping::Ignore),
+        b"ONE_PER_GROUP" => Some(ComponentGrouping::OnePerGroup),
+        _ => None,
+    }
+}
+
+/// The macOS generators make one package that holds all components by default.
+fn default_grouping(cfg: &CpackConfig) -> ComponentGrouping {
+    if matches!(
+        cfg.get(b"CPACK_GENERATOR"),
+        Some(b"Bundle" | b"DragNDrop" | b"productbuild")
+    ) {
+        ComponentGrouping::AllComponentsInOne
+    } else {
+        ComponentGrouping::OnePerGroup
     }
 }
 
 pub(crate) fn package_components(cfg: &CpackConfig, selection: &[u8]) -> Vec<BString> {
     let enabled = match cfg.get(b"CPACK_GENERATOR") {
-        Some(b"External" | b"productbuild" | b"NSIS" | b"NSIS64" | b"WIX" | b"IFW") => true,
+        Some(
+            b"DragNDrop" | b"External" | b"productbuild" | b"NSIS" | b"NSIS64" | b"WIX" | b"IFW",
+        ) => true,
         Some(b"DEB") => cfg.on(b"CPACK_DEB_COMPONENT_INSTALL"),
         Some(b"RPM") => cfg.on(b"CPACK_RPM_COMPONENT_INSTALL"),
         Some(b"NuGet") => cfg.on(b"CPACK_NUGET_COMPONENT_INSTALL"),
         // An APK holds one application, so it has no component packages.
         Some(b"APK" | b"AppImage") => false,
-        Some(b"DragNDrop") => cfg
-            .get(b"CPACK_DMG_COMPONENT_INSTALL")
-            .is_none_or(truth::is_on),
         _ => cfg.on(b"CPACK_ARCHIVE_COMPONENT_INSTALL"),
     };
     if enabled {

@@ -251,6 +251,77 @@ fn detaches_writable_image_before_conversion_or_failure() {
     }
 }
 
+/// CPack 4.5.1 puts all components into one disk image unless the grouping splits
+/// them. `CPACK_DMG_COMPONENT_INSTALL` does not turn component install off.
+#[test]
+fn packages_components_into_one_disk_image_unless_the_grouping_splits_them() {
+    let all = ["Sample Package.dmg"];
+    let each = [
+        "Sample Package-api.dmg",
+        "Sample Package-bin.dmg",
+        "Sample Package-docs.dmg",
+    ];
+    let groups = ["Sample Package-Tools.dmg", "Sample Package-docs.dmg"];
+    for (settings, expected, warning) in [
+        ("", &all[..], false),
+        ("set(CPACK_COMPONENTS_GROUPING ignore)", &all[..], true),
+        (
+            "set(CPACK_DMG_COMPONENT_INSTALL OFF)\nset(CPACK_COMPONENTS_GROUPING IGNORE)",
+            &each[..],
+            false,
+        ),
+        ("set(CPACK_COMPONENTS_IGNORE_GROUPS OFF)", &each[..], false),
+        (
+            "set(CPACK_COMPONENTS_GROUPING ONE_PER_GROUP)",
+            &groups[..],
+            false,
+        ),
+    ] {
+        let host = package_host();
+        host.seed_file(
+            Path::new("/work/build/cmake_install.cmake"),
+            br#"file(WRITE "${CMAKE_INSTALL_PREFIX}/${CMAKE_INSTALL_COMPONENT}.txt" "x")"#,
+        )
+        .unwrap();
+        host.set_command_handler(|host, request, _| {
+            fake_image(host, request.pipeline.first().unwrap());
+            Ok(success())
+        })
+        .unwrap();
+        let options = format!(
+            r#"set(CPACK_CMAKE_GENERATOR Ninja)
+set(CPACK_INSTALL_CMAKE_PROJECTS "/work/build;demo;ALL;/")
+set(CPACK_COMPONENTS_ALL "api;bin;docs")
+set(CPACK_COMPONENT_API_GROUP Tools)
+set(CPACK_COMPONENT_BIN_GROUP Tools)
+set(CPACK_DMG_DISABLE_APPLICATIONS_SYMLINK ON)
+{settings}"#
+        );
+        assert_eq!(
+            invoke(host.clone(), "DragNDrop", &options),
+            0,
+            "{settings}: {}",
+            host.stream_bytes(Stream::Stderr)
+        );
+        let mut images = host
+            .read_dir(Path::new("/work"))
+            .unwrap()
+            .into_iter()
+            .map(|entry| entry.name.to_string())
+            .filter(|name| name.ends_with(".dmg"))
+            .collect::<Vec<_>>();
+        images.sort();
+        assert_eq!(images, expected, "{settings}");
+        assert_eq!(
+            host.stream_bytes(Stream::Stderr)
+                .to_string()
+                .contains("CPack Warning: [DragNDrop] requested component grouping type <ignore> UNKNOWN not in (ALL_COMPONENTS_IN_ONE,IGNORE,ONE_PER_GROUP)\n"),
+            warning,
+            "{settings}"
+        );
+    }
+}
+
 #[cfg(target_os = "macos")]
 #[test]
 fn creates_native_disk_images_without_mounting() {

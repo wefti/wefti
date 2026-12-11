@@ -866,3 +866,135 @@ set(CPACK_DEBIAN_PART/VARIANT_FILE_NAME adjusted)
         ]
     );
 }
+
+/// A CPack install has no source or binary directory. Relative file paths resolve
+/// against the filesystem root, and relative `if(EXISTS)` paths against the working
+/// directory of `cpack`.
+#[test]
+fn install_script_relative_paths_resolve_like_a_cpack_install() {
+    let host = memory_host();
+    write(host.as_ref(), "/work/input.txt", b"conf");
+    write(
+        host.as_ref(),
+        "/work/build/cmake_install.cmake",
+        br#"
+message(STATUS "dirs=[${CMAKE_SOURCE_DIR}][${CMAKE_BINARY_DIR}][${CMAKE_CURRENT_SOURCE_DIR}][${CMAKE_CURRENT_BINARY_DIR}]")
+file(INSTALL "/work/input.txt" DESTINATION etc/pkg)
+if(EXISTS CPackConfig.cmake)
+  message(STATUS "relative-exists")
+endif()
+"#,
+    );
+    write(
+        host.as_ref(),
+        "/work/CPackConfig.cmake",
+        br#"
+set(CPACK_GENERATOR TGZ)
+set(CPACK_PACKAGE_NAME demo)
+set(CPACK_PACKAGE_VERSION 1)
+set(CPACK_PACKAGE_FILE_NAME demo)
+set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)
+set(CPACK_SET_DESTDIR ON)
+set(CPACK_CMAKE_GENERATOR Ninja)
+set(CPACK_INSTALL_CMAKE_PROJECTS "/work/build;demo;ALL;/")
+"#,
+    );
+    assert_eq!(invoke(host.clone(), &["-V"]), 0, "{}", stderr(&host));
+    let stdout = String::from_utf8_lossy(&host.stream_bytes(Stream::Stdout)).into_owned();
+    assert!(
+        stdout.contains("CPack Verbose: dirs=[][][][]\n"),
+        "{stdout}"
+    );
+    assert!(
+        stdout.contains("CPack Verbose: relative-exists\n"),
+        "{stdout}"
+    );
+    let tree = extract(
+        host.as_ref(),
+        Path::new("/work/demo.tar.gz"),
+        Path::new("/work/unpacked"),
+    );
+    assert_eq!(file_names(&tree), ["etc/pkg/input.txt"]);
+    assert_eq!(kind(host.as_ref(), Path::new("/work/build/etc")), None);
+}
+
+#[test]
+fn installed_directories_report_each_source_directory() {
+    let host = memory_host();
+    write(host.as_ref(), "/work/one/a.txt", b"a");
+    write(host.as_ref(), "/work/two/b.txt", b"b");
+    write(
+        host.as_ref(),
+        "/work/CPackConfig.cmake",
+        br#"
+set(CPACK_GENERATOR TGZ)
+set(CPACK_PACKAGE_NAME demo)
+set(CPACK_PACKAGE_VERSION 1)
+set(CPACK_PACKAGE_FILE_NAME demo)
+set(CPACK_INSTALLED_DIRECTORIES "/work/one;/;/work/two;share")
+"#,
+    );
+    assert_eq!(invoke(host.clone(), &[]), 0, "{}", stderr(&host));
+    let stdout = String::from_utf8_lossy(&host.stream_bytes(Stream::Stdout)).into_owned();
+    assert!(
+        stdout.contains(
+            "CPack: Install projects\nCPack: - Install directory: /work/one\nCPack: - Install directory: /work/two\nCPack: Create package\n"
+        ),
+        "{stdout}"
+    );
+}
+
+/// Without a top-level directory, CPack writes the archive into the staging directory,
+/// and the post-build scripts see it there.
+#[test]
+fn archives_without_a_top_level_directory_are_written_in_the_staging_directory() {
+    let host = memory_host();
+    write(host.as_ref(), "/work/input/file.txt", b"data");
+    write(
+        host.as_ref(),
+        "/work/post.cmake",
+        br#"file(WRITE "/work/files.txt" "${CPACK_PACKAGE_FILES}")"#,
+    );
+    write(
+        host.as_ref(),
+        "/work/CPackConfig.cmake",
+        br#"
+set(CPACK_GENERATOR TGZ)
+set(CPACK_PACKAGE_NAME demo)
+set(CPACK_PACKAGE_VERSION 1)
+set(CPACK_PACKAGE_FILE_NAME demo)
+set(CPACK_INSTALLED_DIRECTORIES "/work/input;/")
+set(CPACK_POST_BUILD_SCRIPTS /work/post.cmake)
+"#,
+    );
+    for (setting, package, member) in [
+        (
+            "ON",
+            "/work/_CPack_Packages/TGZ/demo.tar.gz",
+            "demo/file.txt",
+        ),
+        (
+            "OFF",
+            "/work/_CPack_Packages/TGZ/demo/demo.tar.gz",
+            "file.txt",
+        ),
+    ] {
+        let define = format!("-DCPACK_INCLUDE_TOPLEVEL_DIRECTORY={setting}");
+        assert_eq!(
+            invoke(host.clone(), &[define.as_str()]),
+            0,
+            "{}",
+            stderr(&host)
+        );
+        assert_eq!(
+            read(host.as_ref(), Path::new("/work/files.txt")),
+            package.as_bytes()
+        );
+        let tree = extract(
+            host.as_ref(),
+            Path::new("/work/demo.tar.gz"),
+            &Path::new("/work/unpacked").join(setting),
+        );
+        assert_eq!(file_names(&tree), [member], "{setting}");
+    }
+}

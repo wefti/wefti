@@ -745,6 +745,7 @@ pub(crate) fn copy_directories(
     let directory_mode = staging_directory_mode(config)?;
     let mut remaining = MAX_WALK_ENTRIES;
     for [src, dest] in pairs {
+        crate::log(host, format!("- Install directory: {src}"));
         let src = host.canonicalize(&absolute(cwd, src))?;
         let dest = base.join(relative_install_path(dest)?);
         ensure_dir_with_mode(host, &staging, &dest, directory_mode)?;

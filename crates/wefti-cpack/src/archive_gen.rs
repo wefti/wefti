@@ -266,10 +266,8 @@ impl ArchiveGenerator {
                 crate::source::SymlinkPolicy::PreserveLiteral,
                 false,
             )?;
-            let (base, inputs) = if header.is_none()
-                && (cfg.get(b"CPACK_INCLUDE_TOPLEVEL_DIRECTORY").is_none()
-                    || cfg.on(b"CPACK_INCLUDE_TOPLEVEL_DIRECTORY"))
-            {
+            let path = archive_path(cx, &cfg, archive_name, &extension)?;
+            let (base, mut inputs) = if header.is_none() && includes_toplevel(&cfg) {
                 let parent = cx
                     .staging_dir
                     .parent()
@@ -286,7 +284,8 @@ impl ArchiveGenerator {
                     children(cx.host, cx.staging_dir)?,
                 )
             };
-            let path = archive_path(cx, archive_name, &extension)?;
+            // An archive in the staging directory does not hold itself.
+            inputs.retain(|input| base.join(input) != path);
             write_archive(cx, &path, &base, &inputs, &options, header)?;
             return Ok(vec![path]);
         }
@@ -295,7 +294,7 @@ impl ArchiveGenerator {
         let paths = archives
             .iter()
             .map(|archive| {
-                let path = archive_path(cx, &archive.name, &extension)?;
+                let path = archive_path(cx, &cfg, &archive.name, &extension)?;
                 if !used_paths.insert(path.clone()) {
                     return Err(error(format!(
                         "Duplicate CPack archive name: {}",
@@ -797,13 +796,26 @@ fn children(host: &dyn Host, path: &Path) -> Result<Vec<PathBuf>, CpackError> {
         .collect())
 }
 
+fn includes_toplevel(cfg: &CpackConfig) -> bool {
+    cfg.get(b"CPACK_INCLUDE_TOPLEVEL_DIRECTORY").is_none()
+        || cfg.on(b"CPACK_INCLUDE_TOPLEVEL_DIRECTORY")
+}
+
+/// The path of a new archive. Without a top-level directory, CPack writes the archive
+/// into the staging directory, and `CPACK_PACKAGE_FILES` names it there.
 fn archive_path(
     cx: &PackageContext<'_>,
+    cfg: &CpackConfig,
     name: &[u8],
     extension: &[u8],
 ) -> Result<PathBuf, CpackError> {
     let name = [name, extension].concat();
-    Ok(cx.output_dir.join(safe_name(&name)?))
+    let directory = if includes_toplevel(cfg) {
+        cx.output_dir
+    } else {
+        cx.staging_dir
+    };
+    Ok(directory.join(safe_name(&name)?))
 }
 
 fn write_archive(

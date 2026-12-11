@@ -2,6 +2,7 @@
 
 use std::path::PathBuf;
 
+use wefti_eval::Interp;
 use wefti_host::path::from_native;
 
 use super::{ScratchDir, copy_asset, dmg, option, run_tool};
@@ -69,6 +70,18 @@ impl PackageGenerator for BundleGenerator {
         }
         dmg::create_image(cx, &scratch.path)
     }
+}
+
+/// Check the configuration before CPack installs anything.
+///
+/// CMake needs `CPACK_BUNDLE_NAME` to be defined, but accepts an empty value here.
+pub(crate) fn initialize(interp: &mut Interp) -> Result<(), CpackError> {
+    if interp.cx().var_defined(b"CPACK_BUNDLE_NAME") {
+        return Ok(());
+    }
+    Err(error(
+        "CPACK_BUNDLE_NAME must be set to use the Bundle generator.\nCPack Error: Cannot initialize the generator Bundle",
+    ))
 }
 
 fn required<'a>(cx: &PackageContext<'a>, name: &str) -> Result<&'a [u8], CpackError> {
@@ -217,12 +230,29 @@ set(CPACK_DMG_FORMAT UDRO)"#
     }
 
     #[test]
+    fn rejects_an_undefined_bundle_name_before_it_installs() {
+        let host = package_host();
+        host.set_command_handler(|_, request, _| panic!("Unexpected command {request:?}"))
+            .unwrap();
+
+        let options = format!("{REQUIRED}\nunset(CPACK_BUNDLE_NAME)");
+        assert_eq!(invoke(host.clone(), "Bundle", &options), 1);
+        assert_eq!(
+            host.stream_bytes(Stream::Stderr).to_string(),
+            "CPack Error: CPACK_BUNDLE_NAME must be set to use the Bundle generator.\n\
+             CPack Error: Cannot initialize the generator Bundle\n"
+        );
+        let stdout = host.stream_bytes(Stream::Stdout).to_string();
+        assert!(!stdout.contains("Install projects"), "{stdout}");
+        assert!(
+            host.metadata(Path::new("/work/_CPack_Packages"), Follow::No)
+                .is_err()
+        );
+    }
+
+    #[test]
     fn reports_each_missing_bundle_option() {
-        for name in [
-            "CPACK_BUNDLE_NAME",
-            "CPACK_BUNDLE_PLIST",
-            "CPACK_BUNDLE_ICON",
-        ] {
+        for name in ["CPACK_BUNDLE_PLIST", "CPACK_BUNDLE_ICON"] {
             let host = package_host();
             host.set_command_handler(|_, request, _| panic!("Unexpected command {request:?}"))
                 .unwrap();

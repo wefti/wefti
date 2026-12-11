@@ -3932,3 +3932,84 @@ set(CPACK_COMPONENTS_ALL "Runtime;Devel")
         "expected permission error to propagate instead of skipping: {stderr}"
     );
 }
+
+/// CPack 4.5.1 stops these installs at an absolute destination, before the file is
+/// written, even when the project turns `CPACK_ERROR_ON_ABSOLUTE_INSTALL_DESTINATION`
+/// off.
+#[test]
+fn installers_stop_at_an_absolute_destination_before_they_write() {
+    for (gen_name, extra_cfg, tools) in [
+        ("NSIS", "", &["makensis"][..]),
+        ("NSIS64", "", &["makensis"][..]),
+        ("IFW", "", &["binarycreator"][..]),
+        ("WIX", "set(CPACK_WIX_VERSION \"4\")\n", &["wix"][..]),
+    ] {
+        let host = make_profile_host(OsProfile::Linux);
+        for tool in tools {
+            seed_tool(&host, OsProfile::Linux, tool);
+        }
+        host.seed_file(Path::new("/work/payload/item.txt"), b"inside")
+            .unwrap();
+        seed_component_project(
+            &host,
+            r#"
+list(APPEND CMAKE_ABSOLUTE_DESTINATION_FILES "/live/absdir/item.txt")
+if(CMAKE_ERROR_ON_ABSOLUTE_INSTALL_DESTINATION)
+  message(FATAL_ERROR "ABSOLUTE path INSTALL DESTINATION forbidden (by caller): ${CMAKE_ABSOLUTE_DESTINATION_FILES}")
+endif()
+file(INSTALL DESTINATION "/live/absdir" TYPE FILE FILES "/work/payload/item.txt")
+"#,
+        );
+        host.seed_file(
+            Path::new("/work/CPackConfig.cmake"),
+            format!(
+                r#"
+set(CMAKE_ROOT "/cmake")
+set(CPACK_GENERATOR "{gen_name}")
+set(CPACK_CMAKE_GENERATOR "Ninja")
+set(CPACK_PACKAGE_NAME "Absolute")
+set(CPACK_PACKAGE_VERSION "1.0.0")
+set(CPACK_PACKAGE_FILE_NAME "Absolute-1.0.0")
+set(CPACK_INSTALL_CMAKE_PROJECTS "/work/build;Absolute;ALL;/")
+set(CPACK_ERROR_ON_ABSOLUTE_INSTALL_DESTINATION OFF)
+{extra_cfg}
+"#
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        let builds = Arc::new(AtomicUsize::new(0));
+        let counted = Arc::clone(&builds);
+        host.set_command_handler(move |_, req, _| {
+            let spec = &req.pipeline[0];
+            if spec.args == [BString::from("-VERSION")] || spec.args == [BString::from("/VERSION")]
+            {
+                return Ok(ok_output(b"v3.08\n"));
+            }
+            counted.fetch_add(1, Ordering::SeqCst);
+            Ok(ok_output(b""))
+        })
+        .unwrap();
+
+        assert_eq!(run_unrestricted(host.clone(), &[]), 1, "{gen_name}");
+        let stderr = String::from_utf8_lossy(&host.stream_bytes(Stream::Stderr)).into_owned();
+        assert!(
+            stderr.contains("ABSOLUTE path INSTALL DESTINATION forbidden (by caller):"),
+            "{gen_name}: {stderr}"
+        );
+        assert!(
+            stderr.ends_with("\nCPack Error: Error when generating package: Absolute\n"),
+            "{gen_name}: {stderr}"
+        );
+        assert!(
+            !stderr.contains("Error when running the install script"),
+            "{gen_name}: {stderr}"
+        );
+        assert!(
+            host.metadata(Path::new("/live/absdir/item.txt"), Follow::No)
+                .is_err(),
+            "{gen_name} wrote the absolute destination"
+        );
+        assert_eq!(builds.load(Ordering::SeqCst), 0, "{gen_name}");
+    }
+}
