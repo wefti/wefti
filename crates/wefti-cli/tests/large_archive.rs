@@ -73,12 +73,15 @@ fn extracts_large_gzip_tar_and_zip_with_bounded_memory() -> Result<(), Box<dyn s
         &[
             "-c",
             r#"
+import random
 import tarfile
 import zipfile
 
 size = 513 * 1024 * 1024
 with open('input', 'wb') as out:
     out.write(b'head')
+    # Keep the large file below the default 200:1 expansion limit.
+    out.write(random.Random(0).randbytes(3 * 1024 * 1024))
     out.seek(size - 4)
     out.write(b'tail')
 with open('small', 'wb') as out:
