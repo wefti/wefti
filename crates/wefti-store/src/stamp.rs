@@ -1,4 +1,5 @@
 mod persistent;
+mod persistent_sdk;
 #[cfg(test)]
 mod sdk_tests;
 mod tree;
@@ -741,6 +742,8 @@ pub struct TraceMemo {
     sdk_graph_hits: AtomicU64,
     /// Digests of immutable files from earlier processes, if attached.
     persistent: std::sync::OnceLock<persistent::PersistentDigests>,
+    snapshots: tree::SnapshotStore,
+    sdk_file: std::sync::OnceLock<persistent_sdk::ListingFile>,
 }
 
 struct SdkListing {
@@ -751,11 +754,36 @@ struct SdkListing {
     protected_generation: Option<u64>,
     links: Vec<tree::SdkLink>,
     target_generations: BTreeMap<PathBuf, u64>,
-    /// Fresh stamps of every visited directory, if all of them are usable.
     dirs: Vec<tree::DirStamp>,
+    anchors: Vec<tree::DirStamp>,
+    /// `true` if the system denied write access to each directory in `dirs`
+    /// while its stamp was current.
+    ///
+    /// A change to the owner, the mode, or an access control list changes the
+    /// change time of a directory. Thus the denial holds while the stamps match.
+    write_denied: bool,
 }
 
 impl SdkListing {
+    fn new(
+        canonical: &Path,
+        digest: Digest,
+        links: Vec<tree::SdkLink>,
+        dirs: Vec<tree::DirStamp>,
+        write_denied: bool,
+    ) -> Self {
+        Self {
+            digest,
+            generation: None,
+            protected_generation: None,
+            links,
+            target_generations: BTreeMap::new(),
+            anchors: tree::anchors(canonical, &dirs),
+            dirs,
+            write_denied,
+        }
+    }
+
     fn stat_revalidatable(&self) -> bool {
         !self.dirs.is_empty()
     }
@@ -802,20 +830,27 @@ impl TraceMemo {
     /// An entry applies only with the same rules as an in-memory entry: the
     /// file is immutable for the user, its change time has nanoseconds and is
     /// older than one second, and its path, identity, and metadata are equal.
-    /// A verifying memo attaches nothing.
+    ///
+    /// Also attach the SDK listings in the file `sdk-listings-v1.bin` next to
+    /// `file`. A loaded listing gives a digest only after fresh checks of the
+    /// stamps of all its directories and of its observed links. A verifying
+    /// memo attaches nothing.
     pub fn attach_persistent_digests(&self, host: &dyn Host, file: PathBuf) {
-        if !self.verify {
+        if !self.verify && self.persistent.get().is_none() {
+            self.load_sdk_listings(host, file.with_file_name(persistent_sdk::SDK_LISTINGS));
             let _ = self
                 .persistent
                 .set(persistent::PersistentDigests::load(host, file));
         }
     }
 
-    /// Save the digests that this process added to the attached file.
+    /// Save the digests that this process added, and the SDK listings that
+    /// directory stamps can validate, to the attached files.
     pub fn save_persistent_digests(&self, host: &dyn Host) {
         if let Some(persistent) = self.persistent.get() {
             persistent.save(host);
         }
+        self.save_sdk_listings(host);
     }
 
     fn protected_generation(&self, path: &Path) -> Option<u64> {
@@ -903,17 +938,20 @@ impl TraceMemo {
     ) -> HostResult<Option<Digest>> {
         // A child of this user cannot change a protected SDK directory.
         if let Some(protected) = listing.protected_generation
-            && let Some(root_stamp) = listing.dirs.first()
-            && root_stamp.path() == canonical
+            && listing
+                .anchors
+                .iter()
+                .any(|stamp| stamp.path() == canonical)
             && self.protected_generation(canonical) == Some(protected)
-            && root_stamp.matches(host)
-            && tree::stamps_match(host, &[], &listing.links)
+            && tree::stamps_match(host, &listing.anchors, &listing.links)
         {
             let digest = tree::sdk_root_digest_fresh(host, root, listing.digest)?;
             if host.canonicalize_fresh(root)? != canonical {
                 return Ok(None);
             }
-            if root_stamp.matches(host) && self.protected_generation(canonical) == Some(protected) {
+            if tree::stamps_match(host, &listing.anchors, &[])
+                && self.protected_generation(canonical) == Some(protected)
+            {
                 self.sdk_graph_hits.fetch_add(1, Ordering::Relaxed);
                 return Ok(Some(digest));
             }
@@ -924,7 +962,9 @@ impl TraceMemo {
             && self.sdk_links_match(host, listing)
         {
             let digest = tree::sdk_root_digest(host, root, listing.digest)?;
-            if self.generation(canonical) == Some(generation) && self.sdk_targets_unchanged(listing)
+            if self.generation(canonical) == Some(generation)
+                && self.sdk_targets_unchanged(listing)
+                && host.canonicalize_fresh(root)? == canonical
             {
                 self.sdk_graph_hits.fetch_add(1, Ordering::Relaxed);
                 return Ok(Some(digest));
@@ -986,7 +1026,6 @@ impl TraceMemo {
             if let Some(listing) = cached {
                 if let Some(digest) =
                     self.try_cached_sdk(host, root, &canonical, &listing, generation)?
-                    && host.canonicalize_fresh(root)? == canonical
                 {
                     return Ok(digest);
                 }
@@ -1036,7 +1075,6 @@ impl TraceMemo {
                         let generation = self.generation(&canonical);
                         if let Some(digest) =
                             self.try_cached_sdk(host, root, &canonical, &listing, generation)?
-                            && host.canonicalize_fresh(root)? == canonical
                         {
                             return Ok(digest);
                         }
@@ -1056,7 +1094,6 @@ impl TraceMemo {
                     let generation = self.generation(&canonical);
                     if let Some(digest) =
                         self.try_cached_sdk(host, root, &canonical, &listing, generation)?
-                        && host.canonicalize_fresh(root)? == canonical
                     {
                         return Ok(digest);
                     }
@@ -1067,15 +1104,18 @@ impl TraceMemo {
         let generation = self.generation(&canonical);
         let protected_generation = self.protected_generation(&canonical);
         let stamped = stamps_reliable(host);
-        let mut stamps = tree::DirStamps::default();
+        let walk = if stamped {
+            tree::WalkDirs::stamped(host, &self.snapshots)
+        } else {
+            tree::WalkDirs::fresh(host)
+        };
         let mut links = Vec::new();
         let mut target_generations = BTreeMap::new();
         let mut links_complete = true;
         let mut targets_complete = generation.is_some();
         let graph = tree::sdk_graph(
-            host,
+            &walk,
             &canonical,
-            stamped.then_some(&mut stamps),
             tree::FOREGROUND_WORKERS,
             None,
             |path, resolved| {
@@ -1095,10 +1135,14 @@ impl TraceMemo {
                 links.push(tree::SdkLink { path, resolved });
             },
         )?;
-        let dirs = usable_stamps(host, stamps, links_complete);
+        let dirs = if stamped {
+            usable_stamps(host, walk.stamps(), links_complete)
+        } else {
+            Vec::new()
+        };
         let protected_generation = protected_generation.filter(|&epoch| {
             !dirs.is_empty()
-                && tree::protected_stamps_match(host, &canonical, &dirs, &links)
+                && tree::protected_stamps_match(host, &dirs, &links)
                 && self.protected_generation(&canonical) == Some(epoch)
         });
         let digest = tree::sdk_root_digest_fresh(host, root, graph)?;
@@ -1108,12 +1152,16 @@ impl TraceMemo {
             ));
         }
         let mut listing = SdkListing {
-            digest: graph,
             generation,
             protected_generation,
-            links,
             target_generations,
-            dirs,
+            ..SdkListing::new(
+                &canonical,
+                graph,
+                links,
+                dirs,
+                protected_generation.is_some(),
+            )
         };
         if let Some(generation) = generation {
             let stable = self.generation(&canonical) == Some(generation)
@@ -1188,7 +1236,11 @@ impl TraceMemo {
             return None;
         }
         let protected = self.protected_generation(canonical).filter(|_| {
-            tree::protected_stamps_match(host, canonical, &listing.dirs, &listing.links)
+            if listing.write_denied {
+                tree::stamps_match(host, &listing.dirs, &listing.links)
+            } else {
+                tree::protected_stamps_match(host, &listing.dirs, &listing.links)
+            }
         });
         if protected.is_none() && !tree::stamps_match(host, &listing.dirs, &listing.links) {
             return None;
@@ -1214,6 +1266,8 @@ impl TraceMemo {
                     links: listing.links.clone(),
                     target_generations: stable.map(|(_, targets)| targets).unwrap_or_default(),
                     dirs: listing.dirs.clone(),
+                    anchors: listing.anchors.clone(),
+                    write_denied: listing.write_denied || protected_generation.is_some(),
                 },
                 generation.is_some(),
             );
@@ -1223,10 +1277,12 @@ impl TraceMemo {
 
     /// Walk an SDK search directory before a probe needs it.
     ///
-    /// Keep the listing only if fresh stamps can validate it later. Verification
-    /// mode and hosts without reliable directory stamps do nothing. When
-    /// `cancel` becomes `true` and no foreground caller is waiting on this walk,
-    /// stop the walk soon and keep nothing.
+    /// Keep the listing only if fresh stamps can validate it later. First check
+    /// a kept listing that no check of this process confirmed, such as one that
+    /// an earlier process saved, and walk only if that check fails.
+    /// Verification mode and hosts without reliable directory stamps do nothing.
+    /// When `cancel` becomes `true` and no foreground caller is waiting on this
+    /// walk, stop the walk soon and keep nothing.
     pub fn prefetch_sdk_digest(&self, host: &dyn Host, root: &Path, cancel: &AtomicBool) {
         if self.verify || !stamps_reliable(host) || cancel.load(Ordering::Relaxed) {
             return;
@@ -1234,6 +1290,31 @@ impl TraceMemo {
         let Ok(canonical) = host.canonicalize_fresh(root) else {
             return;
         };
+        let kept = self
+            .sdk
+            .lock()
+            .unwrap_or_else(PoisonError::into_inner)
+            .done
+            .get(&canonical)
+            .cloned();
+        if let Some(listing) = kept {
+            if listing.generation.is_some()
+                || listing.protected_generation.is_some()
+                || self
+                    .revalidate(host, root, &canonical, &listing, None)
+                    .is_some()
+            {
+                return;
+            }
+            let mut sdk = self.sdk.lock().unwrap_or_else(PoisonError::into_inner);
+            if sdk
+                .done
+                .get(&canonical)
+                .is_some_and(|current| Arc::ptr_eq(current, &listing))
+            {
+                sdk.done.remove(&canonical);
+            }
+        }
         let inflight = {
             let mut sdk = self.sdk.lock().unwrap_or_else(PoisonError::into_inner);
             if sdk.done.contains_key(&canonical) || sdk.inflight.contains_key(&canonical) {
@@ -1253,13 +1334,12 @@ impl TraceMemo {
             flag: cancel,
             waiters: &inflight.foreground_waiters,
         };
-        let mut stamps = tree::DirStamps::default();
+        let walk = tree::WalkDirs::stamped(host, &self.snapshots);
         let mut links = Vec::new();
         let mut links_complete = true;
-        let walk = tree::sdk_graph(
-            host,
+        let graph = tree::sdk_graph(
+            &walk,
             &canonical,
-            Some(&mut stamps),
             tree::BACKGROUND_WORKERS,
             Some(&check),
             |path, resolved| {
@@ -1270,23 +1350,29 @@ impl TraceMemo {
                 }
             },
         );
-        let Ok(graph) = walk else {
+        let Ok(graph) = graph else {
             return;
         };
         if check.is_cancelled() {
             return;
         }
-        let dirs = usable_stamps(host, stamps, links_complete);
+        let dirs = usable_stamps(host, walk.stamps(), links_complete);
         if dirs.is_empty() {
             return;
         }
+        let protected_generation = self.protected_generation(&canonical).filter(|&epoch| {
+            tree::protected_stamps_match(host, &dirs, &links)
+                && self.protected_generation(&canonical) == Some(epoch)
+        });
         let listing = Arc::new(SdkListing {
-            digest: graph,
-            generation: None,
-            protected_generation: None,
-            links,
-            target_generations: BTreeMap::new(),
-            dirs,
+            protected_generation,
+            ..SdkListing::new(
+                &canonical,
+                graph,
+                links,
+                dirs,
+                protected_generation.is_some(),
+            )
         });
         guard.complete(Some(listing), true);
     }
