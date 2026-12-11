@@ -1632,3 +1632,86 @@ fn generator_from_cache_edits_must_match_the_selection() -> HostResult<()> {
     );
     Ok(())
 }
+
+/// CMake 4.5.1 oracle: `project()` takes `CMAKE_INSTALL_PREFIX`,
+/// `CMAKE_BUILD_TYPE`, `CMAKE_EXPORT_COMPILE_COMMANDS`, and
+/// `CMAKE_COLOR_DIAGNOSTICS` from the environment, so the listfile cannot see
+/// them before `project()`. The emulator and the precompiled-header switch are
+/// cache entries before it. A relative `-D` install prefix stays as written, and
+/// an untyped `-D` entry stays `UNINITIALIZED` until a listfile gives it a type.
+#[cfg(unix)]
+#[test]
+fn environment_cache_defaults_wait_for_project() -> HostResult<()> {
+    let listfile = br#"cmake_minimum_required(VERSION 4.5)
+foreach(name CMAKE_INSTALL_PREFIX CMAKE_BUILD_TYPE CMAKE_EXPORT_COMPILE_COMMANDS CMAKE_COLOR_DIAGNOSTICS CMAKE_COLOR_MAKEFILE CMAKE_CROSSCOMPILING_EMULATOR CMAKE_DISABLE_PRECOMPILE_HEADERS PREFIX_ONLY)
+  get_property(type CACHE ${name} PROPERTY TYPE)
+  message(STATUS "pre ${name}=[$CACHE{${name}}] type=[${type}]")
+endforeach()
+project(demo NONE)
+"#;
+    let (code, stdout, stderr, _, _) = configure_fresh(
+        listfile,
+        &[],
+        &[
+            ("CMAKE_BUILD_TYPE", "Release"),
+            ("CMAKE_EXPORT_COMPILE_COMMANDS", "ON"),
+            ("CMAKE_COLOR_DIAGNOSTICS", "1"),
+            ("CMAKE_CROSSCOMPILING_EMULATOR", "emu"),
+            ("CMAKE_DISABLE_PRECOMPILE_HEADERS", "ON"),
+        ],
+        &[
+            "-G",
+            "Unix Makefiles",
+            "-DCMAKE_INSTALL_PREFIX=rel/x",
+            "-DPREFIX_ONLY=value",
+        ],
+    )?;
+    assert_eq!(code, 0, "{stderr}");
+    for line in [
+        "-- pre CMAKE_INSTALL_PREFIX=[rel/x] type=[UNINITIALIZED]\n",
+        "-- pre CMAKE_BUILD_TYPE=[] type=[]\n",
+        "-- pre CMAKE_EXPORT_COMPILE_COMMANDS=[] type=[]\n",
+        "-- pre CMAKE_COLOR_DIAGNOSTICS=[] type=[]\n",
+        "-- pre CMAKE_COLOR_MAKEFILE=[] type=[]\n",
+        "-- pre CMAKE_CROSSCOMPILING_EMULATOR=[emu] type=[STRING]\n",
+        "-- pre CMAKE_DISABLE_PRECOMPILE_HEADERS=[ON] type=[BOOL]\n",
+        "-- pre PREFIX_ONLY=[value] type=[UNINITIALIZED]\n",
+    ] {
+        assert!(stdout.contains(line), "{line}{stdout}");
+    }
+    Ok(())
+}
+
+/// CMake 4.5.1 oracle: an untyped `-D` on a later configure makes a typed cache
+/// entry `UNINITIALIZED` again. Without `-G`, the generator of the cache stays
+/// selected.
+#[cfg(unix)]
+#[test]
+fn untyped_definition_resets_the_cache_type() -> HostResult<()> {
+    let host = crate::driver_tests::project_host();
+    host.seed_file(Path::new("/work/CMakeLists.txt"), GENERATOR_PROBE)?;
+    let run = |extra: &[&str]| {
+        let mut args = vec!["cmake", "-S", ".", "-B", "out"];
+        args.extend_from_slice(extra);
+        let args: Vec<_> = args.into_iter().map(BString::from).collect();
+        crate::run(&args, host.clone())
+    };
+    assert_eq!(run(&["-G", "Ninja", "-DKEPT:STRING=a"]), 0);
+    assert_eq!(
+        run(&["-DKEPT=b", "-DCMAKE_GENERATOR=Ninja"]),
+        0,
+        "{}",
+        host.stream_bytes(Stream::Stderr)
+    );
+    let cache = BString::from(host.read(
+        Path::new("/work/out/CMakeCache.txt"),
+        ReadRange::All { limit: 64 * 1024 },
+    )?)
+    .to_string();
+    assert!(cache.contains("\nKEPT:UNINITIALIZED=b\n"), "{cache}");
+    assert!(
+        cache.contains("\nCMAKE_GENERATOR:UNINITIALIZED=Ninja\n"),
+        "{cache}"
+    );
+    Ok(())
+}

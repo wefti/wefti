@@ -252,8 +252,12 @@ fn unix_path(host: &dyn Host, path: &[u8]) -> BString {
     out.into()
 }
 
+/// Store a command-line or preset definition. A definition without a type makes
+/// the entry `UNINITIALIZED`, also when the loaded cache gave the entry a type. A
+/// later `set(... CACHE <type> ...)` gives the entry its type again.
 pub(crate) fn apply(cache: &mut Cache, def: CacheDefine) {
-    insert(cache, &def.name, def.value, def.ty);
+    let ty = def.ty.unwrap_or(CacheType::Uninitialized);
+    insert(cache, &def.name, def.value, Some(ty));
     if let Some(entry) = cache.get_mut(&def.name)
         && (entry.help.is_empty() || def.name == b"CMAKE_INSTALL_PREFIX")
     {

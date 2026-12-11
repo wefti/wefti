@@ -1,6 +1,6 @@
 use std::path::Path;
 
-use wefti_base::{BString, path_lex::Lexical, truth::is_on};
+use wefti_base::{BString, path_lex::Lexical};
 use wefti_eval::Cx;
 use wefti_host::{
     FileKind, Follow, Host, Stream,
@@ -229,70 +229,43 @@ fn initialize_cache_editor(cx: &mut Cx<'_>, host: &dyn Host) {
     }
 }
 
-const INSTALL_PREFIX_HELP: &str = "Install path prefix, prepended onto install directories.";
-const EXPORT_COMPILE_COMMANDS_HELP: &str =
-    "Enable/Disable output of compile commands during generation.";
-
+/// Add the cache entries that CMake 4.5.1 takes from the environment before the
+/// project listfile runs. `CMAKE_TOOLCHAIN_FILE` applies only to a new cache. An
+/// empty variable adds no entry, and an existing entry stays as it is.
+///
+/// `project()` takes the other environment defaults (`CMAKE_BUILD_TYPE`,
+/// `CMAKE_INSTALL_PREFIX`, `CMAKE_EXPORT_COMPILE_COMMANDS`, and
+/// `CMAKE_COLOR_DIAGNOSTICS`), so they are not visible before it.
 pub(super) fn apply_environment_defaults(host: &dyn Host, cache: &mut Cache, has_cache: bool) {
-    for (name, ty) in [
-        (b"CMAKE_TOOLCHAIN_FILE".as_slice(), CacheType::Filepath),
-        (b"CMAKE_INSTALL_PREFIX", CacheType::Path),
-        (b"CMAKE_BUILD_TYPE", CacheType::String),
-        (b"CMAKE_EXPORT_COMPILE_COMMANDS", CacheType::Bool),
-        (b"CMAKE_COLOR_DIAGNOSTICS", CacheType::Bool),
-        (b"CMAKE_CROSSCOMPILING_EMULATOR", CacheType::String),
-        (b"CMAKE_DISABLE_PRECOMPILE_HEADERS", CacheType::Bool),
+    for (name, ty, help, new_cache_only) in [
+        (
+            b"CMAKE_TOOLCHAIN_FILE".as_slice(),
+            CacheType::Filepath,
+            "The CMake toolchain file",
+            true,
+        ),
+        (
+            b"CMAKE_CROSSCOMPILING_EMULATOR",
+            CacheType::String,
+            "Emulator to run executables and tests when cross compiling.",
+            false,
+        ),
+        (
+            b"CMAKE_DISABLE_PRECOMPILE_HEADERS",
+            CacheType::Bool,
+            "Default value for DISABLE_PRECOMPILE_HEADERS of targets.",
+            false,
+        ),
     ] {
-        if (!has_cache || name == b"CMAKE_DISABLE_PRECOMPILE_HEADERS")
-            && !cache.contains(name)
-            && let Some(value) = host.env_get(name).filter(|v| !v.is_empty())
-        {
-            let value = if name == b"CMAKE_COLOR_DIAGNOSTICS" {
-                BString::from(if is_on(&value) { "ON" } else { "OFF" })
-            } else {
-                value
-            };
+        if (new_cache_only && has_cache) || cache.contains(name) {
+            continue;
+        }
+        if let Some(value) = host.env_get(name).filter(|value| !value.is_empty()) {
             cache::insert(cache, name, value, Some(ty));
             if let Some(entry) = cache.get_mut(name) {
-                entry.help = match name {
-                    b"CMAKE_DISABLE_PRECOMPILE_HEADERS" => {
-                        "Default value for DISABLE_PRECOMPILE_HEADERS of targets.".into()
-                    }
-                    b"CMAKE_INSTALL_PREFIX" => INSTALL_PREFIX_HELP.into(),
-                    b"CMAKE_EXPORT_COMPILE_COMMANDS" => {
-                        entry.advanced = true;
-                        EXPORT_COMPILE_COMMANDS_HELP.into()
-                    }
-                    _ => BString::default(),
-                };
+                entry.help = help.into();
             }
         }
-        if let Some(entry) = cache.get_mut(name) {
-            if entry.ty == CacheType::Uninitialized && name != b"CMAKE_EXPORT_COMPILE_COMMANDS" {
-                entry.ty = ty;
-                if name == b"CMAKE_INSTALL_PREFIX" {
-                    entry.help = INSTALL_PREFIX_HELP.into();
-                }
-            }
-            if name == b"CMAKE_TOOLCHAIN_FILE" {
-                let path = Lexical::new(&entry.value);
-                if path.absolute() {
-                    entry.value = path.normalize();
-                }
-            }
-        }
-    }
-    if cache
-        .get(GENERATOR)
-        .is_some_and(|g| g.value.windows(4).any(|window| window == b"Make"))
-        && !cache.contains(b"CMAKE_COLOR_MAKEFILE")
-    {
-        cache::insert(
-            cache,
-            b"CMAKE_COLOR_MAKEFILE",
-            "ON".into(),
-            Some(CacheType::Bool),
-        );
     }
 }
 
@@ -536,35 +509,129 @@ mod tests {
         Ok(())
     }
 
+    /// CMake 4.5.1 oracle: with all seven variables in the environment, only the
+    /// toolchain file, the emulator, and the precompiled-header switch are cache
+    /// entries before `project()`. The other values are not visible before it.
     #[test]
-    fn export_compile_commands_preserves_untyped_cli_and_uses_env_default() {
+    fn environment_defaults_before_project_follow_cmake() {
         let work = Path::new(if cfg!(windows) { "C:/work" } else { "/work" });
         let host = PureHost::new(work.into(), work.join("cmake"));
-        // Untyped CLI -DCMAKE_EXPORT_COMPILE_COMMANDS=ON stays UNINITIALIZED.
+        for (name, value) in [
+            ("CMAKE_TOOLCHAIN_FILE", "/tc/sub/../tc.cmake"),
+            ("CMAKE_INSTALL_PREFIX", "rel/x"),
+            ("CMAKE_BUILD_TYPE", "Release"),
+            ("CMAKE_EXPORT_COMPILE_COMMANDS", "ON"),
+            ("CMAKE_COLOR_DIAGNOSTICS", "1"),
+            ("CMAKE_CROSSCOMPILING_EMULATOR", "emu"),
+            ("CMAKE_DISABLE_PRECOMPILE_HEADERS", "yes"),
+        ] {
+            host.env_set(name.as_bytes(), Some(value.as_bytes()));
+        }
+        let mut cache = Cache::default();
+        cache::insert_internal(&mut cache, GENERATOR, "Unix Makefiles".into(), "");
+        apply_environment_defaults(&host, &mut cache, false);
+
+        let entry = |name: &str| {
+            cache
+                .get(name.as_bytes())
+                .map(|entry| (entry.ty, entry.value.to_string(), entry.help.to_string()))
+        };
+        assert_eq!(
+            entry("CMAKE_TOOLCHAIN_FILE"),
+            Some((
+                CacheType::Filepath,
+                "/tc/sub/../tc.cmake".into(),
+                "The CMake toolchain file".into()
+            ))
+        );
+        assert_eq!(
+            entry("CMAKE_CROSSCOMPILING_EMULATOR"),
+            Some((
+                CacheType::String,
+                "emu".into(),
+                "Emulator to run executables and tests when cross compiling.".into()
+            ))
+        );
+        assert_eq!(
+            entry("CMAKE_DISABLE_PRECOMPILE_HEADERS"),
+            Some((
+                CacheType::Bool,
+                "yes".into(),
+                "Default value for DISABLE_PRECOMPILE_HEADERS of targets.".into()
+            ))
+        );
+        for name in [
+            "CMAKE_INSTALL_PREFIX",
+            "CMAKE_BUILD_TYPE",
+            "CMAKE_EXPORT_COMPILE_COMMANDS",
+            "CMAKE_COLOR_DIAGNOSTICS",
+            "CMAKE_COLOR_MAKEFILE",
+        ] {
+            assert_eq!(entry(name), None, "{name} must wait for project()");
+        }
+    }
+
+    /// CMake 4.5.1 oracle: a second configure takes the emulator and the
+    /// precompiled-header switch from the environment again, but not the toolchain
+    /// file. An empty variable adds nothing.
+    #[test]
+    fn environment_defaults_of_an_existing_cache() {
+        let work = Path::new(if cfg!(windows) { "C:/work" } else { "/work" });
+        let host = PureHost::new(work.into(), work.join("cmake"));
+        host.env_set(b"CMAKE_TOOLCHAIN_FILE", Some(b"/tc.cmake"));
+        host.env_set(b"CMAKE_CROSSCOMPILING_EMULATOR", Some(b"emu"));
+        host.env_set(b"CMAKE_DISABLE_PRECOMPILE_HEADERS", Some(b""));
+        let mut cache = Cache::default();
+        apply_environment_defaults(&host, &mut cache, true);
+        assert!(!cache.contains(b"CMAKE_TOOLCHAIN_FILE"));
+        assert!(!cache.contains(b"CMAKE_DISABLE_PRECOMPILE_HEADERS"));
+        assert!(
+            cache
+                .get(b"CMAKE_CROSSCOMPILING_EMULATOR")
+                .is_some_and(|entry| entry.value == "emu" && entry.ty == CacheType::String)
+        );
+    }
+
+    /// CMake 4.5.1 oracle: a command-line entry keeps its value and its spelling,
+    /// also when the environment has a value. An untyped `-D` entry keeps the
+    /// `UNINITIALIZED` type until a listfile gives it a type.
+    #[test]
+    fn environment_defaults_keep_command_line_entries() {
+        let work = Path::new(if cfg!(windows) { "C:/work" } else { "/work" });
+        let host = PureHost::new(work.into(), work.join("cmake"));
+        let names = [
+            "CMAKE_TOOLCHAIN_FILE",
+            "CMAKE_CROSSCOMPILING_EMULATOR",
+            "CMAKE_DISABLE_PRECOMPILE_HEADERS",
+        ];
+        let mut cache = Cache::default();
+        for name in names {
+            host.env_set(name.as_bytes(), Some(b"from-env"));
+            cache::insert(&mut cache, name.as_bytes(), "/a/b/../c".into(), None);
+        }
+        apply_environment_defaults(&host, &mut cache, false);
+        for name in names {
+            assert!(
+                cache.get(name.as_bytes()).is_some_and(|entry| {
+                    entry.ty == CacheType::Uninitialized && entry.value == "/a/b/../c"
+                }),
+                "{name}"
+            );
+        }
+
+        // `--toolchain` and a typed `-D` keep the path as written too.
         let mut cache = Cache::default();
         cache::insert(
             &mut cache,
-            b"CMAKE_EXPORT_COMPILE_COMMANDS",
-            "ON".into(),
-            Some(CacheType::Uninitialized),
+            b"CMAKE_TOOLCHAIN_FILE",
+            "/a/b/../tc.cmake".into(),
+            Some(CacheType::Filepath),
         );
         apply_environment_defaults(&host, &mut cache, false);
-        let entry = cache
-            .get(b"CMAKE_EXPORT_COMPILE_COMMANDS")
-            .expect("entry should stay in cache");
-        assert_eq!(entry.ty, CacheType::Uninitialized);
-        assert_eq!(entry.value, "ON");
-
-        // When absent from cache and set in environment, defines advanced BOOL with help.
-        let mut env_cache = Cache::default();
-        host.env_set(b"CMAKE_EXPORT_COMPILE_COMMANDS", Some(b"ON"));
-        apply_environment_defaults(&host, &mut env_cache, false);
-        let entry = env_cache
-            .get(b"CMAKE_EXPORT_COMPILE_COMMANDS")
-            .expect("env default should be inserted");
-        assert_eq!(entry.ty, CacheType::Bool);
-        assert_eq!(entry.value, "ON");
-        assert!(entry.advanced);
-        assert_eq!(entry.help, EXPORT_COMPILE_COMMANDS_HELP);
+        assert!(
+            cache
+                .get(b"CMAKE_TOOLCHAIN_FILE")
+                .is_some_and(|entry| entry.value == "/a/b/../tc.cmake")
+        );
     }
 }

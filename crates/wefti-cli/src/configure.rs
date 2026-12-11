@@ -874,8 +874,8 @@ impl<'a> ConfigureSession<'a> {
     }
 
     /// Add the effective toolchain selection and the preload scripts to the replay
-    /// setup inputs. Call this after the environment defaults and the relative
-    /// install prefix conversion, immediately before the configure starts.
+    /// setup inputs. Call this after the environment defaults, immediately before the
+    /// configure starts.
     fn add_setup_files(&self, interp: &mut Interp, preloads: &Preloads) {
         let toolchain = interp
             .cx()
@@ -978,14 +978,6 @@ impl<'a> ConfigureSession<'a> {
             }
             wefti_instrument::query::write_generated_query(host, &self.bin, &query)
                 .map_err(Exit::message)?;
-        }
-        let key = b"CMAKE_INSTALL_PREFIX";
-        if let Some(entry) = interp.cx().cache().get_mut(key)
-            && !entry.value.is_empty()
-            && !wefti_base::path_lex::Lexical::new(&entry.value).absolute()
-        {
-            entry.value =
-                path::from_native_cmake(&host.initial_cwd().join(path::to_native(&entry.value)));
         }
         self.add_setup_files(interp, &preloads);
         if preloads.exit_code == 0
