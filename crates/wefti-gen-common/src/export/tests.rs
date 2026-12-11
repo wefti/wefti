@@ -416,3 +416,60 @@ if(NOT location STREQUAL "#,
         );
     }
 }
+
+#[test]
+fn target_flags_and_deprecation_use_set_property_after_the_add_command()
+-> Result<(), Box<dyn std::error::Error>> {
+    let plan = ExportPlan {
+        file: "app.cmake".into(),
+        namespace: "ns::".into(),
+        targets: vec![
+            ExportedTarget {
+                name: "app".into(),
+                kind: "EXECUTABLE".into(),
+                properties: [
+                    ("DEPRECATION".into(), "use \"x\" $y\\z".into()),
+                    ("INTERFACE_COMPILE_DEFINITIONS".into(), "Z".into()),
+                    ("MACOSX_BUNDLE".into(), "1".into()),
+                    ("ENABLE_EXPORTS".into(), "1".into()),
+                ]
+                .into(),
+                ..Default::default()
+            },
+            ExportedTarget {
+                name: "fw".into(),
+                kind: "SHARED".into(),
+                properties: [("FRAMEWORK".into(), "1".into())].into(),
+                ..Default::default()
+            },
+            ExportedTarget {
+                name: "plugin".into(),
+                kind: "MODULE".into(),
+                properties: [("BUNDLE".into(), "1".into())].into(),
+                ..Default::default()
+            },
+        ],
+        ..Default::default()
+    };
+    let output = String::from_utf8(render(&plan)?.into())?;
+    assert!(output.contains(concat!(
+        "add_executable(ns::app IMPORTED)\n",
+        "set_property(TARGET ns::app PROPERTY ENABLE_EXPORTS 1)\n",
+        "set_property(TARGET ns::app PROPERTY MACOSX_BUNDLE 1)\n",
+        "set_property(TARGET ns::app PROPERTY DEPRECATION \"use \\\"x\\\" \\$y\\\\z\")\n",
+        "set_target_properties(ns::app PROPERTIES\n",
+        "  INTERFACE_COMPILE_DEFINITIONS \"Z\"\n",
+        ")\n",
+    )));
+    assert!(output.contains(concat!(
+        "add_library(ns::fw SHARED IMPORTED)\n",
+        "set_property(TARGET ns::fw PROPERTY FRAMEWORK 1)\n\n",
+    )));
+    assert!(output.contains(concat!(
+        "add_library(ns::plugin MODULE IMPORTED)\n",
+        "set_property(TARGET ns::plugin PROPERTY BUNDLE 1)\n\n",
+    )));
+    assert!(!output.contains("set_target_properties(ns::fw"));
+    assert!(!output.contains("  ENABLE_EXPORTS"));
+    Ok(())
+}

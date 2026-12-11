@@ -754,15 +754,6 @@ fn export_target<'a>(
         ..ExportedTarget::default()
     };
     export_properties(model, target, &mut exported)?;
-    if target
-        .props
-        .get(b"ENABLE_EXPORTS")
-        .is_some_and(|value| wefti_base::truth::is_on(value))
-    {
-        exported
-            .properties
-            .insert("ENABLE_EXPORTS".into(), "1".into());
-    }
     let mode = if install.is_some() {
         PreprocessMode::Install
     } else {
@@ -1036,6 +1027,27 @@ fn export_properties(
         && crate::lower::is_darwin(model, target.dir)
     {
         exported.properties.insert(key.into(), "1".into());
+    }
+    if matches!(
+        target.kind,
+        TargetKind::Executable | TargetKind::SharedLibrary
+    ) && target
+        .props
+        .get(b"ENABLE_EXPORTS")
+        .is_some_and(|value| wefti_base::truth::is_on(value))
+    {
+        exported
+            .properties
+            .insert("ENABLE_EXPORTS".into(), "1".into());
+    }
+    if let Some(message) = target
+        .props
+        .get(b"DEPRECATION")
+        .filter(|message| !message.is_empty())
+    {
+        exported
+            .properties
+            .insert("DEPRECATION".into(), message.clone());
     }
     let Some(keys) = target.props.get(b"EXPORT_PROPERTIES") else {
         return Ok(());

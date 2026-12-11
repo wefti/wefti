@@ -343,12 +343,30 @@ fn render_target(
             ));
         }
     }
+    for (property, quoted) in SET_PROPERTY_KEYS {
+        if let Some(value) = target.properties.get(property) {
+            out.extend_from_slice(b"set_property(TARGET ");
+            target_argument(out, &name);
+            out.extend_from_slice(b" PROPERTY ");
+            out.extend_from_slice(property);
+            out.push(b' ');
+            if quoted {
+                quote(out, value);
+            } else {
+                out.extend_from_slice(value);
+            }
+            out.extend_from_slice(b")\n");
+        }
+    }
     let mut properties = target
         .properties
         .iter()
         .filter(|(property, _)| {
             !(symbolic && property.as_slice() == b"SYMBOLIC")
                 && !computed_file_set_property(property)
+                && !SET_PROPERTY_KEYS
+                    .iter()
+                    .any(|(key, _)| *key == property.as_slice())
         })
         .collect::<Vec<_>>();
     if !properties.is_empty() {
@@ -363,6 +381,16 @@ fn render_target(
     out.push(b'\n');
     Ok(())
 }
+
+/// Properties that CMake sets with one `set_property` call each after the
+/// `add_*` command, in this order, and whether the value is quoted.
+const SET_PROPERTY_KEYS: [(&[u8], bool); 5] = [
+    (b"ENABLE_EXPORTS", false),
+    (b"FRAMEWORK", false),
+    (b"MACOSX_BUNDLE", false),
+    (b"BUNDLE", false),
+    (b"DEPRECATION", true),
+];
 
 fn computed_file_set_property(property: &[u8]) -> bool {
     let name = property.strip_prefix(b"INTERFACE_").unwrap_or(property);

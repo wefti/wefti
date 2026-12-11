@@ -225,3 +225,43 @@ fn legacy_link_interface_names_take_the_export_namespace() -> Result<(), Box<dyn
     }
     Ok(())
 }
+
+#[test]
+fn exports_record_enable_exports_and_deprecation_as_cmake_does()
+-> Result<(), Box<dyn std::error::Error>> {
+    use wefti_model::TargetKind;
+
+    let mut model = ProjectModel::default();
+    let cases = [
+        ("exe", TargetKind::Executable, true),
+        ("shared", TargetKind::SharedLibrary, true),
+        ("static", TargetKind::StaticLibrary, false),
+        ("module", TargetKind::ModuleLibrary, false),
+        ("iface", TargetKind::InterfaceLibrary, false),
+    ];
+    for (name, kind, enable_exports) in cases {
+        let id = add_target(
+            &mut model,
+            name,
+            kind,
+            &[("ENABLE_EXPORTS", "ON"), ("DEPRECATION", "use \"x\" $y")],
+        )?;
+        let mut expected = Vec::new();
+        if enable_exports {
+            expected.push(("ENABLE_EXPORTS".to_owned(), "1".to_owned()));
+        }
+        expected.push(("DEPRECATION".to_owned(), "use \"x\" $y".to_owned()));
+        let mut properties = exported_properties(&model, id)?;
+        properties.sort();
+        expected.sort();
+        assert_eq!(properties, expected, "{name}");
+    }
+    let empty = add_target(
+        &mut model,
+        "empty",
+        TargetKind::StaticLibrary,
+        &[("DEPRECATION", "")],
+    )?;
+    assert_eq!(exported_properties(&model, empty)?, []);
+    Ok(())
+}
