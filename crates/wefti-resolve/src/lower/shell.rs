@@ -272,7 +272,63 @@ pub(super) fn raw_flags(model: &ProjectModel, dir: DirId, value: &[u8]) -> BStri
 }
 
 pub(super) fn direct(argv: Vec<BString>, working_dir: Option<BString>) -> Invocation {
-    direct_with_operators(argv, working_dir, |_| false)
+    let shell = join_words(argv.iter().map(|arg| quote(arg)));
+    Invocation::new(argv, shell).in_dir(working_dir)
+}
+
+/// Quote an argument as CMake does for a POSIX shell in a Makefile recipe.
+///
+/// A Make variable reference such as `$(MAKE)` stays as it is. Another `$`
+/// becomes `\$$`. For example, `d$x` becomes `"d\$$x"`.
+#[must_use]
+pub fn cmake_make_quote(argument: &[u8]) -> BString {
+    let mut pieces = Vec::new();
+    let mut rest = argument;
+    while !rest.is_empty() {
+        let variable = make_variable_len(rest);
+        let Some((piece, tail)) = rest.split_at_checked(variable.unwrap_or(1)) else {
+            break;
+        };
+        pieces.push((piece, variable.is_some()));
+        rest = tail;
+    }
+    let quoted = argument.is_empty()
+        || pieces.iter().any(|(piece, variable)| {
+            !variable
+                && piece
+                    .iter()
+                    .any(|byte| b" \t\r\n'`;#&$()~<>|*^\\".contains(byte))
+        });
+    let mut result = BString::default();
+    if quoted {
+        result.push(b'"');
+    }
+    for (piece, variable) in pieces {
+        if variable {
+            result.extend_from_slice(piece);
+            continue;
+        }
+        for &byte in piece {
+            match byte {
+                b'$' => result.extend_from_slice(b"\\$$"),
+                b'\\' | b'"' | b'`' => result.extend_from_slice(&[b'\\', byte]),
+                _ => result.push(byte),
+            }
+        }
+    }
+    if quoted {
+        result.push(b'"');
+    }
+    result
+}
+
+fn make_variable_len(text: &[u8]) -> Option<usize> {
+    let name = text.strip_prefix(b"$(")?;
+    let len = name
+        .iter()
+        .take_while(|byte| byte.is_ascii_alphabetic() || **byte == b'_')
+        .count();
+    (name.get(len) == Some(&b')')).then_some(len + 3)
 }
 
 pub(super) fn make_custom(
@@ -280,9 +336,27 @@ pub(super) fn make_custom(
     working_dir: Option<BString>,
     verbatim: bool,
 ) -> Invocation {
-    direct_with_operators(argv, working_dir, |arg| {
-        custom_shell_operator(arg) || (!verbatim && arg == b";")
-    })
+    let mut recipe = BString::default();
+    for (index, arg) in argv.iter().enumerate() {
+        if index > 0 {
+            recipe.push(b' ');
+        }
+        if index > 0 && custom_shell_operator(arg) {
+            recipe.extend_from_slice(arg);
+        } else if index == 0 || verbatim {
+            recipe.extend_from_slice(&cmake_make_quote(arg));
+        } else {
+            for &byte in arg.iter() {
+                if byte == b' ' {
+                    recipe.push(b'\\');
+                }
+                recipe.push(byte);
+            }
+        }
+    }
+    Invocation::new(argv, recipe)
+        .in_dir(working_dir)
+        .in_make_recipe()
 }
 
 pub(super) fn nmake_custom(mut argv: Vec<BString>, working_dir: Option<BString>) -> Invocation {
@@ -307,21 +381,6 @@ pub(super) fn cmd_argument(argument: &[u8]) -> BString {
     let mut out = Vec::new();
     wefti_base::shell::cmd_argument(argument, &mut out);
     out.into()
-}
-
-fn direct_with_operators(
-    argv: Vec<BString>,
-    working_dir: Option<BString>,
-    is_operator: impl Fn(&[u8]) -> bool,
-) -> Invocation {
-    let shell = join_words(argv.iter().enumerate().map(|(index, arg)| {
-        if index != 0 && is_operator(arg) {
-            arg.clone()
-        } else {
-            quote(arg)
-        }
-    }));
-    Invocation::new(argv, shell).in_dir(working_dir)
 }
 
 pub(super) fn command(shell: BString) -> Invocation {
@@ -925,5 +984,65 @@ mod custom_tests {
             ["echo", "tail "].into_iter().map(BString::from).collect();
         let escaped = ninja_custom(escaped_space, None, false);
         assert_eq!(escaped.shell_text(), r"echo tail\ ");
+    }
+
+    #[test]
+    fn make_custom_command_writes_arguments_as_cmake_writes_the_recipe() {
+        let words = |items: &[&str]| items.iter().copied().map(BString::from).collect::<Vec<_>>();
+        let args = words(&[
+            "echo",
+            "first",
+            "",
+            "mid",
+            "a b",
+            r"x\;y",
+            r"back\\sl",
+            "d$x",
+            "h#1",
+            "last",
+            "",
+        ]);
+        let legacy = make_custom(args.clone(), None, false);
+        assert!(legacy.is_make_recipe());
+        assert_eq!(
+            legacy.shell_text(),
+            r"echo first  mid a\ b x\;y back\\sl d$x h#1 last "
+        );
+        assert_eq!(
+            make_custom(args, None, true).shell_text(),
+            r#"echo first "" mid "a b" "x\\;y" "back\\\\sl" "d\$$x" "h#1" last """#
+        );
+
+        let args = words(&[
+            "echo", "q\"x", "&", "(", "*", "$(V)", "`b`", "'sq'", "~t", "%p", "$$HOME", "x=y",
+            "a\tb", "[j]", "m?n", "k^l", "|", "cat", ">", "o", "2>&1", "&&", "true",
+        ]);
+        assert_eq!(
+            make_custom(args.clone(), None, false).shell_text(),
+            "echo q\"x & ( * $(V) `b` 'sq' ~t %p $$HOME x=y a\tb [j] m?n k^l | cat > o 2>&1 && true"
+        );
+        assert_eq!(
+            make_custom(args, None, true).shell_text(),
+            "echo q\\\"x \"&\" \"(\" \"*\" $(V) \"\\`b\\`\" \"'sq'\" \"~t\" %p \"\\$$\\$$HOME\" \
+             x=y \"a\tb\" [j] m?n \"k^l\" | cat > o 2>&1 && true"
+        );
+
+        let args = words(&[
+            "echo", "a$(V)b", "a $(V)", "$(V", "$(V1)", "$(_)", "$(v)", "$()", "$(V.x)", "$(V)$x",
+            "$(V)\"", "$(a)$(b)", "$(a)(b)", "$(V))", r"\$(V)", "$", ";",
+        ]);
+        assert_eq!(
+            make_custom(args, None, true).shell_text(),
+            r#"echo a$(V)b "a $(V)" "\$$(V" "\$$(V1)" $(_) $(v) $() "\$$(V.x)" "$(V)\$$x" $(V)\" $(a)$(b) "$(a)(b)" "$(V))" "\\$(V)" "\$$" ";""#
+        );
+
+        for (verbatim, argument) in [(false, r"a\ b"), (true, r#""a b""#)] {
+            let program = make_custom(words(&["/a b/t$x", "x"]), None, verbatim);
+            assert_eq!(program.shell_text(), r#""/a b/t\$$x" x"#);
+            let program = make_custom(words(&["q\"r"]), None, verbatim);
+            assert_eq!(program.shell_text(), r#"q\"r"#);
+            let make = make_custom(words(&["$(MAKE)", "a b"]), None, verbatim);
+            assert_eq!(make.shell_text(), format!("$(MAKE) {argument}"));
+        }
     }
 }

@@ -116,7 +116,6 @@ pub(crate) fn wrapper_root<'a>(mut path: &'a [u8], suffix: &[u8]) -> Option<&'a 
 #[derive(Default)]
 pub(super) struct PreparedBundle {
     pub(super) steps: Vec<CustomStep>,
-    pub(super) legacy_chained: bool,
     pub(super) configure_inputs: Vec<BString>,
 }
 
@@ -128,17 +127,13 @@ pub(super) fn prepare(
     inputs: Option<&TargetInputs>,
     host: &dyn Host,
 ) -> Result<PreparedBundle, ResolveError> {
-    let ninja = model
-        .generator
-        .is_some_and(wefti_model::GeneratorKind::is_ninja);
     let layout = bundle_kind(target);
     let app = matches!(layout, BundleKind::App { .. });
     let cfbundle = matches!(layout, BundleKind::Bundle { .. });
     let framework_version = match &layout {
         BundleKind::Framework { version, .. } => Some(version),
-        BundleKind::App { .. } => None,
-        BundleKind::Bundle { .. } if ninja => None,
-        _ => return Ok(PreparedBundle::default()),
+        BundleKind::App { .. } | BundleKind::Bundle { .. } => None,
+        BundleKind::None => return Ok(PreparedBundle::default()),
     };
     let Some(file) = &artifacts.file else {
         return Ok(PreparedBundle::default());
@@ -146,9 +141,6 @@ pub(super) fn prepare(
     let Some(root) = layout.root(file) else {
         return Ok(PreparedBundle::default());
     };
-    let binary_dir = &model.dir(target.dir).binary_dir;
-    let source_dir = &model.dir(target.dir).source_dir;
-    let relative = |path: &[u8]| build_relative(model, path);
     let executable_dir = Lexical::new(file).parent();
     let desktop = executable_dir != root;
     let content = if (app || cfbundle) && desktop {
@@ -169,149 +161,29 @@ pub(super) fn prepare(
     let cmake = definition(model, target.dir, b"CMAKE_COMMAND")
         .cloned()
         .unwrap_or_else(|| "cmake".into());
-    if ninja {
-        return prepare_ninja(
-            model,
-            target,
-            resolved,
-            artifacts,
-            inputs,
-            host,
-            NinjaBundlePaths {
-                app,
-                cfbundle,
-                framework_version,
-                root,
-                executable_dir,
-                desktop,
-                content,
-                executable,
-                plist,
-                cmake,
-            },
-        );
-    }
-    let support_dir = join(
-        binary_dir,
-        &[b"CMakeFiles/", target.name.as_slice(), b".dir"].concat(),
-    );
-    let input_plist = if app && !resolved.config.0.is_empty() {
-        join(&join(&support_dir, &resolved.config.0), b"Info.plist")
-    } else {
-        join(&support_dir, b"Info.plist")
-    };
-    let mut step = CustomStep::default();
-    let mut configure_inputs = Vec::new();
-    let mut run = |operation: &str, args: &[BString]| {
-        let mut argv = vec![cmake.clone(), "-E".into(), operation.into()];
-        argv.extend_from_slice(args);
-        step.invocations.push(direct(argv, None));
-    };
-    run("make_directory", &[relative(Lexical::new(&plist).parent())]);
-    let template = if app {
-        app_template(model, target, host)?
-    } else {
-        framework_template(model, target, host)?
-    };
-    let input = if let Some(template) = template {
-        configure_inputs.push(template.clone());
-        step.depends.push(relative(&template));
-        host.read(&to_native(&template), ReadRange::All { limit: 1024 * 1024 })
-            .map_err(|error| {
-                ResolveError::Message(format!("Cannot read {template}: {error}").into())
-            })?
-    } else if app {
-        default_app_plist()
-    } else {
-        default_framework_plist()
-    };
-    let info = expand_plist(model, target, app, executable, &input);
-    write_if_different(host, &input_plist, &info)?;
-    run(
-        "copy_if_different",
-        &[relative(&input_plist), relative(&plist)],
-    );
-    step.depends.push(relative(&input_plist));
-    step.byproducts.push(relative(&plist));
-
-    if let Some(version) = framework_version.filter(|_| desktop) {
-        for (destination, source) in [
-            (join(root, b"Versions/Current"), version.clone()),
-            (
-                join(root, executable),
-                join(b"Versions/Current", executable),
-            ),
-            (
-                join(root, b"Resources"),
-                "Versions/Current/Resources".into(),
-            ),
-        ] {
-            run("create_symlink", &[source, relative(&destination)]);
-            step.byproducts.push(relative(&destination));
-        }
-    }
-    let sources = bundle_sources(model, target, resolved, inputs, app)?;
-    if !app {
-        for (property, directory) in [
-            (b"PUBLIC_HEADER".as_slice(), b"Headers".as_slice()),
-            (b"PRIVATE_HEADER", b"PrivateHeaders"),
-            (b"RESOURCE", b"Resources"),
-        ] {
-            let Some(values) = target.props.get(property).filter(|value| !value.is_empty()) else {
-                continue;
-            };
-            let dest = if directory == b"Resources" {
-                resources.clone()
-            } else {
-                join(content, directory)
-            };
-            run("make_directory", &[relative(&dest)]);
-            if desktop && directory != b"Resources" {
-                let link = relative(&join(root, directory));
-                run(
-                    "create_symlink",
-                    &[join(b"Versions/Current", directory), link.clone()],
-                );
-                step.byproducts.push(link);
-            }
-            for value in list::split(values, list::Empty::Drop) {
-                let source = join(source_dir, &value);
-                if !sources.contains(&source) {
-                    continue;
-                }
-                let output = join(&dest, Lexical::new(&source).filename());
-                let source = relative(&source);
-                run("copy_if_different", &[source.clone(), relative(&output)]);
-                step.depends.push(source);
-                step.byproducts.push(relative(&output));
-            }
-        }
-    }
-    for (source, location) in collect_package_location_entries(model, target, inputs, app, &sources)
-    {
-        let location = adjust_package_location(&location, desktop);
-        let dest = join(content, location);
-        let output = relative(&join(&dest, Lexical::new(&source).filename()));
-        let copy = copy_operation(host, &source);
-        let source = relative(&source);
-        run("make_directory", &[relative(&dest)]);
-        run(copy, &[source.clone(), output.clone()]);
-        step.depends.push(source);
-        step.byproducts.push(output);
-    }
-    let steps = if step.invocations.is_empty() {
-        Vec::new()
-    } else {
-        vec![step]
-    };
-    Ok(PreparedBundle {
-        steps,
-        legacy_chained: true,
-        configure_inputs,
-    })
+    prepare_content(
+        model,
+        target,
+        resolved,
+        artifacts,
+        inputs,
+        host,
+        BundlePaths {
+            app,
+            cfbundle,
+            framework_version,
+            root,
+            executable_dir,
+            desktop,
+            content,
+            executable,
+            plist,
+            cmake,
+        },
+    )
 }
 
-struct NinjaBundlePaths<'a> {
+struct BundlePaths<'a> {
     app: bool,
     cfbundle: bool,
     framework_version: Option<&'a BString>,
@@ -324,19 +196,27 @@ struct NinjaBundlePaths<'a> {
     cmake: BString,
 }
 
-fn prepare_ninja(
+fn prepare_content(
     model: &ProjectModel,
     target: &Target,
     resolved: &ResolvedTarget,
     artifacts: &ArtifactSet,
     inputs: Option<&TargetInputs>,
     host: &dyn Host,
-    paths: NinjaBundlePaths<'_>,
+    paths: BundlePaths<'_>,
 ) -> Result<PreparedBundle, ResolveError> {
     let relative = |path: &[u8]| build_relative(model, path);
     let mut mac_content_folders = indexmap::IndexSet::<BString>::new();
     let sources = bundle_sources(model, target, resolved, inputs, paths.app)?;
     let content_entries = bundle_content(model, target, inputs, paths.app, &sources);
+    let description = if model
+        .generator
+        .is_some_and(wefti_model::GeneratorKind::is_ninja)
+    {
+        "Copying OS X Content"
+    } else {
+        "Copying OS X content"
+    };
 
     let mut steps = Vec::with_capacity(content_entries.len());
     for (source, raw_location) in content_entries {
@@ -371,7 +251,7 @@ fn prepare_ninja(
                 ],
                 None,
             )],
-            comment: Some(format!("Copying OS X Content {output}").into()),
+            comment: Some(format!("{description} {output}").into()),
             ..CustomStep::default()
         });
     }
@@ -451,7 +331,6 @@ fn prepare_ninja(
 
     Ok(PreparedBundle {
         steps,
-        legacy_chained: false,
         configure_inputs,
     })
 }

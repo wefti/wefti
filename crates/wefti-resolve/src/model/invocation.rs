@@ -289,6 +289,7 @@ pub struct Invocation {
     pub working_dir: Option<BString>,
     /// Input spans and tool settings for link response files.
     pub link_response: Option<Box<LinkResponse>>,
+    make_recipe: bool,
 }
 
 impl Invocation {
@@ -300,6 +301,7 @@ impl Invocation {
             shell: ShellText::Stored(shell.into()),
             working_dir: None,
             link_response: None,
+            make_recipe: false,
         }
     }
 
@@ -327,6 +329,19 @@ impl Invocation {
     pub fn with_link_response(mut self, response: Option<Box<LinkResponse>>) -> Self {
         self.link_response = response;
         self
+    }
+
+    /// Return a copy whose command text is Makefile recipe text, which Make expands as written.
+    #[must_use]
+    pub fn in_make_recipe(mut self) -> Self {
+        self.make_recipe = true;
+        self
+    }
+
+    /// Return whether the command text is Makefile recipe text, which Make expands as written.
+    #[must_use]
+    pub fn is_make_recipe(&self) -> bool {
+        self.make_recipe
     }
 
     /// Return the program and arguments.
@@ -460,6 +475,7 @@ impl PartialEq for Invocation {
         self.argv == other.argv
             && self.working_dir == other.working_dir
             && self.link_response == other.link_response
+            && self.make_recipe == other.make_recipe
             && self.shell() == other.shell()
     }
 }

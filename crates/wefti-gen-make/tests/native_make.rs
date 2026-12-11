@@ -818,3 +818,102 @@ fn native_make_builds_paths_with_make_special_characters() {
     let quiet = make(&["CMAKE_COMMAND=/bin/sh record.sh"]);
     assert!(!quiet.contains("Copy special input"), "{quiet}");
 }
+
+#[test]
+fn native_make_runs_custom_command_arguments_as_cmake_does() {
+    use wefti_model::{CustomCommand, CustomCommandKind};
+
+    let host = NativeHost::new().expect("native host");
+    let temp = TempDir {
+        host: &host,
+        path: run(
+            &host,
+            Path::new("/tmp"),
+            "/usr/bin/mktemp",
+            &["-d", "/tmp/wefti-make-custom.XXXXXX"],
+        )
+        .trim_end()
+        .into(),
+    };
+    let source = temp.path.join("source");
+    let build = temp.path.join("build");
+    let working = build.join("w d");
+    host.create_dir_all(&source)
+        .expect("create source directory");
+    host.create_dir_all(&working)
+        .expect("create working directory");
+    let mut model = ProjectModel::default();
+    model.generator = Some(GeneratorKind::UnixMakefiles);
+    model.set_root_dirs(path::from_native(&source), path::from_native(&build));
+    let arguments = [
+        "printf",
+        "%s:",
+        "first",
+        "",
+        "mid",
+        "a b",
+        r"x\;y",
+        r"back\\sl",
+        "d$x",
+        "h#1",
+        "$(V)",
+        "$$V",
+        "a*b",
+        "last",
+        "",
+        "&&",
+        "echo",
+    ];
+    for (name, verbatim) in [("nv", false), ("vb", true)] {
+        let target = model
+            .add_target(Target::new(
+                name.into(),
+                TargetKind::Utility,
+                TargetOrigin::Normal,
+                DirId::ROOT,
+                Default::default(),
+                Default::default(),
+            ))
+            .expect("add target");
+        let mut command = CustomCommand::new(
+            DirId::ROOT,
+            CustomCommandKind::Utility(target),
+            Default::default(),
+            Default::default(),
+        );
+        command.verbatim = verbatim;
+        command
+            .command_lines
+            .push(arguments.map(BString::from).to_vec());
+        if !verbatim {
+            command.working_directory = Some(path::from_native(&working));
+            command.command_lines.push(vec!["pwd".into()]);
+        }
+        model.add_command(command).expect("add command");
+    }
+    let result = resolve(&model, &host, &[]).expect("resolve model");
+    wefti_gen_make::generate_with_model(&result, &host, &build, &model)
+        .expect("generate Makefiles");
+    let make = |target: &str| {
+        run(&host, &build, "/usr/bin/make", &[target, "V=val", "x=X"])
+            .lines()
+            .filter(|line| !line.starts_with('[') && !line.contains("Built target"))
+            .map(|line| format!("{line}\n"))
+            .collect::<String>()
+    };
+    let working = working.to_str().expect("UTF-8 path");
+    assert_eq!(
+        make("nv"),
+        format!(
+            "{}\n{working}\n",
+            r"first:mid:a b:x;y:back\sl:dX:h#1:val:val:a*b:last:"
+        )
+    );
+    assert_eq!(
+        make("vb"),
+        format!(
+            "{}\n",
+            r"first::mid:a b:x\;y:back\\sl:d$x:h#1:val:$$V:a*b:last::"
+        )
+    );
+}

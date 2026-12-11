@@ -759,7 +759,7 @@ impl<'a> TargetPlan<'a> {
         let (model, config, target, resolved) =
             (self.model, self.config, self.target, self.resolved);
         if let Some(step) = link_step(model, target, resolved, artifacts)? {
-            let mut before = commands.events(
+            let before = commands.events(
                 resolved.id,
                 &[Some(TargetEvent::PreBuild), Some(TargetEvent::PreLink)],
                 usage,
@@ -801,22 +801,8 @@ impl<'a> TargetPlan<'a> {
                     paths.host,
                 )?;
                 sink.configure_inputs.extend(prepared.configure_inputs);
-                if prepared.legacy_chained {
-                    for mut resources in prepared.steps {
-                        if !resources.invocations.is_empty() {
-                            resources.outputs = std::mem::take(&mut resources.byproducts);
-                            before.depends.extend(resources.outputs.iter().cloned());
-                            let kind = if app { "bundle" } else { "framework" };
-                            resources.comment = Some(
-                                format!("Copying {kind} resources for {}", target.name).into(),
-                            );
-                            self.steps.insert(sink.push(BuildStep::Custom(resources)));
-                        }
-                    }
-                } else {
-                    for copy_step in prepared.steps {
-                        self.steps.insert(sink.push(BuildStep::Custom(copy_step)));
-                    }
+                for copy_step in prepared.steps {
+                    self.steps.insert(sink.push(BuildStep::Custom(copy_step)));
                 }
                 super::framework::append_text_stub(
                     model,
