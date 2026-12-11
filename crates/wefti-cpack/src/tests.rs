@@ -346,6 +346,7 @@ set(CPACK_PACKAGE_DIRECTORY "/work/source/out")
 #[test]
 fn install_script_includes_relative_files_from_the_working_directory() {
     let host = memory_host();
+    write(host.as_ref(), "/outside.cmake", b"");
     write(
         host.as_ref(),
         "/work/rel.cmake",
@@ -356,7 +357,9 @@ fn install_script_includes_relative_files_from_the_working_directory() {
         "/work/build/cmake_install.cmake",
         br#"
 include(./rel.cmake RESULT_VARIABLE found)
-file(WRITE "${CMAKE_INSTALL_PREFIX}/result" "${found}")
+include(../outside.cmake RESULT_VARIABLE outside)
+include(/work/rel.cmake RESULT_VARIABLE absolute)
+file(WRITE "${CMAKE_INSTALL_PREFIX}/result" "${found}|${outside}|${absolute}")
 "#,
     );
     write(
@@ -388,7 +391,7 @@ set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)
     );
     assert_eq!(
         read(host.as_ref(), Path::new("/work/unpacked/result")),
-        b"rel.cmake"
+        b"rel.cmake|../outside.cmake|/work/rel.cmake"
     );
 }
 
