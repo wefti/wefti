@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import signal
 import subprocess
+import sys
 import tempfile
 import time
 from typing import Any
@@ -184,3 +185,13 @@ def run_process(
         argv=args, cwd=str(cwd), returncode=process.returncode,
         stdout=out_text, stderr=err_text, seconds=seconds, timed_out=timed_out,
     )
+
+
+def warm_xcrun(env: Mapping[str, str]) -> None:
+    """On macOS, run xcrun once with the HOME of `env`, before a timed run.
+
+    Both CMake and Wefti ask xcrun for the SDK. The first xcrun call in a new HOME
+    is slower than later calls, so a timed run must not include that call.
+    """
+    if sys.platform == "darwin":
+        run_process(["xcrun", "--show-sdk-path"], "/", 60, env)

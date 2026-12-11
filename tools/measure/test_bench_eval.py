@@ -5,7 +5,9 @@ from pathlib import Path
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+from unittest import mock
 
+from tools.measure import _proc
 from tools.measure import bench_eval as be
 
 
@@ -82,9 +84,46 @@ class IsolationTests(unittest.TestCase):
                     lambda cx, output=output: ([sys.executable, "-c", f"print({output!r})"], cx.scratch),
                     empty_probe_cache=True,
                 )
-                result = be.run_bench(bench, cx, runs=2, warmup=1, timeout=60, method="wait4")
+                result = be.run_bench(bench, {"wefti": cx}, ("wefti",), runs=2, warmup=1, timeout=60,
+                                      method="wait4")["wefti"]
                 self.assertEqual(result.error, error)
                 self.assertEqual(len(result.samples), 0 if error else 2)
+
+
+    def test_tools_take_turns_run_by_run(self):
+        turns = self.root / "turns.txt"
+        contexts = {name: self.context(name) for name in ("oracle", "wefti")}
+        script = "import sys; open(sys.argv[1], 'a').write(sys.argv[2] + chr(10))"
+        bench = be.Bench("turns", "script",
+                         lambda cx: ([sys.executable, "-c", script, str(turns), cx.name], cx.scratch))
+        results = be.run_bench(bench, contexts, ("oracle", "wefti"), runs=2, warmup=1, timeout=60,
+                               method="wait4")
+        self.assertEqual(turns.read_text(encoding="utf-8").split(),
+                         ["oracle", "wefti", "wefti", "oracle", "oracle", "wefti"])
+        self.assertEqual({tool: len(result.samples) for tool, result in results.items()},
+                         {"oracle": 2, "wefti": 2})
+
+    def test_a_failing_tool_stops_and_the_other_continues(self):
+        contexts = {name: self.context(name) for name in ("oracle", "wefti")}
+        bench = be.Bench("fail", "script", lambda cx: (
+            [sys.executable, "-c", f"raise SystemExit({int(cx.name == 'wefti')})"], cx.scratch))
+        results = be.run_bench(bench, contexts, ("wefti", "oracle"), runs=3, warmup=0, timeout=60,
+                               method="wait4")
+        self.assertIsNotNone(results["wefti"].error)
+        self.assertEqual(len(results["oracle"].samples), 3)
+
+
+class XcrunTests(unittest.TestCase):
+    def test_xcrun_runs_once_with_the_trial_home_on_macos_only(self):
+        env = {"HOME": "/trial/home", "PATH": "/usr/bin"}
+        for platform_name, calls in (("darwin", 1), ("linux", 0)):
+            with self.subTest(platform=platform_name), mock.patch.object(_proc.sys, "platform", platform_name), \
+                    mock.patch.object(_proc, "run_process") as run:
+                _proc.warm_xcrun(env)
+            self.assertEqual(run.call_count, calls)
+            if calls:
+                self.assertEqual(run.call_args.args[0], ["xcrun", "--show-sdk-path"])
+                self.assertEqual(run.call_args.args[3], env)
 
 
 class HardwareTests(unittest.TestCase):

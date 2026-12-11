@@ -44,10 +44,12 @@ import tomllib
 from typing import Any, Callable, Sequence
 
 if __package__:
+    from ._proc import warm_xcrun
     from .bench_eval import describe_hardware, host_hardware
     from .corpus_eval import download, extract
     from .oracle_prop_test import resolve_identity
 else:
+    from _proc import warm_xcrun
     from bench_eval import describe_hardware, host_hardware
     from corpus_eval import download, extract
     from oracle_prop_test import resolve_identity
@@ -418,6 +420,7 @@ def trial_env(
         env.update(extra)
     if env.get("TMPDIR"):
         env["TMPDIR"] = str(Path(env["TMPDIR"]).expanduser().resolve())
+    warm_xcrun(env)
     return env
 
 
