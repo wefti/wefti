@@ -451,8 +451,8 @@ jobs:
           VSCE_PAT: ${{ secrets.VSCE_PAT }}
         run: |
           if [[ -z "$VSCE_PAT" ]]; then
-            echo "::notice::VSCE_PAT is not set. The Visual Studio Marketplace did not change."
-            exit 0
+            echo "::error::VSCE_PAT is not set, so the Visual Studio Marketplace did not change. Add the secret and rerun this job."
+            exit 1
           fi
           npx --yes @vscode/vsce@4.1.1 publish --skip-duplicate --packagePath vsix/*.vsix
       - name: Publish to Open VSX
@@ -463,8 +463,8 @@ jobs:
           OVSX_PAT: ${{ secrets.OVSX_PAT }}
         run: |
           if [[ -z "$OVSX_PAT" ]]; then
-            echo "::notice::OVSX_PAT is not set. Open VSX did not change."
-            exit 0
+            echo "::error::OVSX_PAT is not set, so Open VSX did not change. Add the secret and rerun this job."
+            exit 1
           fi
           npx --yes ovsx@1.4.0 publish --skip-duplicate vsix/*.vsix
 
@@ -532,6 +532,22 @@ jobs:
             -t "$IMAGE:$version" -t "$IMAGE:latest" \
             --label "org.opencontainers.image.version=$version" \
             -f packaging/Dockerfile context
+      # The documentation tells users to pull the image without a login.
+      - name: Check that anonymous users can pull the image
+        shell: bash
+        run: |
+          image="${IMAGE#ghcr.io/}"
+          token="$(curl -fsS --proto '=https' "https://ghcr.io/token?scope=repository:$image:pull" | jq -r .token)" || {
+            echo "::error::Anonymous users cannot pull $IMAGE. Make the package public in its GitHub settings."
+            exit 1
+          }
+          curl -fsS --proto '=https' -o /dev/null -H "Authorization: Bearer $token" \
+            -H 'Accept: application/vnd.oci.image.index.v1+json' \
+            -H 'Accept: application/vnd.docker.distribution.manifest.list.v2+json' \
+            "https://ghcr.io/v2/$image/manifests/${RELEASE_TAG#v}" || {
+            echo "::error::Anonymous users cannot read $IMAGE:${RELEASE_TAG#v}."
+            exit 1
+          }
 
   publish-manifests:
     name: Publish package manager manifests
@@ -554,8 +570,8 @@ jobs:
           GH_TOKEN: ${{ secrets.TAP_DEPLOY_TOKEN }}
         run: |
           if [[ -z "$GH_TOKEN" ]]; then
-            echo "::notice::TAP_DEPLOY_TOKEN is not set. The Homebrew tap and the Scoop bucket did not change."
-            exit 0
+            echo "::error::TAP_DEPLOY_TOKEN is not set, so the Homebrew tap and the Scoop bucket did not change. Add the secret and rerun this job."
+            exit 1
           fi
           gh auth setup-git
           publish() {
@@ -588,8 +604,8 @@ jobs:
           GH_TOKEN: ${{ secrets.WINGET_TOKEN }}
         run: |
           if [[ -z "$GH_TOKEN" ]]; then
-            echo "::notice::WINGET_TOKEN is not set. No WinGet pull request was opened."
-            exit 0
+            echo "::error::WINGET_TOKEN is not set, so no WinGet pull request was opened. Add the secret and rerun this job."
+            exit 1
           fi
           shopt -s nullglob
           manifest_files=(manifests/winget/*.yaml)

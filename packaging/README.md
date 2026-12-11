@@ -83,11 +83,11 @@ docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:latest -S /work -B /work/bui
 docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:latest --build /work/build
 ```
 
-The image has the tags `latest` and the release version, for example `0.3.1`. It uses `debian:trixie-slim` as its base, because the release binaries need a newer C library than Debian 12 provides. It adds Ninja, GCC, G++, and CA certificates. Its entry point is `wefti`, its working directory is `/work`, and the CMake data lives in `/usr/local/share/cmake-4.5`. The `cmake`, `ctest`, `cpack`, and `ccmake` names are in `/usr/local/bin`, so call them with `--entrypoint`.
+The image has the tags `latest` and the release version, for example `0.4.0`. It uses `debian:trixie-slim` as its base, because the release binaries need a newer C library than Debian 12 provides. It adds Ninja, GCC, G++, and CA certificates. Its entry point is `wefti`, its working directory is `/work`, and the CMake data lives in `/usr/local/share/cmake-4.5`. The `cmake`, `ctest`, `cpack`, and `ccmake` names are in `/usr/local/bin`, so call them with `--entrypoint`.
 
 The container runs as root by default, so root owns the files that it writes in `/work`. On Linux, add `--user "$(id -u):$(id -g)"` after `--rm` to keep your own user as the owner.
 
-Before it pushes, the job runs `--version`, a `cmake -P` script, and a Ninja configure and build of a small C and C++ project on each platform. It skips prerelease tags. The [`Dockerfile`](Dockerfile) is in this directory.
+Before it pushes, the job runs `--version`, a `cmake -P` script, and a Ninja configure and build of a small C and C++ project on each platform. After it pushes, the job fails when an anonymous user cannot pull the image. It skips prerelease tags. The [`Dockerfile`](Dockerfile) is in this directory.
 
 ### Update an installed copy
 
@@ -159,7 +159,7 @@ ruby -ryaml -e 'ARGV.each { |f| YAML.safe_load_file(f) }' packaging/winget/*.yam
 
 ## Publish a release
 
-When you push a version tag, the `publish-manifests` job of [`release.yml`](../.github/workflows/release.yml) runs after the GitHub Release. It skips prerelease tags such as `v0.3.0-rc.1`. If a secret is missing, the job writes a notice and still succeeds.
+When you push a version tag, the `publish-manifests` job of [`release.yml`](../.github/workflows/release.yml) runs after the GitHub Release. It skips prerelease tags such as `v0.3.0-rc.1`. If a secret is missing, the step fails with an error, and the other steps still run. Add the secret and rerun the job. The `publish-vscode-extension` job uses `VSCE_PAT` and `OVSX_PAT` in the same way.
 
 | Secret | Result | Token permissions |
 | --- | --- | --- |
