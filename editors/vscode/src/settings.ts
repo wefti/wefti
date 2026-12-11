@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 import * as vscode from 'vscode';
-import { type BinarySettings, expandPathSetting, hostEnvironment } from './binary.ts';
+import { type BinarySettings, expandPathSetting, explicitValue, hostEnvironment } from './binary.ts';
 
 /**
  * The object that the language server receives. `initializationOptions` and
@@ -11,8 +11,8 @@ import { type BinarySettings, expandPathSetting, hostEnvironment } from './binar
 export interface ServerSettings {
   readonly buildDirectory?: string;
   readonly configurePreset?: string;
-  readonly dimInactiveBranches: boolean;
-  readonly syncCompileCommandsOnSave: boolean;
+  readonly dimInactiveBranches?: boolean;
+  readonly syncCompileCommandsOnSave?: boolean;
 }
 
 export function primaryFolder(): vscode.WorkspaceFolder | undefined {
@@ -37,11 +37,14 @@ export function serverSettings(folder = primaryFolder()): ServerSettings {
   const config = configuration(folder);
   const buildDirectory = pathSetting('buildDirectory', folder);
   const configurePreset = config.get<string>('configurePreset', '').trim();
+  const dimInactiveBranches = explicitValue(config.inspect<boolean>('dimInactiveBranches'));
+  const syncCompileCommandsOnSave = vscode.workspace.isTrusted
+    ? explicitValue(config.inspect<boolean>('syncCompileCommandsOnSave'))
+    : false;
   return {
     ...(buildDirectory && { buildDirectory }),
     ...(configurePreset && { configurePreset }),
-    dimInactiveBranches: config.get<boolean>('dimInactiveBranches', true),
-    // The sync writes into the build tree, so it needs a trusted workspace.
-    syncCompileCommandsOnSave: vscode.workspace.isTrusted && config.get<boolean>('syncCompileCommandsOnSave', true),
+    ...(typeof dimInactiveBranches === 'boolean' && { dimInactiveBranches }),
+    ...(typeof syncCompileCommandsOnSave === 'boolean' && { syncCompileCommandsOnSave }),
   };
 }

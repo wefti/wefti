@@ -126,7 +126,7 @@ When an entry has no `preset` and no `buildDirectory`, the extension uses the `w
 | `wefti.dimInactiveBranches` | `true` | Dim `if()` branches that do not run. |
 | `wefti.syncCompileCommandsOnSave` | `true` | Refresh `compile_commands.json` on save. |
 
-The extension sends the last four settings to the language server. They have priority over the [`[lsp]` table](https://github.com/wefti/wefti/blob/main/crates/wefti-lsp/README.md#settings) of `.wefti.toml`.
+The extension sends the last four settings to the language server when you set them. A setting that you set has priority over the [`[lsp]` table](https://github.com/wefti/wefti/blob/main/crates/wefti-lsp/README.md#settings) of `.wefti.toml`. When you do not set `wefti.dimInactiveBranches` or `wefti.syncCompileCommandsOnSave`, the `[lsp]` table applies, and then the server default. In an untrusted workspace, the extension always turns off `compile_commands.json` sync.
 
 ## Configure on every save
 
@@ -155,7 +155,7 @@ The command reports what changed between the last two configures. The receipt ho
 | `Wefti: Restart Language Server` | Stops the language server and starts it again. |
 | `Wefti: Select Configure Preset` | Lists the presets of `CMakePresets.json` and `CMakeUserPresets.json`. |
 | `Wefti: Explain Target` | Opens the explanation for the target at the cursor. |
-| `Wefti: Sync compile_commands.json` | Runs `wefti` configure with `CMAKE_EXPORT_COMPILE_COMMANDS=ON`. |
+| `Wefti: Sync compile_commands.json` | Runs `wefti` configure with `CMAKE_EXPORT_COMPILE_COMMANDS=ON` in the build directory that the language server uses. |
 
 The sync command and the debugger run the code of your project. They are not available in an untrusted workspace.
 

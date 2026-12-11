@@ -45,6 +45,14 @@ function defaultBuildDirectory(sourceDirectory: string): string {
   return posix.join(sourceDirectory.replaceAll('\\', '/'), 'build');
 }
 
+export function buildDirectoryOf(result: unknown): string | undefined {
+  if (typeof result !== 'object' || result === null) {
+    return undefined;
+  }
+  const directory: unknown = (result as { buildDirectory?: unknown }).buildDirectory;
+  return typeof directory === 'string' && directory !== '' ? directory : undefined;
+}
+
 export function configureArguments({ sourceDirectory, buildDirectory, preset }: ConfigureTarget): string[] {
   const args = ['-S', sourceDirectory];
   if (preset) {

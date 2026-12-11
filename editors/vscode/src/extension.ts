@@ -65,7 +65,7 @@ export function activate(context: vscode.ExtensionContext): void {
     vscode.commands.registerCommand('wefti.explain', (argument?: unknown) => showExplanation(argument, explanationChanged)),
     vscode.commands.registerCommand('wefti.restartLsp', () => lsp.restart()),
     vscode.commands.registerCommand('wefti.selectPreset', selectPreset),
-    vscode.commands.registerCommand('wefti.syncCompileCommands', () => syncCompileCommands(output)),
+    vscode.commands.registerCommand('wefti.syncCompileCommands', () => syncCompileCommands(output, lsp)),
     vscode.debug.registerDebugConfigurationProvider('wefti', new WeftiDebugConfigurationProvider()),
     vscode.debug.registerDebugAdapterDescriptorFactory('wefti', debugFactory),
     vscode.debug.onDidTerminateDebugSession((session) => debugFactory.release(session.id)),
@@ -204,7 +204,7 @@ async function selectPreset(): Promise<void> {
   }
 }
 
-async function syncCompileCommands(output: vscode.OutputChannel): Promise<void> {
+async function syncCompileCommands(output: vscode.OutputChannel, lsp: LspController): Promise<void> {
   // A configure run executes project code.
   if (!vscode.workspace.isTrusted) {
     await vscode.window.showWarningMessage('Trust this workspace to run configure.');
@@ -222,10 +222,11 @@ async function syncCompileCommands(output: vscode.OutputChannel): Promise<void> 
   }
   await vscode.workspace.saveAll(false);
   const settings = serverSettings(folder);
+  const buildDirectory = settings.buildDirectory ?? await lsp.buildDirectory(folder.uri);
   const args = [
     ...configureArguments({
       sourceDirectory: folder.uri.fsPath,
-      buildDirectory: settings.buildDirectory,
+      buildDirectory,
       preset: settings.configurePreset,
     }),
     '-DCMAKE_EXPORT_COMPILE_COMMANDS=ON',
