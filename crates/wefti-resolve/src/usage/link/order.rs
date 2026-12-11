@@ -4,7 +4,7 @@ use std::sync::Arc;
 
 use indexmap::{IndexMap, IndexSet};
 use wefti_base::{BString, ByteSlice, list, truth};
-use wefti_diag::{PolicyId, PolicyStatus};
+use wefti_diag::{Backtrace, PolicyId, PolicyStatus};
 use wefti_genex::EvalContext;
 use wefti_model::{ProjectModel, Target, TargetId, TargetKind};
 
@@ -91,10 +91,21 @@ impl UsageResolver<'_> {
             }
         }
         let mut graph = LinkGraph::default();
-        let mut original: Vec<_> = direct
-            .iter()
-            .map(|item| (graph.insert(item), Arc::clone(item)))
-            .collect();
+        let mut original = Vec::with_capacity(direct.len());
+        for item in direct.iter() {
+            let index = graph.insert(item);
+            match graph.groups_of(item) {
+                Some(groups) => {
+                    for &group in groups {
+                        let (group_item, _) = graph.node(group).ok_or_else(invalid_link_graph)?;
+                        let mut group_item = Arc::clone(group_item);
+                        Arc::make_mut(&mut group_item).direct = true;
+                        original.push((group, group_item));
+                    }
+                }
+                None => original.push((index, Arc::clone(item))),
+            }
+        }
         let mut chains = record.then(|| {
             direct
                 .iter()
@@ -142,10 +153,13 @@ impl UsageResolver<'_> {
                         &mut edge_budget,
                         indices_buf.iter().copied(),
                     )?;
-                    edges.extend(indices_buf.iter().copied());
+                    for (child, &index) in items.iter().zip(&indices_buf) {
+                        graph.add_edge(&mut edges, index, child);
+                    }
                 } else {
                     for child in items.iter() {
-                        edges.insert(graph.insert(child));
+                        let index = graph.insert(child);
+                        graph.add_edge(&mut edges, index, child);
                     }
                 }
             }
@@ -164,7 +178,7 @@ impl UsageResolver<'_> {
         let overrides = self.link_feature_overrides(target, owner, &ctx)?;
         let features =
             graph.apply_features(self.model, owner, &ctx, &overrides, paths, &mut original)?;
-        graph.apply_groups(&mut original)?;
+        graph.apply_groups(&mut original);
         let mut ordered = graph
             .order(self.model, owner, &ctx, original, strategy)
             .map_err(|error_value| match error_value {
@@ -403,6 +417,10 @@ enum LinkOrder {
 struct LinkGraph {
     nodes: IndexMap<LinkKey, LinkNode>,
     feature_variants: Vec<Arc<ResolvedLinkItem>>,
+    /// The groups that contain each item, in the order of their first entry.
+    member_groups: HashMap<LinkKey, Vec<usize>>,
+    /// The backtrace of the first entry of each group member.
+    member_backtraces: HashMap<LinkKey, Backtrace>,
 }
 
 impl LinkGraph {
@@ -413,13 +431,46 @@ impl LinkGraph {
     fn insert(&mut self, item: &Arc<ResolvedLinkItem>) -> usize {
         let entry = self.nodes.entry(item.key());
         let index = entry.index();
+        let new = matches!(entry, indexmap::map::Entry::Vacant(_));
         let (first, _) = entry.or_insert_with(|| (Arc::clone(item), IndexSet::new()));
         if first.feature != item.feature
             || matches!(item.kind, ResolvedLinkKind::Group { .. }) && first.kind != item.kind
         {
             self.feature_variants.push(Arc::clone(item));
         }
+        if new && let ResolvedLinkKind::Group { members, .. } = &item.kind {
+            for member in members {
+                let key = member.key();
+                self.member_backtraces
+                    .entry(key.clone())
+                    .or_insert_with(|| match self.nodes.get(&key) {
+                        Some((item, _)) => item.text.backtrace.clone(),
+                        None => member.text.backtrace.clone(),
+                    });
+                let groups = self.member_groups.entry(key).or_default();
+                if groups.last() != Some(&index) {
+                    groups.push(index);
+                }
+            }
+        }
         index
+    }
+
+    /// The groups, already in the graph, that replace the plain item `item`.
+    fn groups_of(&self, item: &ResolvedLinkItem) -> Option<&[usize]> {
+        if matches!(item.kind, ResolvedLinkKind::Group { .. }) {
+            return None;
+        }
+        self.member_groups.get(&item.key()).map(Vec::as_slice)
+    }
+
+    fn add_edge(&self, edges: &mut IndexSet<usize>, index: usize, item: &ResolvedLinkItem) {
+        match self.groups_of(item) {
+            Some(groups) => edges.extend(groups.iter().copied()),
+            None => {
+                edges.insert(index);
+            }
+        }
     }
 
     fn infer_raw_edges(
@@ -623,35 +674,36 @@ impl LinkGraph {
         Ok(attributes)
     }
 
-    fn apply_groups(
-        &mut self,
-        direct: &mut [(usize, Arc<ResolvedLinkItem>)],
-    ) -> Result<(), ResolveError> {
-        let mut replacements = HashMap::new();
-        for (index, (_, (item, _))) in self.nodes.iter().enumerate() {
-            if let ResolvedLinkKind::Group { members, .. } = &item.kind {
-                for member in members {
-                    if let Some(member) = self.nodes.get_index_of(&member.key()) {
-                        replacements.entry(member).or_insert(index);
-                    }
-                }
-            }
-        }
-        if replacements.is_empty() {
+    fn apply_groups(&mut self, direct: &mut [(usize, Arc<ResolvedLinkItem>)]) {
+        if self.member_groups.is_empty() {
             for (index, (_, edges)) in self.nodes.values_mut().enumerate() {
                 edges.shift_remove(&index);
                 edges.sort_unstable();
             }
-            return Ok(());
+            return;
         }
-        for (index, item) in direct {
-            if let Some(&group) = replacements.get(index) {
-                let (group_item, _) = self.node(group).ok_or_else(invalid_link_graph)?;
-                *index = group;
-                *item = Arc::clone(group_item);
-                Arc::make_mut(item).direct = true;
+        let backtraces = &self.member_backtraces;
+        let items = self
+            .nodes
+            .values_mut()
+            .map(|(item, _)| item)
+            .chain(direct.iter_mut().map(|(_, item)| item));
+        for item in items {
+            if matches!(item.kind, ResolvedLinkKind::Group { .. })
+                && let ResolvedLinkKind::Group { members, .. } = &mut Arc::make_mut(item).kind
+            {
+                for member in members {
+                    if let Some(backtrace) = backtraces.get(&member.key()) {
+                        member.text.backtrace = backtrace.clone();
+                    }
+                }
             }
         }
+        let replacements: HashMap<_, _> = self
+            .member_groups
+            .iter()
+            .filter_map(|(key, groups)| Some((self.nodes.get_index_of(key)?, *groups.first()?)))
+            .collect();
         for (index, (_, edges)) in self.nodes.values_mut().enumerate() {
             let original = std::mem::take(edges);
             for next in original {
@@ -662,7 +714,6 @@ impl LinkGraph {
             }
             edges.sort_unstable();
         }
-        Ok(())
     }
 
     fn order(

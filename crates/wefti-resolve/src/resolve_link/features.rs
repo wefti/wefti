@@ -6,6 +6,12 @@ use wefti_model::{ProjectModel, Target};
 use super::{LinkFragment, LinkFragmentRole, ResolvedLinkItem, ResolvedLinkKind, link_fragment};
 use crate::{ResolveError, lower, sources::SourcePaths, usage::link_options::Wrapper};
 
+enum Step<'item> {
+    Start(&'item ResolvedLinkItem, &'item BString),
+    Item(&'item ResolvedLinkItem),
+    End(&'item ResolvedLinkItem, &'item BString),
+}
+
 #[derive(Clone)]
 struct Definition {
     prefix: BString,
@@ -57,7 +63,36 @@ impl<'a, 'host> Features<'a, 'host> {
         plain: &mut impl FnMut(&ResolvedLinkItem, &mut Vec<LinkFragment>) -> Option<NamedItem>,
     ) -> Result<(), ResolveError> {
         let mut library = None::<(&ResolvedLinkItem, Definition)>;
-        for item in items {
+        let steps = items.into_iter().flat_map(|item| {
+            let (members, group) = match &item.kind {
+                ResolvedLinkKind::Group { feature, members } => {
+                    (members.as_slice(), Some((item, feature)))
+                }
+                _ => (std::slice::from_ref(item), None),
+            };
+            group
+                .map(|(item, feature)| Step::Start(item, feature))
+                .into_iter()
+                .chain(members.iter().map(Step::Item))
+                .chain(group.map(|(item, feature)| Step::End(item, feature)))
+        });
+        for step in steps {
+            let item = match step {
+                Step::Start(group, feature) => {
+                    let definition = self.definition(true, feature)?;
+                    self.push(fragments, &definition.prefix, group)?;
+                    continue;
+                }
+                Step::End(group, feature) => {
+                    if let Some((first, definition)) = library.take() {
+                        self.push(fragments, &definition.suffix, first)?;
+                    }
+                    let definition = self.definition(true, feature)?;
+                    self.push(fragments, &definition.suffix, group)?;
+                    continue;
+                }
+                Step::Item(item) => item,
+            };
             let feature = item
                 .feature
                 .as_ref()
@@ -68,13 +103,6 @@ impl<'a, 'host> Features<'a, 'host> {
                 && let Some((first, definition)) = library.take()
             {
                 self.push(fragments, &definition.suffix, first)?;
-            }
-            if let ResolvedLinkKind::Group { feature, members } = &item.kind {
-                let definition = self.definition(true, feature)?;
-                self.push(fragments, &definition.prefix, item)?;
-                self.append(members.iter(), fragments, plain)?;
-                self.push(fragments, &definition.suffix, item)?;
-                continue;
             }
             if let Some(feature) = feature
                 && library.is_none()
@@ -537,6 +565,74 @@ mod tests {
         assert!(
             fragments[1].text.backtrace.top().is_some(),
             "non-framework library feature fragment must keep backtrace"
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn feature_wrapper_spans_group_start_and_closes_before_group_end()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut model = ProjectModel::default();
+        model.set_root_dirs("/src".into(), "/build".into());
+        let root = model.dir_mut(DirId::ROOT);
+        for (name, value) in [
+            ("CMAKE_LINK_LIBRARY_USING_pre_SUPPORTED", "TRUE"),
+            ("CMAKE_LINK_LIBRARY_USING_pre", "-pre;<LIB_ITEM>;-post"),
+            ("CMAKE_LINK_GROUP_USING_RESCAN_SUPPORTED", "TRUE"),
+            ("CMAKE_LINK_GROUP_USING_RESCAN", "-start;-end"),
+        ] {
+            root.vars.insert(name.into(), value.into());
+        }
+        let target = Target::new(
+            "app".into(),
+            TargetKind::Executable,
+            TargetOrigin::Normal,
+            DirId::ROOT,
+            Backtrace::default(),
+            Default::default(),
+        );
+        let host = PureHost::default();
+        let paths = SourcePaths::new(&host);
+        let lang = BString::from("C");
+        let mut features = Features::new(&model, &target, &paths, &lang);
+        let raw = |name: &str, feature: Option<&str>| ResolvedLinkItem {
+            kind: ResolvedLinkKind::Raw,
+            text: BT::new(name.into(), sample_bt(1)),
+            feature: feature.map(BString::from),
+            direct: true,
+            scope: UsageScope::Private,
+            injected_by: None,
+        };
+        let group = |members| ResolvedLinkItem {
+            kind: ResolvedLinkKind::Group {
+                feature: "RESCAN".into(),
+                members,
+            },
+            ..raw("<LINK_GROUP:RESCAN>", None)
+        };
+        let items = [
+            raw("q", Some("pre")),
+            group(vec![raw("a", None), raw("b", None)]),
+            raw("r", Some("pre")),
+            group(vec![raw("c", Some("pre")), raw("d", None)]),
+            group(vec![raw("e", Some("pre"))]),
+        ];
+        let mut fragments = Vec::new();
+        features.append(items.iter(), &mut fragments, &mut |item, out| {
+            out.push(link_fragment(
+                item.text.value.clone(),
+                &item.text,
+                LinkFragmentRole::Libraries,
+            ));
+            None
+        })?;
+        let line: Vec<_> = fragments
+            .iter()
+            .map(|fragment| fragment.text.value.to_string())
+            .collect();
+        assert_eq!(
+            line.join(" "),
+            "-pre q -start -post a b -end -pre r -start c -post d -end -start -pre e -post -end"
         );
         Ok(())
     }

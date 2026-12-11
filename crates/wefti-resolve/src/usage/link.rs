@@ -107,9 +107,7 @@ impl ResolvedLinkItem {
             ResolvedLinkKind::Raw | ResolvedLinkKind::ObjectFile => {
                 LinkKey::Raw(self.text.value.clone())
             }
-            ResolvedLinkKind::Group { feature, members } => {
-                LinkKey::Group(feature.clone(), members.iter().map(Self::key).collect())
-            }
+            ResolvedLinkKind::Group { .. } => LinkKey::Group(self.text.value.clone()),
         }
     }
 }
@@ -118,7 +116,7 @@ impl ResolvedLinkItem {
 enum LinkKey {
     Target(TargetId),
     Raw(BString),
-    Group(BString, Vec<Self>),
+    Group(BString),
 }
 
 /// Collect direct and transitive link items in link order.
@@ -205,6 +203,20 @@ impl<'a> UsageResolver<'a> {
         let mut ctx = context(target, ctx, ctx.traversal);
         ctx.head.get_or_insert(handle(target));
         let (items, _) = self.usage_links(target, interface, &ctx)?;
+        Ok(items)
+    }
+
+    /// Read the direct entries of a target's link implementation or interface,
+    /// without the `CMAKE_<LANG>_RUNTIME_LIBRARIES_<MODE>` targets.
+    pub fn direct_link_libraries(
+        &mut self,
+        target: TargetId,
+        interface: bool,
+        ctx: &EvalContext,
+    ) -> Result<Arc<[Arc<ResolvedLinkItem>]>, ResolveError> {
+        let mut ctx = context(target, ctx, ctx.traversal);
+        ctx.head.get_or_insert(handle(target));
+        let (items, _) = self.links(target, interface, &ctx, false)?;
         Ok(items)
     }
 
@@ -422,6 +434,16 @@ impl<'a> UsageResolver<'a> {
         interface: bool,
         ctx: &EvalContext,
     ) -> Result<SharedLinks, ResolveError> {
+        self.links(owner, interface, ctx, true)
+    }
+
+    fn links(
+        &mut self,
+        owner: TargetId,
+        interface: bool,
+        ctx: &EvalContext,
+        runtime: bool,
+    ) -> Result<SharedLinks, ResolveError> {
         if interface
             && self
                 .target(owner)
@@ -455,7 +477,7 @@ impl<'a> UsageResolver<'a> {
         let explicit = self.evaluate_links(owner, name, entries, ctx, !interface, false)?;
         let (mut items, flags) =
             self.effective_links(owner, interface, ctx, explicit.items, explicit.value.flags)?;
-        if self.has_language_runtime_libraries {
+        if runtime && self.has_language_runtime_libraries {
             self.apply_language_runtime_libraries(owner, interface, ctx, &mut items)?;
         }
         let links: SharedLinks = (items.into_iter().map(Arc::new).collect(), flags);

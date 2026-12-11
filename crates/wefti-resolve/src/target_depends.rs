@@ -483,7 +483,7 @@ impl LinkItems {
                         link_language: link_language.clone(),
                         ..EvalContext::default()
                     };
-                    for item in usage.direct_link_items(id, false, &ctx)?.iter() {
+                    for item in usage.direct_link_libraries(id, false, &ctx)?.iter() {
                         let owner = object_owner(item, paths);
                         if traversal == UsageTraversal::Link
                             && let Some(owner) = owner
@@ -885,7 +885,7 @@ impl Collector<'_> {
             ..EvalContext::default()
         };
         // Each frame is one link interface and the position of its next item.
-        let mut stack = vec![(usage.direct_link_items(dependee, true, &ctx)?, 0usize)];
+        let mut stack = vec![(usage.direct_link_libraries(dependee, true, &ctx)?, 0usize)];
         let mut interface_objects = Vec::new();
         while let Some((items, position)) = stack.last_mut() {
             let Some(item) = items.get(*position).cloned() else {
@@ -909,7 +909,7 @@ impl Collector<'_> {
                 }
                 self.add_target_depend(node, dependency, backtrace, true, false);
                 if self.model.target(dependency).is_some() {
-                    stack.push((usage.direct_link_items(dependency, true, &ctx)?, 0));
+                    stack.push((usage.direct_link_libraries(dependency, true, &ctx)?, 0));
                 }
             }
         }
@@ -1597,6 +1597,71 @@ mod tests {
                 ))
                 .is_ok()
         );
+    }
+
+    #[test]
+    fn language_runtime_library_targets_are_not_target_dependencies()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let mut model = ProjectModel::default();
+        model.set_root_dirs("/src".into(), "/build".into());
+        model.generator = Some(wefti_model::GeneratorKind::Ninja);
+        for (key, value) in [
+            ("CMAKE_SYSTEM_NAME", "Linux"),
+            ("ENABLED_LANGUAGES", "CUDA;CXX"),
+            ("CMAKE_CXX_COMPILER", "c++"),
+            ("CMAKE_CUDA_COMPILER", "nvcc"),
+            ("CMAKE_CUDA_COMPILER_ID", "NVIDIA"),
+            ("CMAKE_CUDA_COMPILER_VERSION", "12.6.85"),
+            ("CMAKE_CUDA_ARCHITECTURES", "52"),
+            ("CMAKE_CUDA_RUNTIME_LIBRARY_DEFAULT", "SHARED"),
+            ("CMAKE_CUDA_RUNTIME_LIBRARIES_SHARED", "rtlib"),
+        ] {
+            model.global.props.set(key.into(), value.into());
+        }
+        let mut add = |name: &str, kind, source: &str| {
+            let id = make_target(&mut model, name, kind)?;
+            if let Some(target) = model.target_mut(id) {
+                target
+                    .sources
+                    .push(wefti_model::BT::new(source.into(), Backtrace::default()));
+            }
+            Ok::<_, Box<dyn std::error::Error>>(id)
+        };
+        let rtlib = add("rtlib", TargetKind::SharedLibrary, "main.cpp")?;
+        let cu = add("cu", TargetKind::StaticLibrary, "k.cu")?;
+        let app = add("app", TargetKind::Executable, "main.cpp")?;
+        link_target(&mut model, app, "cu");
+        let host = wefti_host::PureHost::default();
+        for name in ["/src/main.cpp", "/src/k.cu"] {
+            host.seed_file(std::path::Path::new(name), b"")?;
+        }
+        let result = crate::resolve(&model, &host, &[])?;
+        let libraries: Vec<_> = result
+            .targets
+            .iter()
+            .find(|target| target.id == app)
+            .and_then(|target| target.link.as_ref())
+            .ok_or("Missing app link step.")?
+            .fragments
+            .iter()
+            .map(|fragment| fragment.text.value.to_string())
+            .collect();
+        assert!(
+            libraries.iter().any(|text| text.ends_with("librtlib.so")),
+            "{libraries:?}"
+        );
+        let depends = |id| -> Vec<TargetId> {
+            result
+                .target_depends
+                .direct_depends(id)
+                .iter()
+                .map(|depend| depend.target)
+                .collect()
+        };
+        assert_eq!(depends(cu), []);
+        assert_eq!(depends(app), [cu]);
+        assert!(!depends(app).contains(&rtlib));
+        Ok(())
     }
 
     #[test]
