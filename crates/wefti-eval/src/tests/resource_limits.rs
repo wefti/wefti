@@ -246,6 +246,19 @@ fn argument_bytes_stop_at_the_byte_cap() {
 }
 
 #[test]
+fn a_literal_argument_stops_at_the_configured_value_limit() {
+    let script = format!("set(OVER {})\nset(AFTER reached)\n", "x".repeat(600));
+    let (exit, stderr, interp) = run_real(&script, |limits| limits.max_value_bytes = 500);
+    assert_ne!(exit, 0);
+    assert!(
+        stderr.contains("Variable expansion exceeded the value size limit."),
+        "{stderr}"
+    );
+    assert_eq!(interp.vars.get(b"OVER"), None);
+    assert_eq!(interp.vars.get(b"AFTER"), None);
+}
+
+#[test]
 fn foreach_in_lists_stops_at_the_list_cap() {
     let script = format!(
         "set(L \"{}\")\nforeach(x IN LISTS L L)\nendforeach()\nset(AFTER reached)\n",

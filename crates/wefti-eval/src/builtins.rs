@@ -111,15 +111,6 @@ fn is_full_path(p: &[u8]) -> bool {
 }
 
 impl Interp {
-    pub(crate) fn warn_deprecated_variable(&mut self, name: &[u8]) {
-        let id = PolicyId::new(218);
-        if matches!(name, b"CMAKE_WARN_DEPRECATED" | b"CMAKE_ERROR_DEPRECATED")
-            && self.policy_status(id) == PolicyStatus::Warn
-        {
-            self.issue_policy_warning(id, b"", b"");
-        }
-    }
-
     pub(crate) fn legacy_deprecation_action(&self, message: bool) -> DiagAction {
         let is_on = wefti_base::truth::is_on;
         let error = self

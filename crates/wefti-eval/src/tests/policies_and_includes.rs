@@ -49,6 +49,27 @@ fn policy_pop_without_push_and_unbalanced_push() {
 }
 
 #[test]
+fn policy_pop_of_the_call_scope_fails_at_the_call_site() {
+    for (definition, call) in [
+        ("function(f)\n", "endfunction()\nf()\n"),
+        ("macro(f)\n", "endmacro()\nf()\n"),
+    ] {
+        let o = run(&format!(
+            "{definition}  cmake_policy(POP)\n  message(inside)\n{call}message(after)\n"
+        ));
+        assert_eq!(o.exit, 1, "{}", o.stderr);
+        assert!(
+            o.stderr.starts_with(
+                "inside\nCMake Error at main.cmake:5 (f):\n  cmake_policy POP without matching PUSH\n"
+            ),
+            "{}",
+            o.stderr
+        );
+        assert!(!o.stderr.contains("after"), "{}", o.stderr);
+    }
+}
+
+#[test]
 fn diagnostic_scopes_are_independent() {
     let o = run(concat!(
         "block(SCOPE_FOR DIAGNOSTICS)\n",

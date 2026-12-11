@@ -117,9 +117,12 @@ impl PolicyAnchor {
 impl ExpandEnv for CommandExpansion<'_> {
     fn var(&mut self, name: &[u8]) -> Option<BString> {
         self.0.observe_replay_variable_access(name);
-        let value = self.0.var(name);
-        self.0.warn_deprecated_variable(name);
-        value
+        self.0.var(name)
+    }
+
+    fn var_ref(&mut self, name: &[u8]) -> Option<std::borrow::Cow<'_, [u8]>> {
+        self.0.observe_replay_variable_access(name);
+        self.0.var_ref(name)
     }
 
     fn observes_variables(&self) -> bool {
@@ -169,11 +172,7 @@ impl ExpandEnv for CommandExpansion<'_> {
 impl CondEnv for CommandExpansion<'_> {
     fn is_defined(&mut self, name: &[u8]) -> bool {
         self.0.observe_replay_variable(name);
-        let defined = self.0.is_defined(name);
-        if !defined {
-            self.0.warn_deprecated_variable(name);
-        }
-        defined
+        self.0.is_defined(name)
     }
 
     fn cache_defined(&mut self, name: &[u8]) -> bool {
@@ -598,7 +597,7 @@ impl Interp {
         let expand = self.frontend.expand;
         let mut failed = false;
         let mut budget = self.argument_budget();
-        let max_literal = wefti_base::Limits::default().max_value_bytes;
+        let max_literal = self.config.limits.max_value_bytes;
         let mut raw_end = 0;
         for arg in args {
             if let Some(policy) = policy.as_deref_mut() {
@@ -606,6 +605,10 @@ impl Interp {
                 raw_end = arg.span.end;
             }
             let text = arg.text.as_slice();
+            if text.len() > max_literal {
+                self.fatal_here("Variable expansion exceeded the value size limit.".into());
+                return Err(CmdError::Reported);
+            }
             if arg.kind == ArgKind::Bracket {
                 if let Err(e) = budget.take(text.len()) {
                     self.fatal_here(e.message);
@@ -620,10 +623,9 @@ impl Interp {
             }
             // Literal arguments without variable references, escapes, or unquoted list
             // separators need no scanner pass or list splitting.
-            if text.len() <= max_literal
-                && !text.iter().any(|&b| {
-                    matches!(b, b'$' | b'\\') || (b == b';' && arg.kind == ArgKind::Unquoted)
-                })
+            if !text
+                .iter()
+                .any(|&b| matches!(b, b'$' | b'\\') || (b == b';' && arg.kind == ArgKind::Unquoted))
             {
                 if !text.is_empty() || arg.kind != ArgKind::Unquoted {
                     if let Err(e) = budget.take(text.len()) {
@@ -882,12 +884,6 @@ impl Interp {
                 if let Some(state) = legacy_deprecation {
                     *self.diag_top_mut() = state;
                 }
-                if result.is_ok()
-                    && matches!(name, b"set" | b"_set" | b"unset" | b"_unset")
-                    && let Some(arg) = args.first()
-                {
-                    self.warn_deprecated_variable(&arg.value);
-                }
                 if first_install < self.project.installs.len()
                     && self
                         .bt
@@ -1000,13 +996,10 @@ impl Interp {
                     },
                 );
             }
-            let saved = core::mem::take(&mut self.bt);
-            let result = self.with_command_frame(&file, line, name, |this| {
+            return self.with_command_frame(&file, line, name, |this| {
                 this.unknown_command(name);
                 Err(CmdError::Reported)
             });
-            self.bt = saved;
-            return result;
         };
         // A command that expands its own arguments reads them from `cur_cmd`. The
         // arguments are expanded already, so pass them as bracket arguments.
