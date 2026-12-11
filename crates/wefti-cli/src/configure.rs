@@ -297,8 +297,10 @@ pub(crate) fn prepare_cache(
         .initialize(saved, cmake_command, cmake_root, |_| {})
         .map_err(exit_code)?;
     let _ = session.apply_cache_edits(&runtime, &mut interp);
+    let selected = session.select_generator(&mut interp);
     let cache = std::mem::take(interp.cx().cache());
     let _ = runtime.finish(false);
+    selected.map_err(exit_code)?;
     Ok(cache)
 }
 
@@ -352,6 +354,7 @@ pub(crate) fn configure_only(
                 session.list_cache(&mut interp);
                 return Err(exit);
             }
+            session.select_generator(&mut interp)?;
             if preloads.missing {
                 return Err(Exit::Code(1));
             }
@@ -485,6 +488,7 @@ fn configure_project(
                 session.list_cache(&mut interp);
                 return Err(exit);
             }
+            session.select_generator(&mut interp)?;
             if preloads.missing {
                 return Err(Exit::Code(1));
             }
@@ -702,34 +706,6 @@ impl<'a> ConfigureSession<'a> {
         start_pack: impl FnOnce(wefti_eval::ProbeCacheMode),
     ) -> Result<(ConfigureRuntime, Interp, bool), Exit> {
         let host = self.host.as_ref();
-        let generator = self
-            .opts
-            .generator
-            .as_ref()
-            .or_else(|| saved.get(GENERATOR).map(|entry| &entry.value))
-            .cloned()
-            .unwrap_or_else(|| options::default_generator(host));
-        if !options::is_generator(&generator) {
-            options::generator_error(host, Some(&generator));
-            return Err(Exit::Code(1));
-        }
-        if let Some(old) = saved.get(GENERATOR)
-            && old.value != generator
-        {
-            let mut message = format!(
-                "Error: generator : {generator}\nDoes not match the generator used previously: {}\nEither remove the CMakeCache.txt file and CMakeFiles directory or choose a different binary directory.",
-                old.value
-            );
-            let rich =
-                resolve_diag_style(self.opts.persona, self.opts.extensions.diagnostics, host)
-                    == DiagStyle::Rich;
-            if self.opts.persona == Persona::Native && !crate::persona::oracle_mode(host) && rich {
-                message.push_str(&format!(
-                    "\nHint: run wefti --fresh -G \"{generator}\" to start a new cache in this build directory, or pass a new -B <build-dir>."
-                ));
-            }
-            return Err(Exit::Message(message));
-        }
         if let Some(old) = saved.get(HOME_DIR) {
             let old_src = path::to_native(&old.value);
             if old_src != self.src
@@ -746,20 +722,7 @@ impl<'a> ConfigureSession<'a> {
             }
         }
 
-        let generator_kind = GeneratorKind::from_name(&generator);
         let has_cache = saved.contains(HOME_DIR);
-        let spec_value = |given: Option<&BString>, key: &[u8]| {
-            given
-                .or_else(|| saved.get(key).map(|entry| &entry.value))
-                .cloned()
-                .unwrap_or_default()
-        };
-        let generator_spec = wefti_model::GeneratorSpec {
-            toolset: spec_value(self.opts.toolset.as_ref(), b"CMAKE_GENERATOR_TOOLSET"),
-            platform: spec_value(self.opts.architecture.as_ref(), b"CMAKE_GENERATOR_PLATFORM"),
-            instance: spec_value(None, b"CMAKE_GENERATOR_INSTANCE"),
-            ..wefti_model::GeneratorSpec::default()
-        };
         let (mut speed, persistent) =
             speed::settings(host, &self.opts, self.profiling.observes_commands());
         start_pack(speed.probe_cache);
@@ -780,10 +743,6 @@ impl<'a> ConfigureSession<'a> {
         let mut setup = ReplaySetupInputs::new();
         if speed.incremental {
             setup.loaded_cache(&saved);
-            setup.field("generator", &generator);
-            setup.field("generator_platform", &generator_spec.platform);
-            setup.field("generator_toolset", &generator_spec.toolset);
-            setup.field("generator_instance", &generator_spec.instance);
             setup.field("source", self.src.as_os_str().as_encoded_bytes());
             setup.field("binary", self.bin.as_os_str().as_encoded_bytes());
             setup.field("preset_environment", &self.preset.environment);
@@ -835,17 +794,13 @@ impl<'a> ConfigureSession<'a> {
             runtime.attach(&mut interp);
         }
         *interp.cx().cache() = saved;
-        interp.cx().project().generator = generator_kind;
         cache_setup::initialize_standard_cache(
             &mut interp.cx(),
             host,
-            generator,
-            &generator_spec,
             &self.src,
             &self.bin,
             &self.list_file,
         );
-        interp.cx().project().generator_spec = generator_spec;
         interp.add_session_data(setup);
         #[cfg(any(windows, feature = "vs-cross"))]
         interp.add_session_data(vs_probe::hook());
@@ -853,6 +808,69 @@ impl<'a> ConfigureSession<'a> {
         interp.set_project_injection(true);
         set_directory_vars(&mut interp, &self.src, &self.bin);
         Ok((runtime, interp, has_cache))
+    }
+
+    /// Select the generator from the cache after the `-D`, `-C`, and `PreLoad.cmake`
+    /// edits, as CMake 4.5.1 does: `-G` first, then a known `CMAKE_GENERATOR` cache
+    /// value, then the default. A cache value that differs from the selection is an
+    /// error. Write the generator entries that the cache does not have yet.
+    fn select_generator(&self, interp: &mut Interp) -> Result<(), Exit> {
+        let (generator, spec) = self.generator_selection(&mut interp.cx())?;
+        if let Some(setup) = interp.session_data_mut_or_init::<ReplaySetupInputs>() {
+            setup.field("generator", &generator);
+            setup.field("generator_platform", &spec.platform);
+            setup.field("generator_toolset", &spec.toolset);
+            setup.field("generator_instance", &spec.instance);
+        }
+        Ok(())
+    }
+
+    fn generator_selection(
+        &self,
+        cx: &mut Cx<'_>,
+    ) -> Result<(BString, wefti_model::GeneratorSpec), Exit> {
+        let host = self.host.as_ref();
+        let cached = cx.cache().get(GENERATOR).map(|entry| entry.value.clone());
+        let generator = self
+            .opts
+            .generator
+            .clone()
+            .or_else(|| cached.clone().filter(|name| options::is_generator(name)))
+            .unwrap_or_else(|| options::default_generator(host));
+        if let Some(old) = cached
+            && old != generator
+        {
+            let mut message = format!(
+                "Error: generator : {generator}\nDoes not match the generator used previously: {old}\nEither remove the CMakeCache.txt file and CMakeFiles directory or choose a different binary directory."
+            );
+            let rich =
+                resolve_diag_style(self.opts.persona, self.opts.extensions.diagnostics, host)
+                    == DiagStyle::Rich;
+            if self.opts.persona == Persona::Native && !crate::persona::oracle_mode(host) && rich {
+                message.push_str(&format!(
+                    "\nHint: run wefti --fresh -G \"{generator}\" to start a new cache in this build directory, or pass a new -B <build-dir>."
+                ));
+            }
+            return Err(Exit::Message(message));
+        }
+        let cache = cx.cache();
+        let spec_value = |given: Option<&BString>, key: &[u8]| {
+            given
+                .or_else(|| cache.get(key).map(|entry| &entry.value))
+                .cloned()
+                .unwrap_or_default()
+        };
+        let spec = wefti_model::GeneratorSpec {
+            toolset: spec_value(self.opts.toolset.as_ref(), b"CMAKE_GENERATOR_TOOLSET"),
+            platform: spec_value(self.opts.architecture.as_ref(), b"CMAKE_GENERATOR_PLATFORM"),
+            instance: spec_value(None, b"CMAKE_GENERATOR_INSTANCE"),
+            ..wefti_model::GeneratorSpec::default()
+        };
+        cache_setup::initialize_generator_cache(cache, &generator, &spec);
+        let project = cx.project();
+        project.generator = GeneratorKind::from_name(&generator);
+        project.generator_spec = spec.clone();
+        Ok((generator, spec))
     }
 
     /// Add the effective toolchain selection and the preload scripts to the replay

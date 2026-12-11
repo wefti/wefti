@@ -1483,3 +1483,152 @@ fn cmake_edit_command_and_ninja_edit_cache_fallback_without_ccmake() -> HostResu
     );
     Ok(())
 }
+
+/// Run `cmake -S . -B out <extra>` in a fresh project host with `files` and
+/// `environment`. Return the exit code, stdout, stderr, and the written cache.
+#[cfg(unix)]
+fn configure_fresh(
+    listfile: &[u8],
+    files: &[(&str, &[u8])],
+    environment: &[(&str, &str)],
+    extra: &[&str],
+) -> HostResult<(i32, String, String, String, Arc<PureHost>)> {
+    let host = crate::driver_tests::project_host();
+    host.seed_file(Path::new("/work/CMakeLists.txt"), listfile)?;
+    for (path, contents) in files {
+        host.seed_file(&Path::new("/work").join(path), contents)?;
+    }
+    for (name, value) in environment {
+        host.env_set(name.as_bytes(), Some(value.as_bytes()));
+    }
+    let mut args = vec!["cmake", "-S", ".", "-B", "out"];
+    args.extend_from_slice(extra);
+    let args: Vec<_> = args.into_iter().map(BString::from).collect();
+    let code = crate::run(&args, host.clone());
+    let cache = host
+        .read(
+            Path::new("/work/out/CMakeCache.txt"),
+            ReadRange::All { limit: 64 * 1024 },
+        )
+        .map(|bytes| BString::from(bytes).to_string())
+        .unwrap_or_default();
+    Ok((
+        code,
+        host.stream_bytes(Stream::Stdout).to_string(),
+        host.stream_bytes(Stream::Stderr).to_string(),
+        cache,
+        host,
+    ))
+}
+
+#[cfg(unix)]
+const GENERATOR_PROBE: &[u8] = br#"cmake_minimum_required(VERSION 4.5)
+message(STATUS "GEN=${CMAKE_GENERATOR}")
+project(demo NONE)
+"#;
+
+/// CMake 4.5.1 oracle: without `-G`, a `CMAKE_GENERATOR` cache entry from `-D`,
+/// `-C`, or `PreLoad.cmake` selects the generator. An environment
+/// `CMAKE_GENERATOR` is only the default. The cache keeps the type of the entry,
+/// and a first configure shows no `CMAKE_GENERATOR` to `PreLoad.cmake`.
+#[cfg(unix)]
+#[test]
+fn cache_edits_select_the_generator() -> HostResult<()> {
+    let initial = br#"set(CMAKE_GENERATOR "Ninja" CACHE INTERNAL "")"#.as_slice();
+    let preload = br#"message(STATUS "preload=[$CACHE{CMAKE_GENERATOR}]")
+set(CMAKE_GENERATOR "Ninja" CACHE INTERNAL "")
+"#
+    .as_slice();
+    let cases: [(&[(&str, &[u8])], &[&str], &str); 4] = [
+        (
+            &[],
+            &["-DCMAKE_GENERATOR=Ninja"],
+            "CMAKE_GENERATOR:UNINITIALIZED=Ninja",
+        ),
+        (
+            &[],
+            &["-DCMAKE_GENERATOR:STRING=Ninja"],
+            "CMAKE_GENERATOR:STRING=Ninja",
+        ),
+        (
+            &[("init.cmake", initial)],
+            &["-C", "init.cmake"],
+            "CMAKE_GENERATOR:INTERNAL=Ninja",
+        ),
+        (
+            &[("PreLoad.cmake", preload)],
+            &[],
+            "CMAKE_GENERATOR:INTERNAL=Ninja",
+        ),
+    ];
+    for (files, extra, entry) in cases {
+        let (code, stdout, stderr, cache, host) = configure_fresh(
+            GENERATOR_PROBE,
+            files,
+            &[("CMAKE_GENERATOR", "Unix Makefiles")],
+            extra,
+        )?;
+        assert_eq!(code, 0, "{extra:?}: {stderr}");
+        assert!(stdout.contains("-- GEN=Ninja\n"), "{extra:?}: {stdout}");
+        assert!(cache.contains(entry), "{extra:?}: {cache}");
+        assert!(
+            cache.contains("CMAKE_MAKE_PROGRAM:FILEPATH=/tools/ninja"),
+            "{extra:?}: {cache}"
+        );
+        assert!(
+            host.metadata(Path::new("/work/out/build.ninja"), wefti_host::Follow::No)
+                .is_ok()
+        );
+        assert!(
+            host.metadata(Path::new("/work/out/Makefile"), wefti_host::Follow::No)
+                .is_err()
+        );
+        if !files.is_empty() && extra.is_empty() {
+            assert!(stdout.contains("-- preload=[]\n"), "{stdout}");
+        }
+        // CMake adds the extra generator entry only when it writes `CMAKE_GENERATOR`.
+        assert!(
+            !cache.contains("CMAKE_EXTRA_GENERATOR"),
+            "{extra:?}: {cache}"
+        );
+    }
+    Ok(())
+}
+
+/// CMake 4.5.1 oracle: a `-G` that differs from the `CMAKE_GENERATOR` cache entry
+/// after the cache edits is the "Does not match the generator used previously"
+/// error. An unknown cache value falls back to the default generator first.
+#[cfg(unix)]
+#[test]
+fn generator_from_cache_edits_must_match_the_selection() -> HostResult<()> {
+    for (extra, message) in [
+        (
+            &["-G", "Ninja", "-DCMAKE_GENERATOR=Unix Makefiles"][..],
+            "Error: generator : Ninja\nDoes not match the generator used previously: Unix Makefiles\n",
+        ),
+        (
+            &["-DCMAKE_GENERATOR=Bogus"][..],
+            "Error: generator : Unix Makefiles\nDoes not match the generator used previously: Bogus\n",
+        ),
+    ] {
+        let (code, stdout, stderr, cache, _) = configure_fresh(GENERATOR_PROBE, &[], &[], extra)?;
+        assert_eq!(code, 1, "{extra:?}: {stderr}");
+        assert!(stderr.contains(message), "{extra:?}: {stderr}");
+        assert!(!stdout.contains("GEN="), "{extra:?}: {stdout}");
+        assert!(cache.is_empty(), "{extra:?}: {cache}");
+    }
+    let (code, _, stderr, _, _) = configure_fresh(
+        GENERATOR_PROBE,
+        &[],
+        &[("CMAKE_GENERATOR", "Ninja")],
+        &["-DCMAKE_GENERATOR=Bogus"],
+    )?;
+    assert_eq!(code, 1);
+    assert!(
+        stderr.contains(
+            "Error: generator : Ninja\nDoes not match the generator used previously: Bogus\n"
+        ),
+        "{stderr}"
+    );
+    Ok(())
+}

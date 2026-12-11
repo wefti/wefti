@@ -82,21 +82,16 @@ fn is_cmake_script(name: &[u8]) -> bool {
     }
 }
 
-pub(super) fn initialize_standard_cache(
-    cx: &mut Cx<'_>,
-    host: &dyn Host,
-    generator: BString,
+/// Write the entries of the selected generator. An existing `CMAKE_GENERATOR` entry
+/// stays as it is, with its type: a `-D CMAKE_GENERATOR=<name>` entry keeps the
+/// `UNINITIALIZED` type, and CMake then adds no `CMAKE_EXTRA_GENERATOR` entry.
+pub(super) fn initialize_generator_cache(
+    cache: &mut Cache,
+    generator: &BString,
     spec: &GeneratorSpec,
-    src: &Path,
-    bin: &Path,
-    list_file: &BString,
 ) {
-    let cache = cx.cache();
-    if cache
-        .get(GENERATOR)
-        .is_none_or(|entry| entry.ty == CacheType::Uninitialized)
-    {
-        cache::insert_internal(cache, GENERATOR, generator, "Name of generator.");
+    if !cache.contains(GENERATOR) {
+        cache::insert_internal(cache, GENERATOR, generator.clone(), "Name of generator.");
         cache::insert_internal(
             cache,
             b"CMAKE_EXTRA_GENERATOR",
@@ -125,6 +120,16 @@ pub(super) fn initialize_standard_cache(
             cache::insert_internal(cache, key, value.clone(), help);
         }
     }
+}
+
+pub(super) fn initialize_standard_cache(
+    cx: &mut Cx<'_>,
+    host: &dyn Host,
+    src: &Path,
+    bin: &Path,
+    list_file: &BString,
+) {
+    let cache = cx.cache();
     for (key, value, help) in [
         (
             LIST_FILE_NAME,
