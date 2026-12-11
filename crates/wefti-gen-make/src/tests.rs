@@ -285,6 +285,52 @@ fn subdirectory_makefile_builds_only_the_directory_and_included_children()
     Ok(())
 }
 
+fn generate_in_subdirectory(name: &str) -> Result<String, Box<dyn std::error::Error>> {
+    let root = Path::new("/build");
+    let host = PureHost::new(root.into(), "/tools/wefti".into());
+    let mut model = ProjectModel::default();
+    model.set_root_dirs("/src".into(), "/build".into());
+    let sub = model.add_directory(
+        DirId::ROOT,
+        format!("/src/{name}").into(),
+        format!("/build/{name}").into(),
+        Default::default(),
+    )?;
+    model.add_target(wefti_model::Target::new(
+        "inside".into(),
+        wefti_model::TargetKind::Utility,
+        wefti_model::TargetOrigin::Normal,
+        sub,
+        Default::default(),
+        Default::default(),
+    ))?;
+    let result = GenerationResult {
+        graphs: vec![BuildGraph {
+            targets: vec![graph_target("inside", Vec::new(), Vec::new(), true)],
+            ..BuildGraph::default()
+        }],
+        ..GenerationResult::default()
+    };
+    generate_with_model(&result, &host, root, &model)?;
+    Ok(read(&host, &root.join("Makefile")) + &read(&host, &root.join("CMakeFiles/Makefile2")))
+}
+
+#[test]
+fn recursive_make_goals_accept_parentheses_and_refuse_equals_signs()
+-> Result<(), Box<dyn std::error::Error>> {
+    let makefiles = generate_in_subdirectory("p (1)")?;
+    assert!(makefiles.contains("p\\ (1)/all: "), "{makefiles}");
+    assert!(
+        makefiles.contains("$(MAKE) $(MAKE_SILENT) -f 'CMakeFiles/Makefile2' 'p (1)/all'"),
+        "{makefiles}"
+    );
+    let error = generate_in_subdirectory("x=y")
+        .err()
+        .ok_or("x=y was accepted")?;
+    assert!(error.to_string().contains("x=y/all"), "{error}");
+    Ok(())
+}
+
 #[test]
 fn link_event_byproducts_are_cleaned_without_forcing_relink_outputs()
 -> Result<(), Box<dyn std::error::Error>> {

@@ -700,3 +700,121 @@ fn long_posix_link_or_archive(archive: bool) {
         .mtime;
     assert_eq!(before, after);
 }
+
+#[test]
+fn native_make_builds_paths_with_make_special_characters() {
+    let host = NativeHost::new().expect("native host");
+    let temp = TempDir {
+        host: &host,
+        path: run(
+            &host,
+            Path::new("/tmp"),
+            "/usr/bin/mktemp",
+            &["-d", "/tmp/wefti-make-special.XXXXXX"],
+        )
+        .trim_end()
+        .into(),
+    };
+    let source = temp.path.join("proj (copy)");
+    let build = temp.path.join("b (x)=y");
+    host.create_dir_all(&source)
+        .expect("create source directory");
+    host.create_dir_all(&build).expect("create build directory");
+    let source_text = source.to_str().expect("UTF-8 path");
+    let input = format!("{source_text}/in (1)=y*#$.txt");
+    let main = format!("{source_text}/main (1).c");
+    let listfile = format!("{source_text}/CMakeLists.txt");
+    for (name, value) in [
+        (input.as_str(), b"generated\n".as_slice()),
+        (main.as_str(), b"int main(void) { return 0; }\n"),
+        (listfile.as_str(), b"# Configure input\n"),
+    ] {
+        host.write(Path::new(name), value, WriteMode::Truncate)
+            .expect("write fixture");
+    }
+    host.write(
+        &build.join("record.sh"),
+        b"printf '%s\\n' \"$*\" >> calls\n",
+        WriteMode::Truncate,
+    )
+    .expect("write recorder");
+    let copy = |output: &str| {
+        Invocation::from_argv(vec!["cp".into(), input.as_str().into(), output.into()])
+    };
+    let result = GenerationResult {
+        graphs: vec![BuildGraph {
+            steps: vec![
+                BuildStep::Custom(CustomStep {
+                    outputs: vec!["out (1)=y.txt".into(), "o)ut*#$ 2.txt".into()],
+                    depends: vec![input.as_str().into()],
+                    comment: Some("Copy special input".into()),
+                    invocations: vec![copy("out (1)=y.txt"), copy("o)ut*#$ 2.txt")],
+                    ..CustomStep::default()
+                }),
+                BuildStep::Compile {
+                    byproducts: Vec::new(),
+                    compile_input: None,
+                    object: "obj/main.o".into(),
+                    source: main.as_str().into(),
+                    invocation: Invocation::from_argv(
+                        ["cc", "-c", main.as_str(), "-o", "obj/main.o"]
+                            .map(BString::from)
+                            .to_vec(),
+                    ),
+                    depfile: None,
+                    modmap: None,
+                    dyndep: None,
+                },
+                link(
+                    LinkKind::Executable,
+                    &["obj/main.o"],
+                    "bin/app",
+                    &["cc obj/main.o -o bin/app"],
+                ),
+            ],
+            targets: vec![
+                graph_target("special", vec![0], Vec::new(), true),
+                graph_target("app", vec![1, 2], Vec::new(), true),
+            ],
+            ..BuildGraph::default()
+        }],
+        metadata: wefti_resolve::ConfigureMetadata {
+            listfiles: vec![listfile.as_str().into()],
+            ..Default::default()
+        },
+        ..GenerationResult::default()
+    };
+    generate_unix_makefiles(&result, &host, &build).expect("generate");
+
+    let escaped_source = source_text.replace(' ', "\\ ");
+    let rules = read(&host, &build.join("CMakeFiles/special.dir/build.make"));
+    assert!(rules.contains("EQUALS = =\n"), "{rules}");
+    assert!(
+        rules.contains(&format!(
+            "out\\ (1)$(EQUALS)y.txt: {escaped_source}/in\\ (1)$(EQUALS)y*\\#$$.txt "
+        )),
+        "{rules}"
+    );
+    assert!(
+        rules.contains("ifeq ($(wildcard o$(RPAREN)ut[*]$(HASH)$$\\ 2.txt),)\n"),
+        "{rules}"
+    );
+    assert!(
+        rules.contains("o)ut*\\#$$\\ 2.txt: out\\ (1)$(EQUALS)y.txt\n"),
+        "{rules}"
+    );
+    let app = read(&host, &build.join("CMakeFiles/app.dir/build.make"));
+    assert!(
+        app.contains(&format!("obj/main.o: {escaped_source}/main\\ (1).c ")),
+        "{app}"
+    );
+
+    let make = |args: &[&str]| run(&host, &build, "/usr/bin/make", args);
+    make(&["CMAKE_COMMAND=/bin/sh record.sh"]);
+    for name in ["out (1)=y.txt", "o)ut*#$ 2.txt"] {
+        assert_eq!(read(&host, &build.join(name)), "generated\n", "{name}");
+    }
+    run(&host, &build, "./bin/app", &[]);
+    let quiet = make(&["CMAKE_COMMAND=/bin/sh record.sh"]);
+    assert!(!quiet.contains("Copy special input"), "{quiet}");
+}
