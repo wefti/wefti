@@ -1,0 +1,364 @@
+"""Real-terminal regression test for the animated progress of `wefti build` and `wefti test`.
+
+The test runs the staged binary on a small generated Ninja and CTest project.
+Standard error goes to a pseudo-terminal (PTY), so that the binary sees a real terminal.
+Standard output goes to a pipe, so that the test can check that it holds no escape sequences.
+
+The assertions look for terminal control sequences and for changes in the live rows.
+They do not look for message wording.
+Set `WEFTI_BIN` to test a binary other than `target/stage/bin/wefti`.
+"""
+
+from __future__ import annotations
+
+import bisect
+import itertools
+import os
+import re
+import select
+import shutil
+import subprocess
+import tempfile
+import threading
+import time
+import unittest
+from dataclasses import dataclass
+from pathlib import Path
+
+if os.name != "nt":
+    import fcntl
+    import pty
+    import struct
+    import termios
+
+ROOT = Path(__file__).resolve().parents[2]
+WEFTI = Path(os.environ.get("WEFTI_BIN", ROOT / "target/stage/bin/wefti"))
+CMAKE = WEFTI.parent / "cmake"
+CTEST = WEFTI.parent / "ctest"
+
+ROWS, COLS = 30, 120
+TIMEOUT_SECONDS = 90.0
+
+# A redraw moves the cursor or erases text: a carriage return that does not
+# start a new line, cursor movement, line or screen erase, cursor hide or show,
+# and cursor save or restore.
+REDRAW = re.compile(rb"\r(?!\n)|\x1b\[[0-9;]*[ABCDEFGHJKST]|\x1b\[\?25[hl]|\x1b[78]")
+SGR = re.compile(rb"\x1b\[([0-9;:]*)m")
+ESCAPE = re.compile(rb"\x1b\[[0-9;:?]*[ -/]*[@-~]|\x1b[@-_]")
+COLOR_PARAMS = {38, 39, 48, 49, *range(30, 38), *range(40, 48), *range(90, 98), *range(100, 108)}
+
+# Environment variables that can change progress, color, or parallelism.
+VOLATILE_ENV = (
+    "CI", "CONTINUOUS_INTEGRATION", "GITHUB_ACTIONS", "GITLAB_CI", "BUILDKITE", "CIRCLECI",
+    "TRAVIS", "TF_BUILD", "APPVEYOR", "JENKINS_URL", "TEAMCITY_VERSION", "BUILD_NUMBER",
+    "NO_COLOR", "CLICOLOR", "CLICOLOR_FORCE", "FORCE_COLOR", "COLUMNS", "LINES",
+    "WEFTI_NO_MOTION", "CMAKE_GENERATOR", "CMAKE_BUILD_PARALLEL_LEVEL",
+    "CTEST_PARALLEL_LEVEL", "CTEST_OUTPUT_ON_FAILURE", "CTEST_PROGRESS_OUTPUT",
+    "CMAKE_COLOR_DIAGNOSTICS", "NINJA_STATUS",
+)
+
+FAIL_MARKER = "wefti_motion_failure_marker"
+FAILING_TEST = "motion_failing_case"
+
+# Two slow steps and two fast steps in a fixed chain, so that `-j 1` gives a fixed order.
+CMAKELISTS = f"""\
+cmake_minimum_required(VERSION 3.20)
+project(Motion NONE)
+add_custom_command(OUTPUT fast1.txt
+  COMMAND ${{CMAKE_COMMAND}} -E touch fast1.txt)
+add_custom_command(OUTPUT slow1.txt
+  COMMAND ${{CMAKE_COMMAND}} -E sleep 3
+  COMMAND ${{CMAKE_COMMAND}} -E touch slow1.txt
+  DEPENDS fast1.txt)
+add_custom_command(OUTPUT fast2.txt
+  COMMAND ${{CMAKE_COMMAND}} -E touch fast2.txt
+  DEPENDS slow1.txt)
+add_custom_command(OUTPUT slow2.txt
+  COMMAND ${{CMAKE_COMMAND}} -E sleep 3
+  COMMAND ${{CMAKE_COMMAND}} -E touch slow2.txt
+  DEPENDS fast2.txt)
+add_custom_target(steps ALL DEPENDS slow2.txt)
+add_custom_target(broken
+  COMMAND ${{CMAKE_COMMAND}} -E sleep 2
+  COMMAND ${{CMAKE_COMMAND}} -E echo {FAIL_MARKER}
+  COMMAND ${{CMAKE_COMMAND}} -E false)
+enable_testing()
+add_test(NAME motion_fast_case COMMAND ${{CMAKE_COMMAND}} -E true)
+add_test(NAME motion_slow_case COMMAND ${{CMAKE_COMMAND}} -E sleep 5)
+add_test(NAME {FAILING_TEST} COMMAND ${{CMAKE_COMMAND}} -E false)
+"""
+
+
+@dataclass
+class Run:
+    """The result of one command with standard error on a PTY."""
+
+    argv: list[str]
+    returncode: int
+    stdout: bytes
+    stderr: bytes
+    # Each PTY read as (seconds after start, bytes).
+    chunks: list[tuple[float, bytes]]
+
+    def describe(self) -> str:
+        return (
+            f"argv={self.argv}\nexit={self.returncode}\n"
+            f"stdout={self.stdout[-2000:]!r}\nstderr={self.stderr[-2000:]!r}"
+        )
+
+
+def run_on_tty(argv: list[str], env: dict[str, str], cwd: Path) -> Run:
+    """Run argv with standard error on a new PTY and standard output on a pipe."""
+    master, slave = pty.openpty()
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+    # Keep the bytes as the program writes them: no "\n" to "\r\n" change.
+    attrs = termios.tcgetattr(slave)
+    attrs[1] &= ~termios.OPOST
+    termios.tcsetattr(slave, termios.TCSANOW, attrs)
+
+    def make_controlling_tty() -> None:
+        os.setsid()
+        fcntl.ioctl(slave, termios.TIOCSCTTY, 0)
+
+    proc = subprocess.Popen(
+        argv, cwd=cwd, env=env, stdin=subprocess.DEVNULL, stdout=subprocess.PIPE,
+        stderr=slave, preexec_fn=make_controlling_tty,
+    )
+    os.close(slave)
+    stdout = bytearray()
+    assert proc.stdout is not None
+    pipe = proc.stdout
+    reader = threading.Thread(target=lambda: stdout.extend(pipe.read()), daemon=True)
+    reader.start()
+
+    start = time.monotonic()
+    chunks: list[tuple[float, bytes]] = []
+    try:
+        while True:
+            elapsed = time.monotonic() - start
+            if elapsed > TIMEOUT_SECONDS:
+                os.killpg(proc.pid, 9)
+                proc.wait()
+                raise AssertionError(f"timed out after {TIMEOUT_SECONDS} s: {argv}")
+            ready, _, _ = select.select([master], [], [], 0.05)
+            if ready:
+                try:
+                    data = os.read(master, 65536)
+                except OSError:
+                    data = b""
+                if not data:
+                    break
+                chunks.append((elapsed, data))
+            elif proc.poll() is not None:
+                # The child exited and no more bytes are ready.
+                break
+    finally:
+        os.close(master)
+    proc.wait(timeout=TIMEOUT_SECONDS)
+    reader.join(timeout=TIMEOUT_SECONDS)
+    pipe.close()
+    return Run(argv, proc.returncode, bytes(stdout), b"".join(c for _, c in chunks), chunks)
+
+
+def changing_seconds(run: Run) -> int:
+    """Count the whole seconds in which the live rows on standard error show new content.
+
+    A second shows new content if it has two or more different rows, or a row
+    that the previous second with rows did not have.
+    """
+    ends = list(itertools.accumulate(len(data) for _, data in run.chunks))
+    rows_by_second: dict[int, set[bytes]] = {}
+    start = 0
+    for match in [*REDRAW.finditer(run.stderr), None]:
+        end = match.start() if match else len(run.stderr)
+        text = ESCAPE.sub(b"", run.stderr[start:end]).strip()
+        if text:
+            arrival = run.chunks[bisect.bisect_right(ends, end - 1)][0]
+            rows_by_second.setdefault(int(arrival), set()).add(text)
+        if match:
+            start = match.end()
+    changing, previous = 0, set()
+    for second in sorted(rows_by_second):
+        rows = rows_by_second[second]
+        if len(rows) >= 2 or not rows <= previous:
+            changing += 1
+        previous = rows
+    return changing
+
+
+def color_sequences(data: bytes) -> list[bytes]:
+    """Return each SGR sequence that sets or resets a color."""
+    found = []
+    for match in SGR.finditer(data):
+        params = {int(p) for p in re.split(rb"[;:]", match.group(1)) if p.isdigit()}
+        if params & COLOR_PARAMS:
+            found.append(match.group(0))
+    return found
+
+
+def visible(run: Run) -> str:
+    """Return standard output and standard error without escape sequences."""
+    return ESCAPE.sub(b"", run.stdout + run.stderr).decode("utf-8", "replace")
+
+
+def staged_tools_missing() -> str | None:
+    for tool in (WEFTI, CMAKE, CTEST):
+        if not (tool.is_file() and os.access(tool, os.X_OK)):
+            return f"{tool} is not staged. Run scripts/stage.sh."
+    if shutil.which("ninja") is None:
+        return "ninja is not on PATH."
+    return None
+
+
+@unittest.skipIf(os.name == "nt", "The PTY test needs a POSIX terminal.")
+class NativeMotionTest(unittest.TestCase):
+    """Drive the real binary through a PTY and check the live progress rows."""
+
+    @classmethod
+    def setUpClass(cls) -> None:
+        reason = staged_tools_missing()
+        if reason:
+            raise unittest.SkipTest(reason)
+        cls._tmp = tempfile.TemporaryDirectory(prefix="wefti-motion-")
+        cls.root = Path(cls._tmp.name).resolve()
+        cls.src = cls.root / "src"
+        cls.bld = cls.root / "bld"
+        cls.src.mkdir()
+        (cls.src / "CMakeLists.txt").write_text(CMAKELISTS, encoding="utf-8")
+
+    @classmethod
+    def tearDownClass(cls) -> None:
+        cls._tmp.cleanup()
+
+    def env(self, **extra: str) -> dict[str, str]:
+        """Return an environment in which motion is on, plus the extra variables."""
+        env = {k: v for k, v in os.environ.items() if k not in VOLATILE_ENV}
+        env["TERM"] = "xterm-256color"
+        env.update(extra)
+        return env
+
+    def fresh_build_dir(self) -> None:
+        """Configure an empty build directory at the same path each time."""
+        shutil.rmtree(self.bld, ignore_errors=True)
+        done = subprocess.run(
+            [str(CMAKE), "-S", str(self.src), "-B", str(self.bld), "-G", "Ninja"],
+            cwd=self.root, env=self.env(), capture_output=True, timeout=TIMEOUT_SECONDS,
+        )
+        self.assertEqual(done.returncode, 0, done.stdout + done.stderr)
+
+    def build(self, *args: str, env: dict[str, str] | None = None, target: str | None = None) -> Run:
+        self.fresh_build_dir()
+        argv = [str(WEFTI), "build", str(self.bld), *([target] if target else []), "-j", "1", *args]
+        return run_on_tty(argv, env or self.env(), self.root)
+
+    def run_tests(self, *args: str, env: dict[str, str] | None = None) -> Run:
+        self.fresh_build_dir()
+        argv = [str(WEFTI), "test", str(self.bld), "-j", "1", *args]
+        return run_on_tty(argv, env or self.env(), self.root)
+
+    def assert_clean_stdout(self, run: Run) -> None:
+        self.assertNotIn(b"\x1b", run.stdout, run.describe())
+
+    def assert_animates(self, run: Run) -> None:
+        """Check that the live rows change on standard error while a slow step runs."""
+        self.assertIsNotNone(REDRAW.search(run.stderr), f"no redraw on stderr\n{run.describe()}")
+        # The slow work takes 5 s or more. The rows must change while it runs, not
+        # only between steps and not in one burst after each step. The margin
+        # permits a renderer that waits about 1 s before it shows a row.
+        self.assertGreaterEqual(changing_seconds(run), 4, run.describe())
+
+    def assert_no_redraw(self, run: Run) -> None:
+        self.assertIsNone(REDRAW.search(run.stderr), f"unexpected redraw\n{run.describe()}")
+        self.assert_clean_stdout(run)
+
+    def test_build_animates_on_stderr_only(self) -> None:
+        run = self.build()
+        self.assertEqual(run.returncode, 0, run.describe())
+        self.assert_animates(run)
+        self.assert_clean_stdout(run)
+
+    def test_test_animates_on_stderr_only(self) -> None:
+        run = self.run_tests("-E", FAILING_TEST)
+        self.assertEqual(run.returncode, 0, run.describe())
+        self.assert_animates(run)
+        self.assert_clean_stdout(run)
+
+    def test_no_redraw_when_motion_is_off(self) -> None:
+        modes = {
+            "TERM=dumb": ([], self.env(TERM="dumb")),
+            "CI=true": ([], self.env(CI="true")),
+            "--no-motion": (["--no-motion"], self.env()),
+            "WEFTI_NO_MOTION=1": ([], self.env(WEFTI_NO_MOTION="1")),
+        }
+        for name, (args, env) in modes.items():
+            with self.subTest(mode=name, command="build"):
+                run = self.build(*args, env=env)
+                self.assertEqual(run.returncode, 0, run.describe())
+                self.assert_no_redraw(run)
+            with self.subTest(mode=name, command="test"):
+                run = self.run_tests("-E", FAILING_TEST, *args, env=env)
+                self.assertEqual(run.returncode, 0, run.describe())
+                self.assert_no_redraw(run)
+
+    def test_build_stdout_is_the_same_with_and_without_motion(self) -> None:
+        moving = self.build()
+        self.assertEqual(moving.returncode, 0, moving.describe())
+        still = {
+            "--no-motion": self.build("--no-motion"),
+            "WEFTI_NO_MOTION=1": self.build(env=self.env(WEFTI_NO_MOTION="1")),
+            "TERM=dumb": self.build(env=self.env(TERM="dumb")),
+        }
+        for name, run in still.items():
+            with self.subTest(mode=name):
+                self.assertEqual(run.returncode, 0, run.describe())
+                self.assertEqual(moving.stdout, run.stdout, f"{moving.describe()}\n---\n{run.describe()}")
+
+    def test_no_color_removes_ansi_color(self) -> None:
+        runs = {
+            "build": self.build(env=self.env(NO_COLOR="1")),
+            "failing build": self.build(env=self.env(NO_COLOR="1"), target="broken"),
+            "test": self.run_tests(env=self.env(NO_COLOR="1")),
+        }
+        for name, run in runs.items():
+            with self.subTest(command=name):
+                found = color_sequences(run.stdout + run.stderr)
+                self.assertEqual(found, [], run.describe())
+                self.assert_clean_stdout(run)
+
+    def test_failure_output_is_kept(self) -> None:
+        moving = self.build(target="broken")
+        still = self.build("--no-motion", target="broken")
+        for name, run in {"motion": moving, "--no-motion": still}.items():
+            with self.subTest(mode=name):
+                self.assertNotEqual(run.returncode, 0, run.describe())
+                self.assertIn(FAIL_MARKER, visible(run), run.describe())
+                self.assert_clean_stdout(run)
+        self.assertEqual(moving.stdout, still.stdout, f"{moving.describe()}\n---\n{still.describe()}")
+
+        failed = self.run_tests()
+        self.assertNotEqual(failed.returncode, 0, failed.describe())
+        self.assertIn(FAILING_TEST, visible(failed), failed.describe())
+        self.assert_clean_stdout(failed)
+
+    def test_compatibility_mode_is_untouched(self) -> None:
+        commands = {
+            "cmake --build": [str(CMAKE), "--build", str(self.bld), "-j", "1"],
+            "ctest": [str(CTEST), "--test-dir", str(self.bld), "-j", "1", "-E", FAILING_TEST],
+        }
+        digits = re.compile(rb"[0-9]+")
+        for name, argv in commands.items():
+            with self.subTest(command=name):
+                self.fresh_build_dir()
+                default = run_on_tty(argv, self.env(), self.root)
+                self.fresh_build_dir()
+                off = run_on_tty(argv, self.env(WEFTI_NO_MOTION="1"), self.root)
+                for run in (default, off):
+                    self.assertEqual(run.returncode, 0, run.describe())
+                    self.assert_no_redraw(run)
+                # Times change from run to run, so compare without digits.
+                self.assertEqual(digits.sub(b"#", default.stdout), digits.sub(b"#", off.stdout))
+                self.assertEqual(digits.sub(b"#", default.stderr), digits.sub(b"#", off.stderr))
+
+
+if __name__ == "__main__":
+    unittest.main()
