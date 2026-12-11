@@ -43,6 +43,8 @@ pub(crate) struct ResultLine {
     pub(crate) snippet: Option<Box<std::path::PathBuf>>,
     /// The reason that the result line shows after `***Failed`.
     pub(crate) failure_reason: Option<FailureReason>,
+    /// The signal that ended the test process.
+    pub(crate) signal: Option<i32>,
 }
 
 impl ResultLine {
@@ -58,6 +60,7 @@ impl ResultLine {
             regex_reason: None,
             snippet: None,
             failure_reason: None,
+            signal: None,
         }
     }
 
@@ -83,6 +86,125 @@ impl FailureReason {
             Self::InvalidResourceSpec => "Invalid resource spec file",
         }
     }
+}
+
+/// How CTest reports a signal that ended a test.
+///
+/// CTest gives four signals a category. For each other signal, it shows a
+/// description in front of an empty category.
+#[derive(Clone, Copy, Debug, PartialEq, Eq)]
+pub(crate) struct Exception {
+    /// The text in front of `***Exception: ` on the result line.
+    pub(crate) description: &'static str,
+    /// The text after `***Exception: ` on the result line.
+    pub(crate) category: &'static str,
+    /// The status in the failed-test list, in JUnit, and in `Test.xml`.
+    pub(crate) status: &'static str,
+}
+
+impl Exception {
+    /// Returns how CTest reports `signal`.
+    pub(crate) fn from_signal(signal: i32) -> Self {
+        let category = |category, status| Self {
+            description: "",
+            category,
+            status,
+        };
+        match signal {
+            2 => category("Interrupt", "INTERRUPT"),
+            4 => category("Illegal", "ILLEGAL"),
+            8 => category("Numerical", "NUMERICAL"),
+            11 => category("SegFault", "SEGFAULT"),
+            _ => {
+                let description = signal_description(signal);
+                Self {
+                    description,
+                    category: "",
+                    status: description,
+                }
+            }
+        }
+    }
+
+    /// Returns the status column of the result line.
+    pub(crate) fn result_text(self) -> String {
+        format!("{}***Exception: {}", self.description, self.category)
+    }
+
+    /// Returns a short explanation for clients of the test events.
+    pub(crate) fn summary(self) -> String {
+        let name = if self.category.is_empty() {
+            self.description
+        } else {
+            self.category
+        };
+        format!("Exception: {name}")
+    }
+}
+
+/// Returns the CTest description of a signal that has no category.
+fn signal_description(signal: i32) -> &'static str {
+    // BSD and Linux use different numbers for some POSIX signals.
+    let bsd = cfg!(any(
+        target_vendor = "apple",
+        target_os = "freebsd",
+        target_os = "openbsd",
+        target_os = "netbsd",
+        target_os = "dragonfly"
+    ));
+    let platform = if bsd {
+        match signal {
+            7 => Some("SIGEMT"),
+            10 => Some("Bus error"),
+            12 => Some("SIGSYS"),
+            16 => Some("SIGURG"),
+            17 => Some("SIGSTOP"),
+            18 => Some("SIGTSTP"),
+            19 => Some("SIGCONT"),
+            23 => Some("SIGIO"),
+            29 => Some("SIGINFO"),
+            30 => Some("SIGUSR1"),
+            31 => Some("SIGUSR2"),
+            _ => None,
+        }
+    } else {
+        match signal {
+            7 => Some("Bus error"),
+            10 => Some("SIGUSR1"),
+            12 => Some("SIGUSR2"),
+            16 => Some("SIGSTKFLT"),
+            17 => Some("SIGCHLD"),
+            18 => Some("SIGCONT"),
+            19 => Some("SIGSTOP"),
+            20 => Some("SIGTSTP"),
+            21 => Some("SIGTTIN"),
+            22 => Some("SIGTTOU"),
+            23 => Some("SIGURG"),
+            29 => Some("SIGIO"),
+            30 => Some("SIGPWR"),
+            31 => Some("SIGSYS"),
+            _ => None,
+        }
+    };
+    platform.unwrap_or(match signal {
+        1 => "SIGHUP",
+        3 => "SIGQUIT",
+        5 => "SIGTRAP",
+        6 => "Subprocess aborted",
+        9 => "Subprocess killed",
+        13 => "SIGPIPE",
+        14 => "SIGALRM",
+        15 => "Subprocess terminated",
+        20 => "SIGCHLD",
+        21 => "SIGTTIN",
+        22 => "SIGTTOU",
+        24 => "SIGXCPU",
+        25 => "SIGXFSZ",
+        26 => "SIGVTALRM",
+        27 => "SIGPROF",
+        28 => "SIGWINCH",
+        _ => "Unknown signal",
+    })
 }
 
 #[derive(Clone, Copy)]
@@ -209,6 +331,21 @@ fn find_local_program(
         }
     }
     None
+}
+
+/// The start of the not-run detail for a missing `REQUIRED_FILES` entry.
+pub(crate) const MISSING_REQUIRED_FILE: &str = "Unable to find required file: ";
+
+/// Returns the first `REQUIRED_FILES` entry that does not exist.
+///
+/// CTest resolves a relative entry against the working directory of the test.
+/// A directory satisfies the requirement.
+pub(crate) fn missing_required_file(host: &dyn Host, test: &Test) -> Option<BString> {
+    let directory = test.working_directory();
+    test.list(b"REQUIRED_FILES").into_iter().find(|file| {
+        host.metadata(&directory.join(to_native(file)), Follow::Yes)
+            .is_err()
+    })
 }
 
 pub(crate) fn parse_timeout(value: &[u8]) -> Option<Duration> {
@@ -359,7 +496,7 @@ pub(crate) fn execute(
                 },
                 Some(ProcessResult::TimedOut) => ResultLine::new(Status::Timeout),
                 Some(ProcessResult::Signaled(signal)) => ResultLine {
-                    detail: Some(format!("The test stopped with signal {signal}.")),
+                    signal: Some(*signal),
                     ..ResultLine::new(Status::Failed)
                 },
                 Some(ProcessResult::SpawnFailed(error)) => ResultLine::not_run(error.to_string()),

@@ -450,7 +450,7 @@ fn write_test_body(
                     |signal| format!("Timeout ({})", crate::timeout::signal_name(signal)),
                 )
             } else {
-                "Failed".into()
+                completion(status, record)
             };
             measurement(&mut xml, "text/string", "Exit Code", &exit_code);
             measurement(

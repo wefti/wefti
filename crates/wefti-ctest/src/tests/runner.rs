@@ -150,6 +150,175 @@ set_tests_properties(missing_executable missing_input
 }
 
 #[test]
+fn does_not_run_a_test_without_its_required_files() -> TestResult {
+    let host = tree(
+        r#"
+add_test(missing "/work/tool")
+set_tests_properties(missing PROPERTIES REQUIRED_FILES "present.txt;/absent/one;/absent/two")
+add_test(present "/work/tool")
+set_tests_properties(present PROPERTIES REQUIRED_FILES "present.txt;sub")
+add_test(relative "/work/tool")
+set_tests_properties(relative PROPERTIES REQUIRED_FILES "inner.txt" WORKING_DIRECTORY sub)
+add_test(top_relative "/work/tool")
+set_tests_properties(top_relative PROPERTIES REQUIRED_FILES "present.txt" WORKING_DIRECTORY sub)
+add_test(no_program "/work/absent-tool")
+set_tests_properties(no_program PROPERTIES REQUIRED_FILES "/absent/three")
+add_test(unavailable NOT_AVAILABLE)
+set_tests_properties(unavailable PROPERTIES REQUIRED_FILES "/absent/four")
+"#,
+    )?;
+    host.seed_file(Path::new("/work/tool"), b"")?;
+    host.seed_file(Path::new("/work/present.txt"), b"")?;
+    host.seed_file(Path::new("/work/sub/inner.txt"), b"")?;
+    let runs = Arc::new(AtomicUsize::new(0));
+    let counter = runs.clone();
+    host.set_command_handler(move |_, _, _| {
+        counter.fetch_add(1, Ordering::SeqCst);
+        Ok(output(ProcessResult::Exited(0), b""))
+    })?;
+    assert_eq!(invoke(&host, &[]), 8);
+    assert_eq!(runs.load(Ordering::SeqCst), 2);
+    let stdout = String::from_utf8(host.stream_bytes(Stream::Stdout).to_vec())?;
+    let stderr = String::from_utf8(host.stream_bytes(Stream::Stderr).to_vec())?;
+    for (name, status) in [
+        ("missing", "***Not Run"),
+        ("present", "   Passed"),
+        ("relative", "   Passed"),
+        ("top_relative", "***Not Run"),
+        ("no_program", "***Not Run"),
+        ("unavailable", "***Not Run"),
+    ] {
+        assert!(
+            stdout
+                .lines()
+                .any(|line| line.contains(&format!(": {name} ")) && line.contains(status)),
+            "{name} is not {status}:\n{stdout}"
+        );
+    }
+    assert!(stdout.contains("Could not find executable /work/absent-tool\n"));
+    assert_eq!(
+        stderr,
+        "Unable to find required file: /absent/one\n\
+         Unable to find required file: present.txt\n\
+         Unable to find required file: /absent/three\n\
+         Test not available without configuration.  (Missing \"-C <config>\"?)\n\
+         Errors while running CTest\n\
+         Output from these tests are in: /work/Testing/Temporary/LastTest.log\n\
+         Use \"--rerun-failed --output-on-failure\" to re-run the failed cases verbosely.\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn names_the_signal_or_the_regular_expression_of_a_failure() -> TestResult {
+    let host = tree(
+        r#"
+add_test(segv "/work/tool" segv)
+add_test(abort "/work/tool" abort)
+add_test(required "/work/tool" hello)
+add_test(forbidden "/work/tool" "hello world")
+add_test(code "/work/tool" code)
+add_test(inverted "/work/tool" segv)
+set_tests_properties(required PROPERTIES PASS_REGULAR_EXPRESSION "world;planet")
+set_tests_properties(forbidden PROPERTIES FAIL_REGULAR_EXPRESSION "absent;world")
+set_tests_properties(inverted PROPERTIES WILL_FAIL ON)
+"#,
+    )?;
+    host.seed_file(Path::new("/work/tool"), b"")?;
+    host.set_command_handler(|_, request, _| {
+        let argument = request.pipeline[0].args[0].to_string();
+        Ok(match argument.as_str() {
+            "segv" => output(ProcessResult::Signaled(11), b""),
+            "abort" => output(ProcessResult::Signaled(6), b""),
+            "code" => output(ProcessResult::Exited(3), b""),
+            text => output(ProcessResult::Exited(0), format!("{text}\n").as_bytes()),
+        })
+    })?;
+    assert_eq!(invoke(&host, &["--output-junit", "junit.xml"]), 8);
+    // The text that CTest 4.5.1 writes for the same tests on macOS.
+    assert_eq!(
+        String::from_utf8(host.stream_bytes(Stream::Stdout).to_vec())?,
+        "Test project /work
+    Start 1: segv
+1/6 Test #1: segv .............................***Exception: SegFault  0.00 sec
+    Start 2: abort
+2/6 Test #2: abort ............................Subprocess aborted***Exception:   0.00 sec
+    Start 3: required
+3/6 Test #3: required .........................***Failed  Required regular expression not found. Regex=[world
+planet
+]  0.00 sec
+    Start 4: forbidden
+4/6 Test #4: forbidden ........................***Failed  Error regular expression found in output. Regex=[world]  0.00 sec
+    Start 5: code
+5/6 Test #5: code .............................***Failed    0.00 sec
+    Start 6: inverted
+6/6 Test #6: inverted .........................***Exception: SegFault  0.00 sec
+
+0% tests passed, 6 tests failed out of 6
+
+Total Test time (real) =   0.00 sec
+
+The following tests FAILED:
+\t  1 - segv (SEGFAULT)
+\t  2 - abort (Subprocess aborted)
+\t  3 - required (Failed)
+\t  4 - forbidden (Failed)
+\t  5 - code (Failed)
+\t  6 - inverted (SEGFAULT)
+"
+    );
+    let junit = String::from_utf8(host.read(
+        Path::new("/work/junit.xml"),
+        wefti_host::ReadRange::All { limit: 16_384 },
+    )?)?;
+    let messages: Vec<_> = junit
+        .lines()
+        .filter_map(|line| line.trim().strip_prefix("<failure message=\""))
+        .collect();
+    assert_eq!(
+        messages,
+        [
+            "SEGFAULT\"/>",
+            "Subprocess aborted\"/>",
+            "Failed\"/>",
+            "Failed\"/>",
+            "Failed\"/>",
+            "SEGFAULT\"/>"
+        ]
+    );
+    let log = state::last_log(host.as_ref(), Path::new("/work"))?.ok_or("Missing test log")?;
+    let log = String::from_utf8(log)?;
+    assert_eq!(log.matches("Test Fail Reason:\n").count(), 2);
+    assert!(!log.contains("Test Pass Reason:"));
+    Ok(())
+}
+
+#[test]
+fn aligns_start_lines_with_the_progress_column() -> TestResult {
+    let script: String = (1..=10)
+        .map(|index| format!("add_test(t{index} \"/work/tool\")\n"))
+        .collect();
+    for (args, expected) in [
+        (
+            &[][..],
+            "      Start  1: t1\n 1/10 Test  #1: t1 ...............................   Passed    0.00 sec\n",
+        ),
+        (
+            &["-I", "10,10"][..],
+            "    Start 10: t10\n1/1 Test #10: t10 ..............................   Passed    0.00 sec\n",
+        ),
+    ] {
+        let host = tree(&script)?;
+        host.seed_file(Path::new("/work/tool"), b"")?;
+        host.set_command_handler(|_, _, _| Ok(output(ProcessResult::Exited(0), b"")))?;
+        assert_eq!(invoke(&host, args), 0);
+        let stdout = String::from_utf8(host.stream_bytes(Stream::Stdout).to_vec())?;
+        assert!(stdout.contains(expected), "{expected}\n---\n{stdout}");
+    }
+    Ok(())
+}
+
+#[test]
 fn repeats_until_the_selected_result() -> TestResult {
     for (mode, first, second, code) in [
         (

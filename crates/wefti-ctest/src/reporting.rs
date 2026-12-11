@@ -10,7 +10,7 @@ mod json;
 
 pub(crate) use json::show_json;
 
-use crate::execution::{ResultLine, SkipReason, Status};
+use crate::execution::{Exception, ResultLine, SkipReason, Status};
 use crate::selection::{Plan, PlannedTest};
 use crate::{CtestOptions, cli};
 
@@ -313,8 +313,10 @@ impl<'a> Report<'a> {
             self.write(format_args!("test {}\n", test.number));
         }
         let repeat = run.map_or_else(String::new, |(run, total)| format!(" (run {run}/{total})"));
+        // CTest aligns `Start` with the `Test` column of the result lines.
+        let indent = " ".repeat(self.total.to_string().len() * 2 + 2);
         self.write(format_args!(
-            "    Start {:>width$}: {}{repeat}\n",
+            "{indent}Start {:>width$}: {}{repeat}\n",
             test.number,
             test.name,
             width = self.number_width
@@ -380,6 +382,15 @@ impl<'a> Report<'a> {
     }
 
     pub(crate) fn finish(&self, test: &PlannedTest, result: &ResultLine, completed: Option<usize>) {
+        {
+            // The failed-test list names the signal of the last attempt.
+            let mut records = self.records.borrow_mut();
+            if let Some(signal) = result.signal {
+                records.entry(test.number).or_default().signal = Some(signal);
+            } else if let Some(record) = records.get_mut(&test.number) {
+                record.signal = None;
+            }
+        }
         if self.capture || self.label_summary || self.subproject_summary {
             let mut records = self.records.borrow_mut();
             let record = records.entry(test.number).or_default();
@@ -424,17 +435,7 @@ impl<'a> Report<'a> {
         let signal = result.timeout_signal.map_or_else(String::new, |signal| {
             format!(" ({})", crate::timeout::signal_name(signal))
         });
-        let status = match (result.status, result.skip_reason, result.failure_reason) {
-            (Status::Skipped, Some(SkipReason::Resources), _) => {
-                "***Skipped (Resource error)".to_owned()
-            }
-            (Status::Failed, _, Some(reason)) => format!("***Failed  {}", reason.text()),
-            (status, _, _) => status_text(status).to_owned(),
-        };
-        let separator = match (result.status, result.skip_reason, result.failure_reason) {
-            (Status::Skipped, Some(SkipReason::Resources), _) | (Status::Failed, _, Some(_)) => "",
-            _ => " ",
-        };
+        let (status, separator) = status_column(result);
         self.write(format_args!(
             "{progress} {} {number:>width$}: {} {dots}{status}{signal}{separator}{:>6.2} sec\n",
             if self.memcheck { "MemCheck" } else { "Test" },
@@ -476,10 +477,16 @@ impl<'a> Report<'a> {
     }
 
     fn not_run(&self, test: &PlannedTest, detail: &str) {
-        if test.command.program == "NOT_AVAILABLE"
-            || detail.starts_with("Failed test dependencies:")
-            || !test.timeout.errors.is_empty()
-        {
+        if test.command.program == "NOT_AVAILABLE" {
+            let message = match self.options.config.as_ref().filter(|name| !name.is_empty()) {
+                Some(name) => format!("Test not available in configuration \"{name}\".\n"),
+                None => "Test not available without configuration.  (Missing \"-C <config>\"?)\n"
+                    .to_owned(),
+            };
+            self.emit(Stream::Stderr, message.as_bytes());
+            return;
+        }
+        if detail.starts_with("Failed test dependencies:") || !test.timeout.errors.is_empty() {
             self.emit(Stream::Stdout, format!("{detail}\n").as_bytes());
             return;
         }
@@ -503,6 +510,13 @@ impl<'a> Report<'a> {
                 )
                 .as_bytes(),
             );
+        } else if detail.starts_with(crate::execution::MISSING_REQUIRED_FILE) {
+            // CTest lists the places that it searched for a missing program,
+            // but reports only the missing file.
+            if resolved_command(self.host, test, self.options).is_none() {
+                self.missing_command(test);
+            }
+            self.emit(Stream::Stderr, format!("{detail}\n").as_bytes());
         } else if resolved_command(self.host, test, self.options).is_none() {
             self.missing_command(test);
             self.emit(
@@ -659,8 +673,14 @@ impl<'a> Report<'a> {
     ) {
         for (test, status) in plan.tests.iter().zip(statuses) {
             if let Some(status) = status.filter(|&status| predicate(status)) {
-                let label = match status {
-                    Status::Disabled => "Disabled",
+                let signal = self
+                    .records
+                    .borrow()
+                    .get(&test.number)
+                    .and_then(|record| record.signal);
+                let label = match (status, signal) {
+                    (Status::Disabled, _) => "Disabled",
+                    (Status::Failed, Some(signal)) => Exception::from_signal(signal).status,
                     _ => status_text(status).trim_start_matches('*').trim(),
                 };
                 let name = format!("{} ({label})", test.name);
@@ -728,6 +748,30 @@ pub(crate) fn failure_summary(host: &dyn Host, dir: &Path, options: &CtestOption
     );
 }
 
+/// Returns the status column of a result line and the text between it and
+/// the time.
+///
+/// A column that ends with a reason has no space before the time.
+fn status_column(result: &ResultLine) -> (String, &'static str) {
+    match (result.status, result.skip_reason) {
+        (Status::Skipped, Some(SkipReason::Resources)) => {
+            ("***Skipped (Resource error)".to_owned(), "")
+        }
+        (Status::Failed, _) => {
+            if let Some(signal) = result.signal {
+                (Exception::from_signal(signal).result_text(), "")
+            } else if let Some(reason) = result.failure_reason {
+                (format!("***Failed  {}", reason.text()), "")
+            } else if let Some(reason) = &result.regex_reason {
+                (format!("***Failed  {reason}"), "")
+            } else {
+                (status_text(Status::Failed).to_owned(), " ")
+            }
+        }
+        (status, _) => (status_text(status).to_owned(), " "),
+    }
+}
+
 fn status_text(status: Status) -> &'static str {
     match status {
         Status::Passed => "   Passed ",
@@ -765,6 +809,8 @@ pub(crate) struct TestRecord {
     pub(crate) exit_code: Option<i32>,
     pub(crate) timeout_signal: Option<wefti_host::TimeoutSignal>,
     pub(crate) skip_reason: Option<SkipReason>,
+    /// The signal that ended the test process.
+    pub(crate) signal: Option<i32>,
     pub(crate) snippet: Option<Box<PathBuf>>,
     /// The `NAME=value` resource variables of the test, when a spec file is in use.
     pub(crate) resource_environment: Option<Vec<BString>>,

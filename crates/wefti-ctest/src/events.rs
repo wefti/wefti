@@ -107,7 +107,13 @@ impl From<&ResultLine> for TestEventResult {
             duration: result.elapsed,
             exit_code: result.exit_code,
             output: result.output.clone(),
-            detail: result.detail.as_deref().map(BString::from),
+            detail: result.detail.as_deref().map(BString::from).or_else(|| {
+                result.signal.map(|signal| {
+                    crate::execution::Exception::from_signal(signal)
+                        .summary()
+                        .into()
+                })
+            }),
         }
     }
 }

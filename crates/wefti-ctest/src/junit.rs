@@ -133,7 +133,12 @@ pub(crate) fn completion(status: Status, record: &TestRecord) -> String {
             "Insufficient resources".into()
         }
         Status::Passed => "Completed".into(),
-        Status::Failed => "Failed".into(),
+        Status::Failed => record
+            .signal
+            .map_or("Failed", |signal| {
+                crate::execution::Exception::from_signal(signal).status
+            })
+            .into(),
         Status::Timeout => "Timeout".into(),
         Status::Disabled => "Disabled".into(),
         Status::NotRun
@@ -150,6 +155,7 @@ pub(crate) fn completion(status: Status, record: &TestRecord) -> String {
         {
             "Missing Configuration".into()
         }
+        Status::NotRun if is_missing_required_file(record) => "Required Files Missing".into(),
         Status::NotRun => "Unable to find executable".into(),
         Status::Skipped => match record.skip_reason {
             Some(SkipReason::ReturnCode(code)) => format!("SKIP_RETURN_CODE={code}"),
@@ -177,11 +183,9 @@ pub(crate) fn output<'a>(
                 .into()
         }
         Status::NotRun => {
-            if let Some(detail) = record
-                .detail
-                .as_deref()
-                .filter(|detail| detail.starts_with("Failed test dependencies:"))
-            {
+            if let Some(detail) = record.detail.as_deref().filter(|detail| {
+                detail.starts_with("Failed test dependencies:") || is_missing_required_file(record)
+            }) {
                 return detail.as_bytes().into();
             }
             format!("Unable to find executable: {}", test.command.program)
@@ -190,6 +194,13 @@ pub(crate) fn output<'a>(
         }
         _ => record.output.as_slice().into(),
     }
+}
+
+fn is_missing_required_file(record: &TestRecord) -> bool {
+    record
+        .detail
+        .as_deref()
+        .is_some_and(|detail| detail.starts_with(crate::execution::MISSING_REQUIRED_FILE))
 }
 
 fn significant_seconds(duration: Duration) -> String {
@@ -263,6 +274,8 @@ mod tests {
             add_test(disabled runner disabled)
             add_test(missing runner missing)
             add_test(skipped runner skipped)
+            add_test(required runner required)
+            set_tests_properties(required PROPERTIES REQUIRED_FILES "/absent/input")
             set_tests_properties([=[pass<&"]=] PROPERTIES LABELS "z;a;a")
             set_tests_properties(disabled PROPERTIES DISABLED ON)
             set_tests_properties(skipped PROPERTIES SKIP_RETURN_CODE 4 SKIP_REGULAR_EXPRESSION "match")
@@ -302,7 +315,7 @@ mod tests {
         assert_eq!(run(&[]), 8);
         let xml = String::from_utf8(host.read(file, ReadRange::All { limit: 16_384 })?)?;
         for expected in [
-            "<testsuite name=\"(empty)\"\n\ttests=\"5\"\n\tfailures=\"1\"\n\tdisabled=\"1\"\n\tskipped=\"2\"",
+            "<testsuite name=\"(empty)\"\n\ttests=\"6\"\n\tfailures=\"1\"\n\tdisabled=\"1\"\n\tskipped=\"3\"",
             "name=\"pass&lt;&amp;&quot;\" classname=\"pass&lt;&amp;&quot;\" time=\"0.125\" status=\"run\"",
             "<property name=\"cmake_labels\" value=\"a;z\"/>",
             "<system-out>&lt;quoted&gt; \"text\" &amp; stuff\n</system-out>",
@@ -310,6 +323,7 @@ mod tests {
             "status=\"disabled\"",
             "<skipped message=\"Unable to find executable\"/>",
             "<skipped message=\"SKIP_RETURN_CODE=4\"/>",
+            "<skipped message=\"Required Files Missing\"/>\n\t\t<properties/>\n\t\t<system-out>Unable to find required file: /absent/input</system-out>",
         ] {
             assert!(xml.contains(expected), "Missing {expected} in {xml}");
         }

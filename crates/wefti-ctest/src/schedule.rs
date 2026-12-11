@@ -502,7 +502,12 @@ impl<'a> RunState<'a> {
             .regex_reason
             .as_ref()
             .map_or_else(String::new, |reason| {
-                format!("Test Pass Reason:\n{reason}\n")
+                let kind = if result.status == Status::Failed {
+                    "Fail"
+                } else {
+                    "Pass"
+                };
+                format!("Test {kind} Reason:\n{reason}\n")
             });
         let footer = format!(
             "\n<end of output>\nTest time = {:6.2} sec\n{status}\n{reason}",
@@ -1124,6 +1129,14 @@ fn prepare(
         return Err(ResultLine::not_run(format!(
             "FIXTURE_REPEAT_MODE \"{}\" not recognized. Must be AROUND_ALL_REPEATS, AROUND_EACH_REPEAT, or EACH_TEST_SEPARATELY.",
             BString::from(mode)
+        )));
+    }
+    if test.command.program != "NOT_AVAILABLE"
+        && let Some(file) = execution::missing_required_file(host, test)
+    {
+        return Err(ResultLine::not_run(format!(
+            "{}{file}",
+            execution::MISSING_REQUIRED_FILE
         )));
     }
     for dependency in test.list(b"_CMAKE_TEST_BUILD_DEPENDS") {
