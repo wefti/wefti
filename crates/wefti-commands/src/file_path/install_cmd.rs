@@ -110,6 +110,20 @@ pub(super) fn run(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
         .host()
         .env_get(b"DESTDIR")
         .filter(|value| !value.is_empty());
+    // A staged install replaces the Windows drive with DESTDIR. The
+    // manifest keeps the path from the drive root, without the drive.
+    #[cfg(windows)]
+    let unstaged = if destdir.is_some() {
+        let path = from_native_cmake(&unstaged);
+        match path.as_slice() {
+            [letter, b':', b'/', rest @ ..] if letter.is_ascii_alphabetic() => {
+                Path::new("/").join(to_native(rest))
+            }
+            _ => unstaged,
+        }
+    } else {
+        unstaged
+    };
     let mut shown_root = None;
     let destination = match &destdir {
         Some(prefix) => {
@@ -118,7 +132,7 @@ pub(super) fn run(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
                 .strip_prefix(b"/")
                 .ok_or_else(|| error("INSTALL cannot use DESTDIR with this destination."))?;
             let prefix = to_native(prefix);
-            if prefix.is_relative() {
+            if !prefix.has_root() {
                 let root = cx.host().initial_cwd();
                 shown_root = Some(root.clone());
                 root.join(prefix).join(to_native(unstaged))

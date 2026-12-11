@@ -1518,7 +1518,6 @@ fn file_install_tracks_staged_files_and_checks_size_and_time() -> TestResult {
     host.seed_file(Path::new("/work/src/ignore.txt"), b"ignore")?;
     host.seed_file(Path::new("/work/src/run"), b"run")?;
     host.symlink(Path::new("run"), Path::new("/work/src/link"))?;
-    // An absolute DESTDIR has a drive on Windows.
     let stage = format!("{DRIVE}/work/stage");
     host.env_set(b"DESTDIR", Some(stage.as_bytes()));
     script(
@@ -1537,9 +1536,7 @@ file(INSTALL DESTINATION /prefix TYPE FILE FILES src/keep.txt MESSAGE_LAZY)
     let dest = Path::new(&dest);
     let source = Path::new("/work/src/keep.txt");
     assert_eq!(
-        host.metadata(Path::new(&staged("run")), Follow::Yes)?
-            .mode
-            & 0o777,
+        host.metadata(Path::new(&staged("run")), Follow::Yes)?.mode & 0o777,
         0o755
     );
     assert_eq!(
@@ -1569,6 +1566,35 @@ file(INSTALL DESTINATION /prefix TYPE FILE FILES src/keep.txt MESSAGE_LAZY)
     let stdout = host.stream_bytes(Stream::Stdout).to_string();
     let installed = format!("-- Installing: {}\n", staged("keep.txt"));
     assert!(stdout.contains(&installed), "{stdout}");
+    Ok(())
+}
+
+#[test]
+#[cfg(windows)]
+fn file_install_replaces_the_drive_and_preserves_rooted_destdir() -> TestResult {
+    for stage in ["/work/stage", "D:/work/stage"] {
+        let (host, mut interp) = interpreter();
+        host.seed_file(Path::new("/work/leaf.txt"), b"data")?;
+        host.env_set(b"DESTDIR", Some(stage.as_bytes()));
+        script(
+            &host,
+            &mut interp,
+            "file(INSTALL DESTINATION C:/prefix TYPE FILE FILES leaf.txt)",
+        )?;
+        let target = format!("{stage}/prefix/leaf.txt");
+        assert_eq!(
+            host.read(Path::new(&target), ReadRange::All { limit: 32 })?,
+            b"data"
+        );
+        assert_eq!(
+            host.stream_bytes(Stream::Stdout).to_string(),
+            format!("-- Installing: {target}\n")
+        );
+        vars(
+            &mut interp,
+            &[("CMAKE_INSTALL_MANIFEST_FILES", "/prefix/leaf.txt")],
+        );
+    }
     Ok(())
 }
 
