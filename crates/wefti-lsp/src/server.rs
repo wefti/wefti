@@ -258,6 +258,7 @@ pub struct Server<'a> {
     versioned_edits: bool,
     /// Register formatting for CMake documents only, after `initialized`.
     register_formatting: bool,
+    explain_lens: bool,
     package_cache: RefCell<PackageCache>,
     bundled_modules: Option<PathBuf>,
     workspace_cache: RefCell<WorkspaceCache>,
@@ -299,6 +300,7 @@ impl<'a> Server<'a> {
             disk_watches: evaluated_stdio::DiskWatches::default(),
             versioned_edits: false,
             register_formatting: false,
+            explain_lens: false,
             package_cache: RefCell::default(),
             bundled_modules: None,
             workspace_cache: RefCell::default(),
@@ -505,6 +507,9 @@ impl<'a> Server<'a> {
                     .and_then(|document| get(document, "formatting"))
                     .and_then(|formatting| get(formatting, "dynamicRegistration"))
                     == Some(&Value::Bool(true));
+            self.explain_lens = get(params, "initializationOptions")
+                .and_then(|options| get(options, "explainTargetCommand"))
+                == Some(&Value::Bool(true));
             let refresh = |feature| {
                 workspace
                     .and_then(|caps| get(caps, feature))
@@ -589,6 +594,7 @@ impl<'a> Server<'a> {
             "textDocument/codeLens" => self.code_lenses(params),
             "workspace/executeCommand" => self.execute_command(params),
             "wefti/explainTarget" => self.explain_target(params),
+            "wefti/buildDirectory" => self.build_directory(params),
             "textDocument/references" | "textDocument/prepareRename" | "textDocument/rename" => {
                 self.symbol_request(method, params)
             }
@@ -1439,15 +1445,16 @@ impl<'a> Server<'a> {
 
     fn hover(&self, doc: &Document, context: &SemanticContext<'_>) -> Value {
         if let Some(provider) = self.semantic() {
-            let content = match provider.hover_doc(context) {
+            let doc = self
+                .markdown_hover
+                .then(|| provider.hover_doc(context))
+                .flatten();
+            let content = match doc {
                 Some(result)
                     if result.version <= context.version
                         && self.same_uri(&result.uri, context.uri) =>
                 {
-                    Some((
-                        render_hover_doc(result.value, self.markdown_hover),
-                        Some(result.version),
-                    ))
+                    Some((render_hover_doc(result.value), Some(result.version)))
                 }
                 Some(_) => None,
                 None => provider.hover_with_version(context).map(|(text, version)| {
@@ -1682,20 +1689,16 @@ fn register_watchers() -> RpcMessage {
     )
 }
 
-fn render_hover_doc(doc: HoverDoc, markdown: bool) -> String {
+fn render_hover_doc(doc: HoverDoc) -> String {
     let mut parts = Vec::new();
     if !doc.title.is_empty() {
-        parts.push(if markdown {
-            code_span(&doc.title)
-        } else {
-            doc.title
-        });
+        parts.push(code_span(&doc.title));
     }
     if !doc.body_md.is_empty() {
         parts.push(doc.body_md);
     }
     if let Some(code) = doc.code {
-        parts.push(if markdown { code_block(&code) } else { code });
+        parts.push(code_block(&code));
     }
     parts.join(
         "

@@ -9,8 +9,9 @@ import { join } from 'node:path';
 import { describe, test } from 'node:test';
 import { fileURLToPath } from 'node:url';
 
-import { expandPathSetting, resolveCli, resolveLsp } from '../src/binary.ts';
+import { expandPathSetting, explicitValue, resolveCli, resolveLsp } from '../src/binary.ts';
 import {
+  buildDirectoryOf,
   configureArguments,
   createDebuggerPipePath,
   DEBUGGER_READY_LINE,
@@ -82,6 +83,14 @@ describe('package.json', () => {
       manifest.contributes.configurationDefaults['[cmake]']['editor.defaultFormatter'],
       `${manifest.publisher}.${manifest.name}`,
     );
+  });
+
+  test('a default value is not sent, so that `.wefti.toml` applies', () => {
+    assert.equal(explicitValue(undefined), undefined);
+    assert.equal(explicitValue({ defaultValue: true }), undefined);
+    assert.equal(explicitValue({ defaultValue: true, globalValue: false }), false);
+    assert.equal(explicitValue({ globalValue: false, workspaceValue: true }), true);
+    assert.equal(explicitValue({ workspaceValue: true, workspaceFolderValue: false }), false);
   });
 
   test('settings, with the same keys and defaults that the code reads', () => {
@@ -423,6 +432,13 @@ describe('debugger pipe and command line', () => {
     assert.deepEqual(configureArguments({ sourceDirectory: '\\\\server\\share\\repo' }), [
       '-S', '\\\\server\\share\\repo', '-B', '\\\\server\\share\\repo\\build',
     ]);
+  });
+
+  test('the sync command reads the build directory that the server reports', () => {
+    assert.equal(buildDirectoryOf({ buildDirectory: '/w/out/build/debug' }), '/w/out/build/debug');
+    for (const result of [null, undefined, 'build', {}, { buildDirectory: '' }, { buildDirectory: 3 }]) {
+      assert.equal(buildDirectoryOf(result), undefined);
+    }
   });
 
   test('settings apply only when the launch entry selects nothing', () => {

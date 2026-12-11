@@ -686,7 +686,7 @@ impl ConfigureResult {
                 .and_then(|ledger| ledger.session_truncated()),
             directory: directory.source_dir.clone(),
             roots: self.roots(),
-            provisional: self.completion.is_partial(),
+            provisional: self.is_provisional(),
         }
     }
 
@@ -878,7 +878,7 @@ impl ConfigureResult {
             configurations: configs.into_values().collect(),
             properties,
             property_history_incomplete: ledger.map(|ledger| ledger.is_incomplete()),
-            provisional: self.completion.is_partial(),
+            provisional: self.is_provisional(),
         }
     }
 

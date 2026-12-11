@@ -84,6 +84,16 @@ export function resolveCli(settings: BinarySettings, host: BinaryEnvironment): R
   return search([CLI], host, () => []);
 }
 
+export interface SettingScopes<T> {
+  readonly globalValue?: T;
+  readonly workspaceValue?: T;
+  readonly workspaceFolderValue?: T;
+}
+
+export function explicitValue<T>(scopes: SettingScopes<T> | undefined): T | undefined {
+  return scopes?.workspaceFolderValue ?? scopes?.workspaceValue ?? scopes?.globalValue;
+}
+
 /** Expand a leading `~` and each `${workspaceFolder}` in a path setting. */
 export function expandPathSetting(value: string, workspaceFolder: string | undefined, homeDir: string): string {
   const trimmed = value.trim();

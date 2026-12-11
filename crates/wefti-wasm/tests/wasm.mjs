@@ -2,7 +2,9 @@
 
 import assert from "node:assert/strict";
 import { spawnSync } from "node:child_process";
-import { readFile } from "node:fs/promises";
+import { mkdtemp, readFile, writeFile } from "node:fs/promises";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
 import { pathToFileURL, fileURLToPath } from "node:url";
 import { PLAYGROUND_EXAMPLES } from "../../../site/wasm-adapter.js";
 import init, * as runtime from "../../../site/wasm/wefti_wasm.js";
@@ -94,6 +96,33 @@ async function exercise({ configure_json, explain_json }, cases) {
 
 await init();
 console.log(`Node.js ESM passed ${(await exercise(runtime, cases)).join(", ")}.`);
+
+const name = (text) => [text.length, ...new TextEncoder().encode(text)];
+const sized = (content) => [content.length, ...content];
+const section = (id, content) => [id, ...sized(content)];
+const i32Const = (value) => [0x41, value];
+const [NO_LOCALS, CALL, DROP, UNREACHABLE, END] = [0x00, 0x10, 0x1a, 0x00, 0x0b];
+const panicText = new TextEncoder().encode("panicked at boom");
+const panicModule = Uint8Array.from([
+  0x00, 0x61, 0x73, 0x6d, 0x01, 0x00, 0x00, 0x00,
+  ...section(1, [0x02, 0x60, 0x04, 0x7f, 0x7f, 0x7f, 0x7f, 0x01, 0x7f, 0x60, 0x00, 0x00]),
+  ...section(2, [0x01, ...name("wasi_snapshot_preview1"), ...name("fd_write"), 0x00, 0x00]),
+  ...section(3, [0x01, 0x01]),
+  ...section(5, [0x01, 0x00, 0x01]),
+  ...section(7, [0x02, ...name("memory"), 0x02, 0x00, ...name("_start"), 0x00, 0x01]),
+  ...section(10, [0x01, ...sized([
+    NO_LOCALS, ...i32Const(2), ...i32Const(0), ...i32Const(1), ...i32Const(8), CALL, 0x00, DROP,
+    UNREACHABLE, END,
+  ])]),
+  ...section(11, [0x01, 0x00, ...i32Const(0), END, 32, 16, 0, 0, 0, panicText.length, 0, 0, 0, ...Array(8).fill(0), ...panicText]),
+]);
+const panicWasm = join(await mkdtemp(join(tmpdir(), "wefti-wasm-")), "panic.wasm");
+await writeFile(panicWasm, panicModule);
+const panicRuntime = await import(new URL("../../../site/wasm/wefti_wasm.js?panic", import.meta.url));
+await panicRuntime.default(pathToFileURL(panicWasm).href);
+await assert.rejects(panicRuntime.configure_json("{}"), (error) =>
+  error.message === "panicked at boom" && error.cause instanceof WebAssembly.RuntimeError);
+console.log("Node.js ESM passed panic-message.");
 
 if (process.argv.includes("--wasmtime")) {
   const invoke = (op, request) => {

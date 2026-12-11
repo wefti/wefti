@@ -24,7 +24,12 @@ pub(crate) fn byte_range(
     encoding: PositionEncoding,
 ) -> Option<Range<usize>> {
     let offset = |position| doc.lines.edit_offset(&doc.text, position, encoding);
-    Some(offset(start)?..offset(end)?)
+    let end = if end.line >= doc.lines.len() {
+        doc.text.len()
+    } else {
+        offset(end)?
+    };
+    Some(offset(start)?..end)
 }
 
 fn label(text: &str) -> String {

@@ -188,7 +188,11 @@ async function run(op, requestJson) {
   try {
     instance.exports._start();
   } catch (error) {
-    if (error !== exit) throw error;
+    if (error !== exit) {
+      // A Rust panic writes its message to stderr and then traps.
+      const stderr = decode(outputs[2]).trim();
+      throw stderr ? new Error(stderr, { cause: error }) : error;
+    }
   }
   if (exitCode !== 0) {
     const stderr = decode(outputs[2]).trim();

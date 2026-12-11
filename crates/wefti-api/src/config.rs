@@ -488,6 +488,7 @@ impl PreparedConfigure {
                         module_denials: 0,
                         project_denial_sites: Vec::new(),
                         cancelled: false,
+                        stopped: false,
                     };
                 }
                 if let CompletionState::Partial {
@@ -512,6 +513,7 @@ impl PreparedConfigure {
             result.overlay_diff =
                 Some(OverlayDiff::from_host(overlay.as_ref(), self.base.as_ref()));
         }
+        result.module_root = Some(wefti_host::path::from_native_cmake(&self.cmake_root));
         if self.collect_index {
             result.build_index();
         }

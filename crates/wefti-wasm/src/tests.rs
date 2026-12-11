@@ -431,3 +431,145 @@ fn recursion_stops_at_the_wasm_ceiling_even_with_a_higher_override() -> TestResu
     );
     Ok(())
 }
+
+fn configure(lists: &str) -> Result<Value, JsonError> {
+    call(Value::object_from([
+        ("op", Value::string("configure")),
+        (
+            "files",
+            Value::object_from([
+                ("CMakeLists.txt", Value::string(lists)),
+                ("main.cpp", Value::string("int main() { return 0; }\n")),
+            ]),
+        ),
+    ]))
+}
+
+fn generated_file<'a>(response: &'a Value, name: &str) -> Option<&'a str> {
+    response.get("files")?.get(name)?.as_str()
+}
+
+fn errors(response: &Value) -> Vec<(String, u64, String)> {
+    response
+        .get("diagnostics")
+        .and_then(Value::as_array)
+        .unwrap_or_default()
+        .iter()
+        .filter(|diag| diag.get("severity").and_then(Value::as_str) == Some("error"))
+        .map(|diag| {
+            let field = |name| diag.get(name).and_then(Value::as_str).unwrap_or_default();
+            let line = diag.get("line").and_then(Value::as_u64).unwrap_or_default();
+            (field("file").to_owned(), line, field("message").to_owned())
+        })
+        .collect()
+}
+
+#[test]
+fn file_generate_outputs_are_written_and_returned() -> TestResult {
+    let response = configure(concat!(
+        "cmake_minimum_required(VERSION 4.5)\n",
+        "project(Generated LANGUAGES CXX)\n",
+        "add_executable(app main.cpp)\n",
+        "file(GENERATE OUTPUT info.txt CONTENT \"$<TARGET_FILE_NAME:app> $<CONFIG>\\n\")\n",
+        "string(ASCII 255 byte)\n",
+        "file(WRITE ${CMAKE_BINARY_DIR}/raw.bin \"a${byte}b\")\n",
+    ))?;
+    assert_eq!(
+        response.get("ok").and_then(Value::as_bool),
+        Some(true),
+        "{}",
+        diag_text(&response)
+    );
+    assert_eq!(generated_file(&response, "info.txt"), Some("app Debug\n"));
+    assert_eq!(generated_file(&response, "raw.bin"), Some("a\u{fffd}b"));
+    Ok(())
+}
+
+#[test]
+fn file_generate_errors_fail_at_the_call_site() -> TestResult {
+    let response = configure(concat!(
+        "cmake_minimum_required(VERSION 4.5)\n",
+        "project(Generated LANGUAGES NONE)\n",
+        "file(GENERATE OUTPUT bad.txt CONTENT \"$<BOGUS:1>\")\n",
+    ))?;
+    assert_eq!(response.get("ok").and_then(Value::as_bool), Some(false));
+    let errors = errors(&response);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let (file, line, message) = &errors[0];
+    assert_eq!((file.as_str(), *line), ("CMakeLists.txt", 3));
+    assert!(
+        message.starts_with("Error evaluating generator expression:")
+            && message.contains("$<BOGUS:1>"),
+        "{message}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_generate_error_is_reported_once_with_its_location() -> TestResult {
+    let response = configure(concat!(
+        "cmake_minimum_required(VERSION 4.5)\n",
+        "project(Generated LANGUAGES CXX)\n",
+        "add_executable(app main.cpp)\n",
+        "target_compile_definitions(app PRIVATE $<BOGUS:1>)\n",
+    ))?;
+    assert_eq!(response.get("ok").and_then(Value::as_bool), Some(false));
+    let errors = errors(&response);
+    assert_eq!(errors.len(), 1, "{errors:?}");
+    let (file, line, message) = &errors[0];
+    assert_eq!((file.as_str(), *line), ("CMakeLists.txt", 4), "{message}");
+    assert!(message.contains("$<BOGUS:1>"), "{message}");
+    Ok(())
+}
+
+#[test]
+fn the_playground_platform_is_linux() -> TestResult {
+    let response = configure(concat!(
+        "cmake_minimum_required(VERSION 4.5)\n",
+        "project(Platform LANGUAGES NONE)\n",
+        "if(NOT LINUX OR NOT UNIX OR APPLE OR WIN32)\n",
+        "  message(FATAL_ERROR \"LINUX=${LINUX} UNIX=${UNIX}\")\n",
+        "endif()\n",
+    ))?;
+    assert_eq!(
+        response.get("ok").and_then(Value::as_bool),
+        Some(true),
+        "{}",
+        diag_text(&response)
+    );
+    Ok(())
+}
+
+#[test]
+fn shared_scripts_stop_at_small_memory_and_regex_limits() -> TestResult {
+    let limits = crate::project::wasm_limits();
+    for (script, expected) in [
+        (
+            format!("string(REPEAT x {} big)\n", limits.max_value_bytes + 1),
+            "string result exceeds the value size limit.",
+        ),
+        (
+            format!(
+                "string(REGEX MATCH \"(a|aa)*c\" out \"{}\")\n",
+                "a".repeat(64)
+            ),
+            "Regular expression matching exceeded step limit",
+        ),
+        (
+            "foreach(i RANGE 1000000)\nendforeach()\n".to_owned(),
+            "Configure reached its limit of 100000 commands.",
+        ),
+    ] {
+        let response = configure(&format!(
+            "cmake_minimum_required(VERSION 4.5)\nproject(Limits LANGUAGES NONE)\n{script}"
+        ))?;
+        assert_eq!(
+            response.get("ok").and_then(Value::as_bool),
+            Some(false),
+            "{script}"
+        );
+        let text = diag_text(&response);
+        assert!(text.contains(expected), "{script}: {text}");
+    }
+    Ok(())
+}

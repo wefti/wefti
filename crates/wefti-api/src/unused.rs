@@ -384,9 +384,10 @@ impl ConfigureResult {
         let mut referenced = usage.referenced_targets.clone();
         let (linked, truncated) = linked_targets(self);
         referenced.extend(linked);
+        let shared = SharedNames::new(&usage.packages);
         let mut used_names = BTreeSet::new();
         for record in &usage.packages {
-            if record.found && package_used(model, usage, &referenced, text, record) {
+            if record.found && package_used(model, usage, &referenced, text, &shared, record) {
                 used_names.insert(record.name.to_ascii_lowercase());
             }
         }
@@ -470,6 +471,52 @@ fn target_links(target: &Target) -> impl Iterator<Item = &LinkItem> {
         .flatten()
 }
 
+/// Variable and command names that more than one package defines.
+///
+/// Bundled helper modules, such as `FindPackageHandleStandardArgs`, have no
+/// include guard, so they define the same names again for each package that
+/// includes them. A use of such a name does not show which package the code uses.
+struct SharedNames<'a> {
+    vars: BTreeSet<&'a BString>,
+    callables: BTreeSet<&'a BString>,
+}
+
+impl<'a> SharedNames<'a> {
+    fn new(records: &'a [PackageEffectRecord]) -> Self {
+        Self {
+            vars: shared_names(records, |record| &record.created_vars),
+            callables: shared_names(records, |record| &record.created_callables),
+        }
+    }
+}
+
+fn shared_names<'a>(
+    records: &'a [PackageEffectRecord],
+    names: impl Fn(&'a PackageEffectRecord) -> &'a BTreeSet<BString>,
+) -> BTreeSet<&'a BString> {
+    let mut owners: BTreeMap<&BString, &BString> = BTreeMap::new();
+    let mut shared = BTreeSet::new();
+    for record in records {
+        for name in names(record) {
+            let owner = owners.entry(name).or_insert(&record.name);
+            if !owner.eq_ignore_ascii_case(&record.name) {
+                shared.insert(name);
+            }
+        }
+    }
+    shared
+}
+
+/// Return whether the package changed state that other code can use. A change
+/// to `CMAKE_MATCH_<n>` or `CMAKE_MATCH_COUNT` does not count, because each
+/// regex operation sets them, for example the version check of a find module.
+fn has_lasting_side_effect(record: &PackageEffectRecord) -> bool {
+    record
+        .side_effect_reasons
+        .iter()
+        .any(|reason| !reason.starts_with(b"changes CMAKE_MATCH_"))
+}
+
 /// Apply the package rules. Any rule that shows a possible use marks the package
 /// as used. A truncated record counts as used, because its sets are incomplete.
 fn package_used(
@@ -477,9 +524,18 @@ fn package_used(
     usage: &UsageSnapshot,
     referenced: &BTreeSet<TargetId>,
     text: &TextIndex,
+    shared: &SharedNames<'_>,
     record: &PackageEffectRecord,
 ) -> bool {
-    if record.truncated || record.has_side_effects || record.has_recorded_use() {
+    let recorded_use = record
+        .read_created_vars
+        .iter()
+        .any(|name| !shared.vars.contains(name))
+        || record
+            .called_created_callables
+            .iter()
+            .any(|name| !shared.callables.contains(name));
+    if record.truncated || has_lasting_side_effect(record) || recorded_use {
         return true;
     }
     let target_names: Vec<&BString> = record
@@ -1227,6 +1283,55 @@ endif()
             names(&report, UnusedCategory::OptionalNotFound),
             ["Missing"]
         );
+        Ok(())
+    }
+
+    #[test]
+    fn bundled_find_modules_are_reported_when_unused() -> Result<(), String> {
+        let module = |name: &str| {
+            format!(
+                "set({upper}_LIBRARY /opt/{name}/lib{name}.a)\n\
+                 string(REGEX MATCH \"([0-9]+)\\\\.([0-9]+)\" _match \"1.2\")\n\
+                 set({upper}_VERSION \"${{CMAKE_MATCH_1}}.${{CMAKE_MATCH_2}}\")\n\
+                 include(FindPackageHandleStandardArgs)\n\
+                 find_package_handle_standard_args({name} REQUIRED_VARS {upper}_LIBRARY \
+                 VERSION_VAR {upper}_VERSION)\n",
+                upper = name.to_ascii_uppercase(),
+            )
+        };
+        let (first, second) = (module("First"), module("Second"));
+        let lists = "cmake_minimum_required(VERSION 4.5)\n\
+                     project(Bundled LANGUAGES NONE)\n\
+                     find_package(First REQUIRED)\n\
+                     find_package(Second REQUIRED)\n";
+        let files = |lists| {
+            [
+                (
+                    "cmake/Modules/FindPackageHandleStandardArgs.cmake",
+                    include_str!(
+                        "../../../modules/cmake-4.5/Modules/FindPackageHandleStandardArgs.cmake"
+                    ),
+                ),
+                (
+                    "cmake/Modules/FindPackageMessage.cmake",
+                    include_str!("../../../modules/cmake-4.5/Modules/FindPackageMessage.cmake"),
+                ),
+                ("cmake/Modules/FindFirst.cmake", first.as_str()),
+                ("cmake/Modules/FindSecond.cmake", second.as_str()),
+                ("src/CMakeLists.txt", lists),
+            ]
+        };
+        let (host, result) = configure(&files(lists))?;
+        let report = result.unused(&UnusedOptions::default(), &mut reader(&host));
+        assert_eq!(
+            names(&report, UnusedCategory::UnusedPackage),
+            ["First", "Second"]
+        );
+
+        let reads_first = format!("{lists}message(STATUS \"${{FIRST_LIBRARY}}\")\n");
+        let (host, result) = configure(&files(&reads_first))?;
+        let report = result.unused(&UnusedOptions::default(), &mut reader(&host));
+        assert_eq!(names(&report, UnusedCategory::UnusedPackage), ["Second"]);
         Ok(())
     }
 

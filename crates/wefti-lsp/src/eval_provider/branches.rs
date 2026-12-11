@@ -31,7 +31,7 @@ impl EvalSemanticProvider {
                     || open.document.version != document.version
                     || open.document.text != document.text
                     || open.path != buffer_path(self.host(), &path)
-                    || !snapshot.matches(&open.path, open.document.text.as_bytes())
+                    || !snapshot.matches(self.host(), &open.path, open.document.text.as_bytes())
                 {
                     return None;
                 }

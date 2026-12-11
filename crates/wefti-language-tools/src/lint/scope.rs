@@ -1604,7 +1604,7 @@ impl<'a> Analyzer<'a> {
                                 "Unquoted expanding operand '{text}' in condition can break arity if empty or a list, or auto-dereference its expanded value."
                             ),
                             Some(format!(
-                                "Quote the operand as \"{text}\" (safe under CMP0054 NEW), or pass a bare variable name when comparing a single variable."
+                                "Quote the operand as \"{text}\" to compare the expanded text literally (this stops the auto-dereference), or pass a bare variable name when comparing a single variable."
                             )),
                         ),
                         Cmp0054State::Old | Cmp0054State::Unknown => (

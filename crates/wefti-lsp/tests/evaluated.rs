@@ -154,6 +154,10 @@ fn borrowed<'a>(host: &'a PureHost, provider: &'a EvalSemanticProvider) -> Serve
     let params = object(&[
         ("rootUri", Value::string(root_uri())),
         (
+            "initializationOptions",
+            object(&[("explainTargetCommand", Value::Bool(true))]),
+        ),
+        (
             "capabilities",
             object(&[(
                 "workspace",
@@ -277,6 +281,22 @@ fn dims_branches_that_did_not_run() {
     assert!(inactive_lines(&server, &uri).is_empty());
 }
 
+const DENIED_HINT: &str =
+    "The editor cannot run this command. Run a local configure to get the result.";
+
+fn denied_hints(server: &Server<'_>, uri: &str) -> Vec<(i64, i64)> {
+    diagnostics(server, uri)
+        .iter()
+        .filter(|item| text(get(item, "message")) == DENIED_HINT)
+        .map(|item| {
+            (
+                number(get(get(get(item, "range"), "start"), "line")),
+                number(get(item, "severity")),
+            )
+        })
+        .collect()
+}
+
 #[test]
 fn a_provisional_snapshot_does_not_dim() {
     let body = format!("{HEADER}execute_process(COMMAND tool)\nif(OFF)\n  set(A 1)\nendif()\n");
@@ -285,8 +305,102 @@ fn a_provisional_snapshot_does_not_dim() {
     let mut server = borrowed(&host, &provider);
     let uri = file_uri("CMakeLists.txt");
     open(&mut server, &uri, &body);
-    let _ = provider.snapshots().refresh();
+    provider.snapshots().refresh().unwrap();
     assert!(inactive_lines(&server, &uri).is_empty());
+    assert_eq!(
+        denied_hints(&server, &uri),
+        [(2, 3)],
+        "an information hint marks the denied execute_process() call"
+    );
+}
+
+#[test]
+fn a_denied_platform_probe_keeps_evaluated_features() {
+    let body = format!("{HEADER}if(OFF)\n  set(A 1)\nendif()\n");
+    let host = host(&[("CMakeLists.txt", &body), ("make", "")]);
+    let modules = if cfg!(windows) {
+        "C:/opt/wefti/share/cmake-4.5/Modules"
+    } else {
+        "/opt/wefti/share/cmake-4.5/Modules"
+    };
+    for (file, content) in [
+        (
+            "CMakeDetermineSystem.cmake",
+            concat!(
+                "execute_process(COMMAND brew --prefix OUTPUT_VARIABLE prefix RESULT_VARIABLE result)\n",
+                "file(WRITE ${CMAKE_PLATFORM_INFO_DIR}/CMakeSystem.cmake \"set(CMAKE_SYSTEM_NAME Fake)\n",
+                "set(CMAKE_SYSTEM_LOADED 1)\n\")\n",
+            ),
+        ),
+        (
+            "CMakeUnixFindMake.cmake",
+            "set(CMAKE_MAKE_PROGRAM ${CMAKE_SOURCE_DIR}/make CACHE FILEPATH \"\")\n",
+        ),
+        ("CMakeSystemSpecificInitialize.cmake", ""),
+        ("CMakeSystemSpecificInformation.cmake", ""),
+    ] {
+        host.write(
+            &Path::new(modules).join(file),
+            content.as_bytes(),
+            WriteMode::Truncate,
+        )
+        .unwrap();
+    }
+    let (mut server, provider) = session(&host, None);
+    let uri = file_uri("CMakeLists.txt");
+    open(&mut server, &uri, &body);
+    provider.snapshots().refresh().unwrap();
+    assert_eq!(inactive_lines(&server, &uri), [3]);
+    assert!(denied_hints(&server, &uri).is_empty());
+}
+
+#[test]
+fn a_symlinked_workspace_root_keeps_evaluated_features() {
+    let body = format!(
+        "{HEADER}set(VALUE 1)\nmessage(STATUS \"${{VALUE}}\")\nif(OFF)\n  set(A 1)\nendif()\n"
+    );
+    let host = host(&[]);
+    let real = Path::new(ROOT).parent().unwrap().join("private-work");
+    host.create_dir_all(&real).unwrap();
+    host.remove_dir(Path::new(ROOT)).unwrap();
+    host.symlink(&real, Path::new(ROOT)).unwrap();
+    host.write(
+        &Path::new(ROOT).join("CMakeLists.txt"),
+        body.as_bytes(),
+        WriteMode::Truncate,
+    )
+    .unwrap();
+    let provider = provider(&host, None);
+    let mut server = borrowed(&host, &provider);
+    let uri = file_uri("CMakeLists.txt");
+    open(&mut server, &uri, &body);
+    provider.snapshots().refresh().unwrap();
+    assert_eq!(inactive_lines(&server, &uri), [5]);
+    let labels: Vec<String> = hints(&mut server, &uri, 7)
+        .iter()
+        .map(|hint| text(get(hint, "label")).to_owned())
+        .collect();
+    assert!(labels.iter().any(|label| label == "= 1"), "{labels:?}");
+}
+
+#[test]
+fn build_directory_request_reports_the_discovered_directory() {
+    let cache = format!("CMAKE_HOME_DIRECTORY:INTERNAL={ROOT}\n");
+    let host = host(&[
+        ("CMakeLists.txt", HEADER),
+        ("out/build/debug/CMakeCache.txt", &cache),
+    ]);
+    let (mut server, _provider) = session(&host, None);
+    let result = request(
+        &mut server,
+        "wefti/buildDirectory",
+        object(&[("uri", Value::string(file_uri("CMakeLists.txt")))]),
+    );
+    let expected = Path::new(ROOT).join("out/build").join("debug");
+    assert_eq!(
+        text(get(&result, "buildDirectory")),
+        expected.to_string_lossy()
+    );
 }
 
 #[test]
@@ -354,10 +468,43 @@ fn hover_shows_target_provenance_and_variable_writes() {
     assert!(value.contains("core"), "{value}");
 
     let hover = request(&mut server, "textDocument/hover", at(&uri, 9, 19));
-    let value = text(get(get(&hover, "contents"), "value")).replace('\\', "");
+    let value = text(get(get(&hover, "contents"), "value")).to_owned();
     assert!(value.contains("Recent writes"), "{value}");
     assert!(value.contains("CMakeLists.txt:8"), "{value}");
     assert!(value.contains("previously first"), "{value}");
+}
+
+#[test]
+fn hover_markup_follows_the_client_content_format() {
+    let body = format!("{HEADER}set(MODE first)\nmessage(STATUS \"${{MODE}}\")\n");
+    let host = host(&[("CMakeLists.txt", &body)]);
+    let provider = provider(&host, None);
+    let uri = file_uri("CMakeLists.txt");
+    for (formats, kind) in [(vec![], "plaintext"), (vec!["markdown"], "markdown")] {
+        let mut server = Server::new(host.as_ref()).with_semantic_provider(&provider);
+        let formats = Value::Array(formats.into_iter().map(Value::string).collect());
+        let capabilities = object(&[(
+            "textDocument",
+            object(&[("hover", object(&[("contentFormat", formats)]))]),
+        )]);
+        let _ = server.handle(RpcMessage::request(
+            RequestId::Int(1),
+            "initialize",
+            object(&[
+                ("rootUri", Value::string(root_uri())),
+                ("capabilities", capabilities),
+            ]),
+        ));
+        let _ = server.handle(RpcMessage::notification("initialized", Value::object()));
+        open(&mut server, &uri, &body);
+        provider.snapshots().refresh().unwrap();
+        let hover = request(&mut server, "textDocument/hover", at(&uri, 3, 18));
+        let contents = get(&hover, "contents");
+        assert_eq!(text(get(contents, "kind")), kind);
+        let value = text(get(contents, "value"));
+        assert!(value.contains("first"), "{value}");
+        assert_eq!(value.contains("```"), kind == "markdown", "{value}");
+    }
 }
 
 #[test]
@@ -614,6 +761,7 @@ fn save_sync_skips_partial_results_and_a_foreign_cache() {
                 module_denials: 0,
                 project_denial_sites: Vec::new(),
                 cancelled: true,
+                stopped: true,
             };
             compdb_sync::sync(host.as_ref(), &context, &partial, fresh)
         })

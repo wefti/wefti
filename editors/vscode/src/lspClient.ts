@@ -11,6 +11,7 @@ import {
   State,
 } from 'vscode-languageclient/node';
 import { hostEnvironment, resolveLsp } from './binary.ts';
+import { buildDirectoryOf } from './pipe.ts';
 import type { ExplainTargetRequest } from './explain.ts';
 import { binarySettings, serverSettings } from './settings.ts';
 
@@ -74,6 +75,22 @@ export class LspController {
     return undefined;
   }
 
+  async buildDirectory(folder: vscode.Uri): Promise<string | undefined> {
+    const client = this.client;
+    if (!client?.isRunning()) {
+      return undefined;
+    }
+    try {
+      const uri = vscode.Uri.joinPath(folder, 'CMakeLists.txt').toString();
+      const result: unknown = await client.sendRequest('wefti/buildDirectory', { uri });
+      return buildDirectoryOf(result);
+    } catch (error: unknown) {
+      const reason = error instanceof Error ? error.message : String(error);
+      this.output.appendLine(`The language server did not report a build directory: ${reason}`);
+      return undefined;
+    }
+  }
+
   // Starts and stops run one at a time, so two quick requests cannot leave two servers.
   private enqueue(task: () => Promise<void>): Promise<void> {
     this.queue = this.queue.then(task).catch((error: unknown) => {
@@ -111,7 +128,7 @@ export class LspController {
         { scheme: 'file', pattern: '**/{CMakePresets,CMakeUserPresets}.json' },
       ],
       // The server then registers its formatter for CMake files only, not for the JSON presets files.
-      initializationOptions: () => ({ ...serverSettings(), listfileFormattingOnly: true }),
+      initializationOptions: () => ({ ...serverSettings(), listfileFormattingOnly: true, explainTargetCommand: true }),
       outputChannel: this.output,
       middleware: {
         // A `.cmake.in` template is not valid CMake before `configure_file` fills it.

@@ -100,4 +100,22 @@ fn decode_rejects_malformed_json_utf8_and_envelopes() {
             Err(RpcMessage::Error { code: -32600, .. })
         ));
     }
+    let id_of = |body: &[u8]| match RpcMessage::decode(body) {
+        Err(RpcMessage::Error {
+            id, code: -32600, ..
+        }) => id,
+        other => panic!("Expected an invalid request error. Got {other:?}."),
+    };
+    assert!(matches!(
+        id_of(br#"{"jsonrpc":"2.0","id":7,"method":"a","params":"invalid"}"#),
+        RequestId::Int(7) | RequestId::UInt(7)
+    ));
+    assert_eq!(
+        id_of(br#"{"jsonrpc":"2.0","id":"x","method":"a","params":3}"#),
+        RequestId::String("x".into())
+    );
+    assert_eq!(
+        id_of(br#"{"jsonrpc":"2.0","method":"a","params":"invalid"}"#),
+        RequestId::Null
+    );
 }
