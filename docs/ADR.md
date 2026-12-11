@@ -1133,6 +1133,8 @@ Add a root Nix flake (`flake.nix`, `flake.lock`) using pinned `NixOS/nixpkgs` (`
 
 Add `[package.metadata.binstall]` to `crates/wefti-cli/Cargo.toml` (documenting its single-binary `WEFTI_VENDORED_DATA_ROOT` limitation in `packaging/README.md`) and add a tag-only, non-prerelease `publish-manifests` job to `.github/workflows/release.yml` gated on optional `TAP_DEPLOY_TOKEN` and `WINGET_TOKEN` secrets.
 
+ADR-063 added the CMake data to the release binary. From v0.4.1, each publication step requires its own token. If a token is missing, the step fails and the other steps still run.
+
 ## ADR-060 Lint autofix, 12 lint rules, and evaluated language server features
 
 Accepted on 2026-11-30.

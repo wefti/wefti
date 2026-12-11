@@ -54,7 +54,9 @@ Wefti is not on crates.io, so the command takes the repository URL.
 cargo binstall --git https://github.com/wefti/wefti wefti-cli
 ```
 
-This installs only the `wefti` program, without the bundled CMake data. To configure projects, extract a release archive and set `WEFTI_VENDORED_DATA_ROOT` to its `share/cmake-4.5` directory. The other install methods include the data. The settings are in `[package.metadata.binstall]` in [`crates/wefti-cli/Cargo.toml`](../crates/wefti-cli/Cargo.toml).
+This installs only the `wefti` program. The release binary contains the CMake data. Wefti extracts the data into its cache on first use. To use a different copy, set `WEFTI_VENDORED_DATA_ROOT` to its `share/cmake-4.5` directory.
+
+See `[package.metadata.binstall]` in [`crates/wefti-cli/Cargo.toml`](../crates/wefti-cli/Cargo.toml) for the download settings.
 
 ### Python wheels
 

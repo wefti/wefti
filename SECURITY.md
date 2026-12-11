@@ -19,7 +19,7 @@ Include these details.
 - 42 of the 43 workspace crates use `#![forbid(unsafe_code)]`. The one exception, `wefti-winproc`, allows `unsafe` only in the audited file `crates/wefti-winproc/src/ffi.rs` (ADR-056).
 - Input that reaches Wefti produces an error instead of a crash. `wefti_base::Limits` caps recursion depth, variable expansion, loop counts, and file sizes.
 - Archive extraction checks every member path and rejects directory traversal and symlink escapes.
-- `scripts/install.sh` and `scripts/install.ps1` check the SHA-256 digest of each release archive before they install it.
+- `scripts/install.sh` and `scripts/install.ps1` verify the SHA-256 digest of each downloaded archive. For a local archive, put `<archive>.sha256` next to the archive. If this file is missing, the installer gives a warning and continues without checking the digest.
 - The language server evaluates your project in memory. It blocks external processes and keeps file writes in memory. The one file it writes to disk is `compile_commands.json` in the build directory, after you save.
 
 ## Debugger connection
