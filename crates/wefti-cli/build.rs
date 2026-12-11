@@ -32,6 +32,10 @@ fn main() -> io::Result<()> {
         "TARGET",
         "PROFILE",
         "OPT_LEVEL",
+        "DEBUG",
+        "CARGO_CFG_TARGET_FEATURE",
+        "CARGO_CFG_PANIC",
+        "CARGO_CFG_DEBUG_ASSERTIONS",
         "CARGO_FEATURE_EMBEDDED_DATA",
         "CARGO_FEATURE_VS_CROSS",
         "CARGO_FEATURE_XCODE_CROSS",
@@ -40,6 +44,24 @@ fn main() -> io::Result<()> {
         hasher.update(key.as_bytes());
         hasher.update(b"=");
         hasher.update(val.as_bytes());
+        hasher.update(b"\0");
+    }
+
+    // The source of a path remap names the local checkout. Only the destination
+    // belongs in the identity of a reproducible release.
+    for flag in env::var("CARGO_ENCODED_RUSTFLAGS")
+        .unwrap_or_default()
+        .split('\x1f')
+    {
+        if let Some((_, destination)) = flag
+            .strip_prefix("--remap-path-prefix=")
+            .and_then(|s| s.rsplit_once('='))
+        {
+            hasher.update(b"--remap-path-prefix=");
+            hasher.update(destination.as_bytes());
+        } else {
+            hasher.update(flag.as_bytes());
+        }
         hasher.update(b"\0");
     }
 
@@ -103,6 +125,11 @@ fn collect_crate_sources(crates_dir: &Path, out: &mut Vec<PathBuf>) -> io::Resul
             .unwrap_or_default();
         if matches!(name, "wefti-fuzz" | "wefti-harness" | "wefti-wasm") {
             continue;
+        }
+        let build_script = crate_dir.join("build.rs");
+        if build_script.is_file() {
+            println!("cargo:rerun-if-changed={}", build_script.display());
+            out.push(build_script);
         }
         let manifest = crate_dir.join("Cargo.toml");
         if manifest.is_file() {
