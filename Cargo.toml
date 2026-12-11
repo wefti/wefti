@@ -152,10 +152,8 @@ debug = "line-tables-only"
 debug = false
 
 [profile.release]
-# Optimize cold CLI, archive, LSP, TUI, store, JSON, and common/IDE generator
-# crates for binary size ("z"), medium-hot crates (commands, resolver, host)
-# for balanced size/speed ("s"), and core inner-loop interpreter/expr/genex/
-# Ninja crates for maximum speed (3).
+# Optimize the interpreter, parser, and Ninja executor for speed. Balance
+# speed and size in the model and Ninja generator. Keep cold code small.
 opt-level = "z"
 lto = "fat"
 codegen-units = 1
@@ -192,19 +190,19 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.wefti-gen-ninja]
-opt-level = 3
+opt-level = "s"
 
 [profile.release.package.wefti-genex]
-opt-level = 3
+opt-level = "s"
 
 [profile.release.package.wefti-host]
 opt-level = "s"
 
 [profile.release.package.wefti-json]
-opt-level = 3
+opt-level = "s"
 
 [profile.release.package.wefti-model]
-opt-level = 3
+opt-level = "s"
 
 [profile.release.package.wefti-ninja]
 opt-level = 3
@@ -213,7 +211,7 @@ opt-level = 3
 opt-level = 3
 
 [profile.release.package.wefti-resolve]
-opt-level = "s"
+opt-level = "z"
 
 [profile.release.package.wefti-syntax]
 opt-level = 3
