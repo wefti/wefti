@@ -11,8 +11,8 @@ use wefti_genex::{
     UsageTraversal, render,
 };
 use wefti_model::{
-    DirId, ExportDependencyMode, ExportSet, InstallKind, InstallRule, ProjectModel, Target,
-    TargetId, TargetKind,
+    DirId, ExportDependencyMode, ExportSet, FileSetKind, InstallKind, InstallRule, ProjectModel,
+    Target, TargetId, TargetKind, UsageField, UsageScope,
 };
 
 use crate::{
@@ -156,6 +156,9 @@ pub(crate) fn resolve_exports(
                     legacy_interface,
                     all_targets: targets,
                     object_dependencies,
+                    members: &members.targets,
+                    namespace: &plan.namespace,
+                    catalog: &install_catalog,
                 },
             )?;
             if let Some(rules) = include_rules.get(&id)
@@ -180,8 +183,11 @@ pub(crate) fn resolve_exports(
             plan.targets.push(target);
         }
         if rule.options.export_package_dependencies {
+            plan.export_package_dependencies = true;
             plan.package_dependencies = package_dependencies(model, &plan.set, packages);
         }
+        plan.external_targets =
+            external_targets(model, &members.targets, &install_catalog, &plan.targets);
         plans.push(plan);
     }
 
@@ -230,6 +236,9 @@ pub(crate) fn resolve_exports(
                     legacy_interface,
                     all_targets: targets,
                     object_dependencies,
+                    members: &members,
+                    namespace: &plan.namespace,
+                    catalog: &build_catalog,
                 },
             )?;
             packages.extend(export_links::qualify(
@@ -248,8 +257,10 @@ pub(crate) fn resolve_exports(
             plan.targets.push(target);
         }
         if export_packages {
+            plan.export_package_dependencies = true;
             plan.package_dependencies = package_dependencies(model, &plan.set, packages);
         }
+        plan.external_targets = external_targets(model, &members, &build_catalog, &plan.targets);
         plans.push(plan);
     }
     Ok(plans)
@@ -281,6 +292,9 @@ fn android_target(
             legacy_interface: false,
             all_targets: facts,
             object_dependencies,
+            members: &[],
+            namespace: b"",
+            catalog: &ExportCatalog::new(),
         },
     )?;
     target
@@ -623,6 +637,9 @@ struct ExportOptions<'a> {
     legacy_interface: bool,
     all_targets: &'a [ResolvedTarget],
     object_dependencies: &'a IndexMap<(TargetId, ConfigId), Vec<TargetId>>,
+    members: &'a [TargetId],
+    namespace: &'a [u8],
+    catalog: &'a ExportCatalog,
 }
 
 impl ResolveError {
@@ -734,6 +751,9 @@ fn export_target<'a>(
         legacy_interface,
         all_targets,
         object_dependencies,
+        members,
+        namespace,
+        catalog,
     } = options;
     let target = model
         .target(id)
@@ -763,7 +783,7 @@ fn export_target<'a>(
         .props
         .names()
         .into_iter()
-        .filter(|key| key.starts_with(b"INTERFACE_"))
+        .filter(|key| exported_interface_property(target, key, install.is_some()))
     {
         if let Some(value) = target.props.get(&key) {
             add_export_property(model, target, &mut exported, key, value, mode)?;
@@ -771,9 +791,40 @@ fn export_target<'a>(
     }
     for (field, entries) in &target.usage.fields {
         let key = field.name();
-        if key.starts_with("INTERFACE_") {
+        if exported_interface_property(target, key.as_bytes(), install.is_some()) {
             let value = list::join(entries.iter().map(|entry| &entry.value));
             add_export_property(model, target, &mut exported, key.into(), &value, mode)?;
+        }
+    }
+    if target
+        .file_sets
+        .iter()
+        .filter_map(|&set| model.file_set(set))
+        .any(|set| set.kind == FileSetKind::CxxModules && set.scope != UsageScope::Private)
+    {
+        for (field, key) in [
+            (
+                UsageField::IncludeDirectories,
+                "IMPORTED_CXX_MODULES_INCLUDE_DIRECTORIES",
+            ),
+            (
+                UsageField::CompileDefinitions,
+                "IMPORTED_CXX_MODULES_COMPILE_DEFINITIONS",
+            ),
+            (
+                UsageField::CompileFeatures,
+                "IMPORTED_CXX_MODULES_COMPILE_FEATURES",
+            ),
+            (
+                UsageField::CompileOptions,
+                "IMPORTED_CXX_MODULES_COMPILE_OPTIONS",
+            ),
+        ] {
+            let value = list::join(target.usage.entries(field).iter().map(|entry| &entry.value));
+            let items = export_property_items(&value, mode)?;
+            if !items.is_empty() {
+                exported.properties.insert(key.into(), list::join(items));
+            }
         }
     }
     let alternative = model
@@ -863,6 +914,15 @@ fn export_target<'a>(
                 };
                 value.extend_from_slice(Lexical::new(soname).filename());
                 properties.insert("IMPORTED_SONAME".into(), value);
+            } else if (target.kind == TargetKind::ModuleLibrary
+                || (target.kind == TargetKind::SharedLibrary
+                    && target
+                        .props
+                        .get(b"NO_SONAME")
+                        .is_some_and(|value| wefti_base::truth::is_on(value))))
+                && !crate::lower::artifacts::is_dll_platform(model, target.dir)
+            {
+                properties.insert("IMPORTED_NO_SONAME".into(), "TRUE".into());
             }
             if kind == "STATIC" {
                 let languages = static_archive_languages(
@@ -880,10 +940,24 @@ fn export_target<'a>(
             }
         } else if kind == "OBJECT" && !facts.compile_units.is_empty() {
             let base = &model.dir(DirId::ROOT).binary_dir;
-            let paths = facts
-                .compile_units
-                .iter()
-                .map(|unit| absolute_path(base, &unit.object));
+            // The single-configuration Ninja generator names the objects of an
+            // export inside the `.` configuration directory.
+            let config_dir = facts
+                .artifacts
+                .object_dir
+                .as_ref()
+                .filter(|_| model.generator == Some(wefti_model::GeneratorKind::Ninja))
+                .map(|dir| absolute_path(base, dir));
+            let paths = facts.compile_units.iter().map(|unit| {
+                let object = absolute_path(base, &unit.object);
+                config_dir
+                    .as_ref()
+                    .and_then(|dir| {
+                        let rest = object.strip_prefix(dir.as_slice())?.strip_prefix(b"/")?;
+                        Some(BString::from([dir.as_slice(), b"/./", rest].concat()))
+                    })
+                    .unwrap_or(object)
+            });
             properties.insert("IMPORTED_OBJECTS".into(), list::join(paths));
         }
         if target.kind == TargetKind::ObjectLibrary
@@ -901,6 +975,40 @@ fn export_target<'a>(
             if !paths.is_empty() {
                 exported.kind = "OBJECT".into();
                 properties.insert("IMPORTED_OBJECTS".into(), list::join(paths));
+            }
+        }
+        if matches!(
+            target.kind,
+            TargetKind::StaticLibrary | TargetKind::SharedLibrary
+        ) && let Some(multiplicity) =
+            config_property(target, b"LINK_INTERFACE_MULTIPLICITY", facts)
+                .and_then(|value| std::str::from_utf8(value).ok()?.trim().parse::<u64>().ok())
+                .filter(|&count| count > 0)
+        {
+            properties.insert(
+                "IMPORTED_LINK_INTERFACE_MULTIPLICITY".into(),
+                multiplicity.to_string().into(),
+            );
+        }
+        if target.kind == TargetKind::SharedLibrary {
+            let names = dependent_libraries(model, usage, id, facts, members, namespace, catalog)?;
+            if !names.is_empty() {
+                properties.insert(
+                    "IMPORTED_LINK_DEPENDENT_LIBRARIES".into(),
+                    list::join(names),
+                );
+            }
+        }
+        if !properties.is_empty() {
+            let runtime = target
+                .props
+                .get(b"COMMON_LANGUAGE_RUNTIME")
+                .cloned()
+                .or_else(|| {
+                    matches!(exported.kind.as_slice(), b"MODULE" | b"OBJECT").then(BString::default)
+                });
+            if let Some(runtime) = runtime {
+                properties.insert("IMPORTED_COMMON_LANGUAGE_RUNTIME".into(), runtime);
             }
         }
         if !properties.is_empty() || exported.xcframework_locations.contains_key(&facts.config.0) {
@@ -1077,6 +1185,176 @@ fn export_properties(
     Ok(())
 }
 
+/// Whether CMake writes the `INTERFACE_*` property `key` of `target` in an export.
+/// It writes only the known usage requirements and the properties that the
+/// `COMPATIBLE_INTERFACE_*` lists name. A build export omits the system include
+/// directories.
+fn exported_interface_property(target: &Target, key: &[u8], install: bool) -> bool {
+    if key == b"INTERFACE_SYSTEM_INCLUDE_DIRECTORIES" {
+        return install;
+    }
+    if INTERFACE_PROPERTIES.contains(&key) || key == b"INTERFACE_POSITION_INDEPENDENT_CODE" {
+        return true;
+    }
+    let Some(name) = key.strip_prefix(b"INTERFACE_") else {
+        return false;
+    };
+    [
+        b"COMPATIBLE_INTERFACE_BOOL".as_slice(),
+        b"COMPATIBLE_INTERFACE_STRING",
+        b"COMPATIBLE_INTERFACE_NUMBER_MIN",
+        b"COMPATIBLE_INTERFACE_NUMBER_MAX",
+    ]
+    .into_iter()
+    .filter_map(|list_key| target.props.get(list_key))
+    .any(|names| {
+        list::split(names, list::Empty::Drop)
+            .iter()
+            .any(|entry| entry == name)
+    })
+}
+
+/// The interface properties in which CMake names targets, in the order that it
+/// reads them.
+const INTERFACE_PROPERTIES: [&[u8]; 15] = [
+    b"INTERFACE_SYSTEM_INCLUDE_DIRECTORIES",
+    b"INTERFACE_INCLUDE_DIRECTORIES",
+    b"INTERFACE_LINK_DIRECTORIES",
+    b"INTERFACE_LINK_DEPENDS",
+    b"INTERFACE_SOURCES",
+    b"INTERFACE_COMPILE_DEFINITIONS",
+    b"INTERFACE_COMPILE_OPTIONS",
+    b"INTERFACE_PRECOMPILE_HEADERS",
+    b"INTERFACE_AUTOUIC_OPTIONS",
+    b"INTERFACE_AUTOMOC_MACRO_NAMES",
+    b"INTERFACE_COMPILE_FEATURES",
+    b"INTERFACE_LINK_OPTIONS",
+    b"INTERFACE_LINK_LIBRARIES",
+    b"INTERFACE_LINK_LIBRARIES_DIRECT",
+    b"INTERFACE_LINK_LIBRARIES_DIRECT_EXCLUDE",
+];
+
+/// The exported names of the targets of other export sets that the interface
+/// properties of `exported` name, in the order that CMake finds them.
+fn external_targets(
+    model: &ProjectModel,
+    members: &[TargetId],
+    catalog: &ExportCatalog,
+    exported: &[ExportedTarget],
+) -> Vec<BString> {
+    let names: IndexSet<BString> = catalog
+        .iter()
+        .filter(|(id, _)| !members.contains(id))
+        .filter_map(|(&id, placements)| {
+            let first = placements.first()?;
+            let target = model.target(id)?;
+            Some(
+                [first.namespace.as_slice(), export_name(target)]
+                    .concat()
+                    .into(),
+            )
+        })
+        .collect();
+    let mut found = IndexSet::new();
+    if names.is_empty() {
+        return Vec::new();
+    }
+    for target in exported {
+        for key in INTERFACE_PROPERTIES {
+            let Some(value) = target.properties.get(key) else {
+                continue;
+            };
+            let Ok(ast) = wefti_genex::parse(value) else {
+                continue;
+            };
+            collect_names(&ast.nodes, &names, &mut found);
+        }
+    }
+    found.into_iter().collect()
+}
+
+fn collect_names(nodes: &[GenexNode], names: &IndexSet<BString>, found: &mut IndexSet<BString>) {
+    for node in nodes {
+        match node {
+            GenexNode::Text(text) => {
+                for item in text.split(|&byte| byte == b';') {
+                    if let Some(name) = names.get(item) {
+                        found.insert(name.clone());
+                    }
+                }
+            }
+            GenexNode::Expr(expr) => {
+                collect_names(&expr.identifier, names, found);
+                for param in expr.params.iter().flatten() {
+                    collect_names(param, names, found);
+                }
+            }
+        }
+    }
+}
+
+/// The shared libraries that `id` links privately. A consumer of an imported
+/// shared library needs them at link time to find the private dependencies.
+fn dependent_libraries(
+    model: &ProjectModel,
+    usage: &mut UsageResolver<'_>,
+    id: TargetId,
+    facts: &ResolvedTarget,
+    members: &[TargetId],
+    namespace: &[u8],
+    catalog: &ExportCatalog,
+) -> Result<Vec<BString>, ResolveError> {
+    let context = EvalContext {
+        config: facts.config.clone(),
+        ..EvalContext::default()
+    };
+    let interface: IndexSet<TargetId> = usage
+        .direct_link_items(id, true, &context)?
+        .iter()
+        .flat_map(|item| item.targets().collect::<Vec<_>>())
+        .collect();
+    let mut seen = IndexSet::new();
+    let mut names = Vec::new();
+    for item in usage.direct_link_items(id, false, &context)?.iter() {
+        for dependency in item.targets() {
+            if interface.contains(&dependency) || !seen.insert(dependency) {
+                continue;
+            }
+            let Some(target) = model
+                .target(dependency)
+                .filter(|target| target.kind == TargetKind::SharedLibrary)
+            else {
+                continue;
+            };
+            let name = if target.is_imported() {
+                target.name.clone()
+            } else if members.contains(&dependency) {
+                [namespace, export_name(target)].concat().into()
+            } else if let Some(first) = catalog.get(&dependency).and_then(|places| places.first()) {
+                [first.namespace.as_slice(), export_name(target)]
+                    .concat()
+                    .into()
+            } else {
+                target.name.clone()
+            };
+            names.push(name);
+        }
+    }
+    Ok(names)
+}
+
+fn config_property<'a>(
+    target: &'a Target,
+    key: &[u8],
+    facts: &ResolvedTarget,
+) -> Option<&'a BString> {
+    let configured = [key, b"_", facts.config.0.to_ascii_uppercase().as_slice()].concat();
+    target
+        .props
+        .get(&configured)
+        .or_else(|| target.props.get(key))
+}
+
 pub(crate) fn export_name(target: &Target) -> &BString {
     target
         .props
@@ -1132,6 +1410,9 @@ fn add_export_property(
     value: &[u8],
     mode: PreprocessMode,
 ) -> Result<(), ResolveError> {
+    if key == b"INTERFACE_SOURCES" {
+        target.has_interface_sources = true;
+    }
     let path_property = matches!(
         key.as_slice(),
         b"INTERFACE_INCLUDE_DIRECTORIES"

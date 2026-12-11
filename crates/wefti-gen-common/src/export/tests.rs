@@ -161,7 +161,7 @@ fn renders_namespace_qualified_sibling_links() -> Result<(), Box<dyn std::error:
     assert_eq!(result.exports.len(), 2);
     for (plan, prefix) in result.exports.iter().zip(["Install::", "Build::"]) {
         let name = format!("{prefix}renamed");
-        let main = render_main(plan, b"lib/cmake", None, b"")?;
+        let main = render_main(plan, b"lib/cmake", None, None)?;
         let expected = format!(
             "INTERFACE_LINK_LIBRARIES \"{name};\\$<LINK_ONLY:{name}>;\\$<\\$<CONFIG:Debug>:{name}>;\\$<\\$<CONFIG:Debug>:dep>;pthread\""
         );
@@ -281,8 +281,9 @@ fn install_export_writes_relocatable_configuration_files() {
     assert!(no_config.contains("IMPORTED_LINK_INTERFACE_LANGUAGES_NOCONFIG \"CXX\""));
     let release = read_text(&host, &out.join("fmt-targets-release.cmake"));
     assert!(release.contains("IMPORTED_SONAME_RELEASE \"libfmt.so.2\""));
+    // CMake writes the location without list escapes, as in the property.
     assert!(release.contains(
-        "_cmake_import_check_files_for_fmt::tool \"${_IMPORT_PREFIX}/bin/tool\\\\;driver\""
+        "_cmake_import_check_files_for_fmt::tool \"${_IMPORT_PREFIX}/bin/tool;driver\" )"
     ));
 }
 
@@ -457,6 +458,7 @@ fn target_flags_and_deprecation_use_set_property_after_the_add_command()
         "set_property(TARGET ns::app PROPERTY ENABLE_EXPORTS 1)\n",
         "set_property(TARGET ns::app PROPERTY MACOSX_BUNDLE 1)\n",
         "set_property(TARGET ns::app PROPERTY DEPRECATION \"use \\\"x\\\" \\$y\\\\z\")\n",
+        "\n",
         "set_target_properties(ns::app PROPERTIES\n",
         "  INTERFACE_COMPILE_DEFINITIONS \"Z\"\n",
         ")\n",
@@ -471,5 +473,408 @@ fn target_flags_and_deprecation_use_set_property_after_the_add_command()
     )));
     assert!(!output.contains("set_target_properties(ns::fw"));
     assert!(!output.contains("  ENABLE_EXPORTS"));
+    Ok(())
+}
+
+type Properties<'a> = &'a [(&'a str, &'a str)];
+
+fn exported(
+    name: &str,
+    kind: &str,
+    properties: Properties<'_>,
+    configs: &[(&str, Properties<'_>)],
+) -> ExportedTarget {
+    let map = |entries: Properties<'_>| {
+        entries
+            .iter()
+            .map(|&(key, value)| (BString::from(key), BString::from(value)))
+            .collect()
+    };
+    ExportedTarget {
+        name: name.into(),
+        kind: kind.into(),
+        properties: map(properties),
+        config_properties: configs
+            .iter()
+            .map(|&(config, entries)| (BString::from(config), map(entries)))
+            .collect(),
+        ..ExportedTarget::default()
+    }
+}
+
+/// Write an export plan and return the text of each file that it writes.
+fn written(
+    plan: &ExportPlan,
+    destination: Option<&[u8]>,
+    prefix: Option<&[u8]>,
+) -> Result<Vec<String>, Box<dyn std::error::Error>> {
+    let host = PureHost::default();
+    let files = write_export_plan_with_prefix(plan, Path::new("/out"), destination, prefix, &host)?;
+    files
+        .iter()
+        .map(|path| {
+            Ok(String::from_utf8(
+                host.read(path, ReadRange::All { limit: 1 << 20 })?,
+            )?)
+        })
+        .collect()
+}
+
+/// The exports of a project with one target of each common kind. The paths are
+/// those of the oracle files after the substitution of `/work/src` and `/work/build`.
+fn kinds_plan(install: bool) -> ExportPlan {
+    let path =
+        |installed: &'static str, built: &'static str| if install { installed } else { built };
+    ExportPlan {
+        set: "E".into(),
+        namespace: "ns::".into(),
+        file: if install { "E.cmake" } else { "build.cmake" }.into(),
+        install,
+        targets: vec![
+            exported(
+                "st",
+                "STATIC",
+                &[
+                    (
+                        "INTERFACE_INCLUDE_DIRECTORIES",
+                        path("${_IMPORT_PREFIX}/include", "/work/src/inc"),
+                    ),
+                    ("INTERFACE_COMPILE_DEFINITIONS", "A=$<CONFIG>"),
+                ],
+                &[(
+                    "",
+                    &[
+                        (
+                            "IMPORTED_LOCATION",
+                            path("lib/libst.a", "/work/build/libst.a"),
+                        ),
+                        ("IMPORTED_LINK_INTERFACE_LANGUAGES", "C"),
+                    ],
+                )],
+            ),
+            exported(
+                "sh",
+                "SHARED",
+                &[("INTERFACE_LINK_LIBRARIES", "ns::st")],
+                &[(
+                    "",
+                    &[
+                        ("IMPORTED_SONAME", "@rpath/libsh.1.dylib"),
+                        (
+                            "IMPORTED_LOCATION",
+                            path("lib/libsh.1.2.3.dylib", "/work/build/libsh.1.2.3.dylib"),
+                        ),
+                    ],
+                )],
+            ),
+            exported(
+                "ifc",
+                "INTERFACE",
+                &[("INTERFACE_LINK_LIBRARIES", "ns::sh")],
+                &[],
+            ),
+            exported(
+                "exe",
+                "EXECUTABLE",
+                &[("ENABLE_EXPORTS", "1")],
+                &[(
+                    "",
+                    &[("IMPORTED_LOCATION", path("bin/exe", "/work/build/exe"))],
+                )],
+            ),
+        ],
+        ..ExportPlan::default()
+    }
+}
+
+#[test]
+fn install_export_matches_cmake_for_each_target_kind() -> Result<(), Box<dyn std::error::Error>> {
+    let files = written(&kinds_plan(true), Some(b"lib/cmake/p"), None)?;
+    assert_eq!(
+        files,
+        [
+            include_str!("oracle/basic-install.cmake"),
+            include_str!("oracle/basic-install-noconfig.cmake"),
+        ]
+    );
+    Ok(())
+}
+
+#[test]
+fn build_export_matches_cmake_with_and_without_namespace() -> Result<(), Box<dyn std::error::Error>>
+{
+    assert_eq!(
+        written(&kinds_plan(false), None, None)?,
+        [include_str!("oracle/basic-build.cmake")]
+    );
+    let mut plan = kinds_plan(false);
+    plan.namespace.clear();
+    plan.file = "plain.cmake".into();
+    plan.targets.retain(|target| target.name == "exe");
+    assert_eq!(
+        written(&plan, None, None)?,
+        [include_str!("oracle/basic-plain.cmake")]
+    );
+    Ok(())
+}
+
+fn multi_config_plan(install: bool) -> ExportPlan {
+    let configs = |file: &str, extra: (&'static str, &'static str)| {
+        ["Release", "Debug"].map(|config| {
+            let location = if install {
+                format!("lib/{file}")
+            } else {
+                format!("/work/build/{config}/{file}")
+            };
+            (
+                BString::from(config),
+                [
+                    (BString::from("IMPORTED_LOCATION"), BString::from(location)),
+                    (BString::from(extra.0), BString::from(extra.1)),
+                ]
+                .into_iter()
+                .collect(),
+            )
+        })
+    };
+    let namespace = if install { "ns::" } else { "" };
+    ExportPlan {
+        set: "E".into(),
+        namespace: namespace.into(),
+        file: if install { "E.cmake" } else { "build.cmake" }.into(),
+        install,
+        targets: vec![
+            ExportedTarget {
+                name: "st".into(),
+                kind: "STATIC".into(),
+                config_properties: configs("libst.a", ("IMPORTED_LINK_INTERFACE_LANGUAGES", "C"))
+                    .into_iter()
+                    .collect(),
+                ..ExportedTarget::default()
+            },
+            ExportedTarget {
+                name: "sh".into(),
+                kind: "SHARED".into(),
+                properties: [(
+                    "INTERFACE_LINK_LIBRARIES".into(),
+                    format!("{namespace}st").into(),
+                )]
+                .into(),
+                config_properties: configs(
+                    "libsh.dylib",
+                    ("IMPORTED_SONAME", "@rpath/libsh.dylib"),
+                )
+                .into_iter()
+                .collect(),
+                ..ExportedTarget::default()
+            },
+        ],
+        ..ExportPlan::default()
+    }
+}
+
+#[test]
+fn multi_config_exports_match_cmake() -> Result<(), Box<dyn std::error::Error>> {
+    let files = written(
+        &multi_config_plan(true),
+        Some(b"/opt/cmake"),
+        Some(b"/opt/p"),
+    )?;
+    assert_eq!(files.len(), 3);
+    assert_eq!(
+        files.first().map(String::as_str),
+        Some(include_str!("oracle/multi-install.cmake"))
+    );
+    assert!(
+        files.contains(&include_str!("oracle/multi-install-debug.cmake").to_owned()),
+        "{files:#?}"
+    );
+    assert_eq!(
+        written(&multi_config_plan(false), None, None)?,
+        [include_str!("oracle/multi-build.cmake")]
+    );
+    Ok(())
+}
+
+#[test]
+fn package_dependencies_and_other_export_sets_match_cmake() -> Result<(), Box<dyn std::error::Error>>
+{
+    let plan = ExportPlan {
+        set: "E2".into(),
+        namespace: "b::".into(),
+        file: "e2.cmake".into(),
+        targets: vec![exported(
+            "top",
+            "STATIC",
+            &[("INTERFACE_LINK_LIBRARIES", "a::base;Foo::foo")],
+            &[(
+                "",
+                &[
+                    ("IMPORTED_LOCATION", "/work/build/libtop.a"),
+                    ("IMPORTED_LINK_INTERFACE_LANGUAGES", "C"),
+                ],
+            )],
+        )],
+        package_dependencies: [("Foo".into(), vec!["1.0".into(), "EXACT".into()])].into(),
+        export_package_dependencies: true,
+        external_targets: vec!["a::base".into()],
+        ..ExportPlan::default()
+    };
+    assert_eq!(
+        written(&plan, None, None)?,
+        [include_str!("oracle/deps-build.cmake")]
+    );
+    Ok(())
+}
+
+#[test]
+fn file_sets_and_symbolic_targets_match_cmake() -> Result<(), Box<dyn std::error::Error>> {
+    use wefti_model::FileSetKind::{Headers, Sources};
+    use wefti_resolve::ExportedSourceSet;
+    let set =
+        |kind, name: &str, base: &str, file: &str, properties: Properties<'_>| ExportedSourceSet {
+            kind,
+            name: name.into(),
+            bases: vec![format!("${{_IMPORT_PREFIX}}/{base}").into()],
+            files: vec![format!("${{_IMPORT_PREFIX}}/{base}/{file}").into()],
+            properties: properties
+                .iter()
+                .map(|&(key, value)| (key.into(), value.into()))
+                .collect(),
+        };
+    let mut headers = exported("hs", "STATIC", &[], &[]);
+    headers.source_sets = vec![
+        set(
+            Headers,
+            "HEADERS",
+            "include",
+            "h.h",
+            &[("INTERFACE_COMPILE_DEFINITIONS", "X;Y")],
+        ),
+        set(Headers, "other", "include/o", "g.h", &[]),
+    ];
+    let mut sources = exported("ss", "STATIC", &[], &[]);
+    sources.source_sets = vec![set(Sources, "s", "src", "a.c", &[])];
+    let plan = ExportPlan {
+        set: "E".into(),
+        namespace: "ns::".into(),
+        file: "E.cmake".into(),
+        install: true,
+        targets: vec![
+            headers,
+            sources,
+            exported("sym", "INTERFACE", &[("SYMBOLIC", "TRUE")], &[]),
+        ],
+        ..ExportPlan::default()
+    };
+    let files = written(&plan, Some(b"lib/cmake"), None)?;
+    assert_eq!(
+        files.first().map(String::as_str),
+        Some(include_str!("oracle/sets-install.cmake"))
+    );
+    Ok(())
+}
+
+#[test]
+fn xcframework_locations_match_cmake() -> Result<(), Box<dyn std::error::Error>> {
+    let mut targets = vec![
+        exported(
+            "t",
+            "STATIC",
+            &[],
+            &[(
+                "",
+                &[
+                    ("IMPORTED_LOCATION", "lib/libt.a"),
+                    ("IMPORTED_LINK_INTERFACE_LANGUAGES", "C"),
+                ],
+            )],
+        ),
+        exported(
+            "u",
+            "SHARED",
+            &[],
+            &[(
+                "",
+                &[
+                    ("IMPORTED_LOCATION", "lib/libu.dylib"),
+                    ("IMPORTED_SONAME", "@rpath/libu.dylib"),
+                ],
+            )],
+        ),
+    ];
+    for (target, path) in targets
+        .iter_mut()
+        .zip(["lib/t.xcframework", "/abs/u.xcframework"])
+    {
+        target
+            .xcframework_locations
+            .insert(BString::default(), path.into());
+    }
+    let plan = ExportPlan {
+        set: "E".into(),
+        file: "E.cmake".into(),
+        install: true,
+        targets,
+        ..ExportPlan::default()
+    };
+    let files = written(&plan, Some(b"lib/cmake"), None)?;
+    assert_eq!(
+        files.get(1).map(String::as_str),
+        Some(include_str!("oracle/xcframework-install-noconfig.cmake"))
+    );
+    Ok(())
+}
+
+/// The oracle fixture comes from AppleClang, which cannot scan modules. CMake still
+/// writes the export file after that error.
+#[test]
+fn cxx_module_exports_match_cmake() -> Result<(), Box<dyn std::error::Error>> {
+    use wefti_model::FileSetKind::{CxxModules, Headers};
+    use wefti_resolve::ExportedSourceSet;
+    let set = |kind, name: &str, base: &str, file: &str| ExportedSourceSet {
+        kind,
+        name: name.into(),
+        bases: vec![format!("${{_IMPORT_PREFIX}}/{base}").into()],
+        files: vec![format!("${{_IMPORT_PREFIX}}/{base}/{file}").into()],
+        properties: Default::default(),
+    };
+    let mut headers = exported("hs", "STATIC", &[], &[]);
+    headers.source_sets = vec![
+        set(Headers, "HEADERS", "include", "h.h"),
+        set(Headers, "other", "include/o", "g.h"),
+    ];
+    let mut modules = exported(
+        "cm",
+        "STATIC",
+        &[
+            ("INTERFACE_COMPILE_FEATURES", "cxx_std_20"),
+            ("IMPORTED_CXX_MODULES_COMPILE_FEATURES", "cxx_std_20"),
+        ],
+        &[],
+    );
+    modules.source_sets = vec![set(CxxModules, "CXX_MODULES", "modules", "m.cppm")];
+    let plan = ExportPlan {
+        set: "E".into(),
+        namespace: "ns::".into(),
+        file: "E.cmake".into(),
+        install: true,
+        targets: vec![
+            headers,
+            exported("sym", "INTERFACE", &[("SYMBOLIC", "TRUE")], &[]),
+            modules,
+        ],
+        ..ExportPlan::default()
+    };
+    let main = render_main(
+        &plan,
+        b"/abs/lib/cmake",
+        Some(b"/my/prefix"),
+        Some(b"cxxmod/cxx-modules-E.cmake"),
+    )?;
+    assert_eq!(
+        String::from_utf8(main.into())?,
+        include_str!("oracle/modules-install.cmake")
+    );
     Ok(())
 }
