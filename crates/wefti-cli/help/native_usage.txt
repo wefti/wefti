@@ -5,7 +5,7 @@ wefti extensions
                                Build with the built-in Ninja executor.
   wefti test [<dir>] [-j N] [-C <cfg>] [--failed] [--watch]
              [-R|-E <regex>] [-L|-LE <label>] [--slow] [--timeout <secs>]
-                               Run CTest tests with the Wefti reporter.
+                               Run CTest tests and show their results.
   wefti new <name> [--exe|--lib] [--lang c|cxx] [--std <N>] [--test]
                    [--preset|--no-preset]
                                Create a project in a new directory.
