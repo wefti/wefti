@@ -5844,3 +5844,79 @@ fn util_link_and_object_library_edges_match_cmake_451() -> Result<(), Box<dyn st
     assert!(failures.is_empty(), "{failures:#?}\n{build}");
     Ok(())
 }
+
+#[test]
+fn custom_descriptions_follow_comment_and_command_kind() {
+    let host = PureHost::default();
+    let step = |output: &str, comment: Option<&str>, symbolic: bool| {
+        BuildStep::Custom(CustomStep {
+            outputs: vec![output.into()],
+            invocations: vec![Invocation::from_shell("echo hi")],
+            comment: comment.map(BString::from),
+            symbolic,
+            ..CustomStep::default()
+        })
+    };
+    let result = GenerationResult {
+        graphs: vec![BuildGraph {
+            steps: vec![
+                step("CMakeFiles/t", None, true),
+                step("CMakeFiles/te", Some(""), true),
+                step("CMakeFiles/tc", Some("Hello tc"), true),
+                step("o1", None, false),
+                step("o2", Some("Make o2"), false),
+                step("o3", Some(""), false),
+            ],
+            targets: vec![
+                GraphTarget {
+                    name: "t".into(),
+                    steps: vec![0],
+                    ..GraphTarget::default()
+                },
+                GraphTarget {
+                    name: "te".into(),
+                    steps: vec![1],
+                    ..GraphTarget::default()
+                },
+                GraphTarget {
+                    name: "tc".into(),
+                    steps: vec![2],
+                    ..GraphTarget::default()
+                },
+                GraphTarget {
+                    name: "u".into(),
+                    steps: vec![3, 4, 5],
+                    in_all: true,
+                    ..GraphTarget::default()
+                },
+            ],
+            utility_steps: [0, 1, 2].into_iter().collect(),
+            ..BuildGraph::default()
+        }],
+        ..GenerationResult::default()
+    };
+    generate_single_config(&result, &host, Path::new("/work/build"))
+        .unwrap_or_else(|error| panic!("{error}"));
+    let build = format!("\n{}", read(&host, "build.ninja"));
+    for (output, description) in [
+        ("CMakeFiles/t", None),
+        ("CMakeFiles/te", None),
+        ("CMakeFiles/tc", Some("Hello tc")),
+        ("o1", Some("Generating o1")),
+        ("o2", Some("Make o2")),
+        ("o3", None),
+    ] {
+        let edge = build
+            .split("\nbuild ")
+            .find(|edge| {
+                edge.strip_prefix(output)
+                    .is_some_and(|tail| tail.starts_with([' ', ':']))
+            })
+            .unwrap_or_else(|| panic!("Missing edge for {output}"));
+        let desc = edge
+            .lines()
+            .find_map(|line| line.strip_prefix("  DESC ="))
+            .map(str::trim_start);
+        assert_eq!(desc, description, "{edge}");
+    }
+}
