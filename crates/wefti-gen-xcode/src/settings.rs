@@ -455,7 +455,9 @@ impl TargetSettings<'_> {
                 }
                 .into(),
             ),
+            ("GCC_INLINES_ARE_PRIVATE_EXTERN", "NO".into()),
             ("GCC_OPTIMIZATION_LEVEL", "0".into()),
+            ("GCC_SYMBOLS_PRIVATE_EXTERN", "NO".into()),
             (
                 "PRODUCT_NAME",
                 product
@@ -491,7 +493,6 @@ impl TargetSettings<'_> {
                 "INFOPLIST_FILE".into(),
                 from_native_cmake(plist).to_string().into(),
             );
-            settings.insert("CODE_SIGNING_ALLOWED".into(), "NO".into());
         }
         if let Some(extension) = product.bundle.extension() {
             settings.insert("WRAPPER_EXTENSION".into(), text(extension).into());
@@ -885,11 +886,20 @@ impl TargetSettings<'_> {
             settings.insert("LIBRARY_SEARCH_PATHS".into(), inherited_paths(libraries));
         }
         if product.kind == TargetKind::SharedLibrary {
-            if let Some(version) = product.version.as_ref().or(product.soversion.as_ref()) {
-                settings.insert("DYLIB_CURRENT_VERSION".into(), version.clone().into());
-            }
-            if let Some(version) = product.soversion.as_ref().or(product.version.as_ref()) {
-                settings.insert("DYLIB_COMPATIBILITY_VERSION".into(), version.clone().into());
+            for (key, property, fallback) in [
+                ("DYLIB_CURRENT_VERSION", "MACHO_CURRENT_VERSION", "VERSION"),
+                (
+                    "DYLIB_COMPATIBILITY_VERSION",
+                    "MACHO_COMPATIBILITY_VERSION",
+                    "SOVERSION",
+                ),
+            ] {
+                let value = raw
+                    .props
+                    .get(property.as_bytes())
+                    .or_else(|| raw.props.get(fallback.as_bytes()))
+                    .map_or(b"".as_slice(), |value| value.as_slice());
+                settings.insert(key.into(), macho_version(value).into());
             }
             if let Some(version) = product.library_version() {
                 let base = ide
@@ -948,6 +958,53 @@ pub(crate) fn strings(value: &[u8]) -> Vec<String> {
         .iter()
         .map(|part| text(part))
         .collect()
+}
+
+/// The `<major>.<minor>.<patch>` that Darwin `sscanf` reads from `value` with
+/// `%d.%d.%d`, or an empty string when all three are zero. Each number
+/// converts like `strtol`, and its low 32 bits are kept.
+fn macho_version(value: &[u8]) -> String {
+    let mut rest = value;
+    let mut parts = [0_i32; 3];
+    for part in &mut parts {
+        let space = rest
+            .iter()
+            .take_while(|byte| byte.is_ascii_whitespace() || **byte == 0x0b)
+            .count();
+        let input = rest.get(space..).unwrap_or_default();
+        let (negative, digits) = match input.split_first() {
+            Some((b'-', tail)) => (true, tail),
+            Some((b'+', tail)) => (false, tail),
+            _ => (false, input),
+        };
+        let end = digits
+            .iter()
+            .take_while(|byte| byte.is_ascii_digit())
+            .count();
+        let number = digits.get(..end).unwrap_or_default();
+        if number.is_empty() {
+            break;
+        }
+        let value = number.iter().try_fold(0_i64, |total, byte| {
+            let digit = i64::from(byte - b'0');
+            let total = total.checked_mul(10)?;
+            if negative {
+                total.checked_sub(digit)
+            } else {
+                total.checked_add(digit)
+            }
+        });
+        let saturated = if negative { i64::MIN } else { i64::MAX };
+        *part = value.unwrap_or(saturated) as i32;
+        let Some(tail) = digits.get(end..).and_then(|tail| tail.strip_prefix(b".")) else {
+            break;
+        };
+        rest = tail;
+    }
+    match parts {
+        [0, 0, 0] => String::new(),
+        [major, minor, patch] => format!("{major}.{minor}.{patch}"),
+    }
 }
 
 fn rpath(path: &str) -> String {
@@ -1074,7 +1131,7 @@ impl UniqueList {
 
 #[cfg(test)]
 mod tests {
-    use super::{deployment_platform_setting, xcode_flag};
+    use super::{deployment_platform_setting, macho_version, xcode_flag};
 
     #[test]
     fn deployment_platform_follows_resolved_apple_sdk() {
@@ -1111,6 +1168,40 @@ mod tests {
             ("", ""),
         ] {
             assert_eq!(xcode_flag(input), escaped);
+        }
+    }
+
+    /// The values that CMake 4.5.1 writes for `MACHO_CURRENT_VERSION` in
+    /// `DYLIB_CURRENT_VERSION` (`cmake -G Xcode`).
+    #[test]
+    fn macho_version_reads_three_integers_like_darwin_sscanf() {
+        for (input, expected) in [
+            ("", ""),
+            ("0", ""),
+            ("0.0.0", ""),
+            (".5", ""),
+            ("x1", ""),
+            ("1", "1.0.0"),
+            ("0.1", "0.1.0"),
+            ("0.0.1", "0.0.1"),
+            ("1.2.3.4", "1.2.3"),
+            ("1.2.3abc", "1.2.3"),
+            ("1a", "1.0.0"),
+            ("1..3", "1.0.0"),
+            ("1 .2", "1.0.0"),
+            ("1.\t2", "1.2.0"),
+            ("\u{b}3", "3.0.0"),
+            ("+5.+6", "5.6.0"),
+            ("-1", "-1.0.0"),
+            ("1.-2", "1.-2.0"),
+            ("00010.002", "10.2.0"),
+            ("2147483648", "-2147483648.0.0"),
+            ("4294967297", "1.0.0"),
+            ("-4294967297", "-1.0.0"),
+            ("99999999999999999999", "-1.0.0"),
+            ("-99999999999999999999", ""),
+        ] {
+            assert_eq!(macho_version(input.as_bytes()), expected, "{input:?}");
         }
     }
 }

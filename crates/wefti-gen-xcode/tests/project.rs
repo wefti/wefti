@@ -933,14 +933,20 @@ fn applies_ide_facts_and_checks_config_source_lists() {
 
 /// Return the Debug build settings of the target whose product is `name`.
 fn debug_settings<'a>(pbx: &'a str, name: &str) -> &'a str {
+    config_settings(pbx, name, "Debug")
+}
+
+/// Return the `config` build settings of the target whose product is `name`.
+fn config_settings<'a>(pbx: &'a str, name: &str, config: &str) -> &'a str {
     let product = format!("PRODUCT_NAME = {name};");
+    let config = format!("name = {config};");
     pbx.split("buildSettings = {")
         .skip(1)
         .find(|block| {
             block.contains(&product)
                 && block
                     .split_once("};")
-                    .is_some_and(|(_, rest)| rest.trim_start().starts_with("name = Debug;"))
+                    .is_some_and(|(_, rest)| rest.trim_start().starts_with(&config))
         })
         .and_then(|block| block.split_once("};"))
         .map_or("", |(settings, _)| settings)
@@ -1893,4 +1899,248 @@ fn force_linker_source_compiles_with_the_linker_language() {
         )
         .is_err()
     );
+}
+
+const CONFIGS: [&str; 4] = ["Debug", "Release", "MinSizeRel", "RelWithDebInfo"];
+
+/// CMake 4.5.1 writes `GCC_SYMBOLS_PRIVATE_EXTERN = NO` and
+/// `GCC_INLINES_ARE_PRIVATE_EXTERN = NO` for each native target in each
+/// configuration. The visibility properties add compile flags and do not
+/// change these two settings.
+#[test]
+fn every_native_target_writes_private_extern_defaults() {
+    let host = PureHost::default();
+    let out = Path::new("/out");
+    let mut model = model(Path::new("/src"), out);
+    host.seed_file(Path::new("/src/a.c"), b"")
+        .expect("seed source");
+    let mut products = Vec::new();
+    for (name, kind, property) in [
+        ("exe", TargetKind::Executable, None),
+        ("app", TargetKind::Executable, Some("MACOSX_BUNDLE")),
+        ("st", TargetKind::StaticLibrary, None),
+        ("sh", TargetKind::SharedLibrary, None),
+        ("mo", TargetKind::ModuleLibrary, None),
+        ("ob", TargetKind::ObjectLibrary, None),
+        ("fw", TargetKind::SharedLibrary, Some("FRAMEWORK")),
+        ("bun", TargetKind::ModuleLibrary, Some("BUNDLE")),
+    ] {
+        let id = add(&mut model, name, kind, Some("a.c"));
+        if let Some(property) = property {
+            prop(&mut model, id, property, "ON");
+        }
+        products.push(name.to_owned());
+    }
+    for preset in ["hidden", "default", "protected", "internal"] {
+        let name = format!("vis_{preset}");
+        let id = add(&mut model, &name, TargetKind::SharedLibrary, Some("a.c"));
+        prop(&mut model, id, "C_VISIBILITY_PRESET", preset);
+        prop(&mut model, id, "CXX_VISIBILITY_PRESET", preset);
+        prop(&mut model, id, "VISIBILITY_INLINES_HIDDEN", "ON");
+        products.push(name);
+    }
+    generate(&resolved(&model, &host), &model, &host, out).expect("generate");
+    let pbx = read(&host, &out.join("Demo.xcodeproj/project.pbxproj"));
+    for product in &products {
+        for config in CONFIGS {
+            let settings = config_settings(&pbx, product, config);
+            for key in [
+                "GCC_SYMBOLS_PRIVATE_EXTERN",
+                "GCC_INLINES_ARE_PRIVATE_EXTERN",
+            ] {
+                assert_eq!(setting(settings, key), "NO;", "{product} {config} {key}");
+            }
+        }
+    }
+}
+
+/// A target name, its product name, its properties, and the expected
+/// current and compatibility versions.
+type VersionCase = (
+    &'static str,
+    &'static str,
+    &'static [(&'static str, &'static str)],
+    &'static str,
+    &'static str,
+);
+
+/// CMake 4.5.1 writes both Mach-O versions for each shared library and
+/// framework, as `<major>.<minor>.<patch>` or as an empty string. The current
+/// version comes from `MACHO_CURRENT_VERSION`, else `VERSION`. The
+/// compatibility version comes from `MACHO_COMPATIBILITY_VERSION`, else
+/// `SOVERSION`. A set but empty `MACHO_*` property gives an empty version.
+#[test]
+fn shared_library_versions_follow_macho_properties() {
+    let host = PureHost::default();
+    let out = Path::new("/out");
+    let mut model = model(Path::new("/src"), out);
+    host.seed_file(Path::new("/src/a.c"), b"")
+        .expect("seed source");
+    let cases: [VersionCase; 9] = [
+        ("none", "none", &[], "\"\";", "\"\";"),
+        ("ver", "ver.1.2", &[("VERSION", "1.2")], "1.2.0;", "\"\";"),
+        ("so", "so.4", &[("SOVERSION", "4")], "\"\";", "4.0.0;"),
+        (
+            "both",
+            "both.1.2.3",
+            &[("VERSION", "1.2.3"), ("SOVERSION", "4.1")],
+            "1.2.3;",
+            "4.1.0;",
+        ),
+        (
+            "macho",
+            "macho.1.2.3",
+            &[
+                ("VERSION", "1.2.3"),
+                ("SOVERSION", "4"),
+                ("MACHO_CURRENT_VERSION", "6.1"),
+                ("MACHO_COMPATIBILITY_VERSION", "5"),
+            ],
+            "6.1.0;",
+            "5.0.0;",
+        ),
+        (
+            "empty",
+            "empty.1.2.3",
+            &[
+                ("VERSION", "1.2.3"),
+                ("SOVERSION", "4"),
+                ("MACHO_CURRENT_VERSION", ""),
+                ("MACHO_COMPATIBILITY_VERSION", ""),
+            ],
+            "\"\";",
+            "\"\";",
+        ),
+        (
+            "parse",
+            "parse",
+            &[
+                ("MACHO_CURRENT_VERSION", "00010.002x"),
+                ("MACHO_COMPATIBILITY_VERSION", "0.0"),
+            ],
+            "10.2.0;",
+            "\"\";",
+        ),
+        (
+            "signed",
+            "signed",
+            &[
+                ("MACHO_CURRENT_VERSION", " 1.-2"),
+                ("MACHO_COMPATIBILITY_VERSION", "2147483648"),
+            ],
+            "\"1.-2.0\";",
+            "\"-2147483648.0.0\";",
+        ),
+        (
+            "fw",
+            "fw",
+            &[
+                ("FRAMEWORK", "ON"),
+                ("VERSION", "1.2.3"),
+                ("SOVERSION", "4"),
+            ],
+            "1.2.3;",
+            "4.0.0;",
+        ),
+    ];
+    for (name, _, properties, _, _) in cases {
+        let id = add(&mut model, name, TargetKind::SharedLibrary, Some("a.c"));
+        for (key, value) in properties {
+            prop(&mut model, id, key, value);
+        }
+    }
+    for (name, kind) in [
+        ("mo", TargetKind::ModuleLibrary),
+        ("st", TargetKind::StaticLibrary),
+    ] {
+        let id = add(&mut model, name, kind, Some("a.c"));
+        prop(&mut model, id, "VERSION", "1.2.3");
+        prop(&mut model, id, "MACHO_CURRENT_VERSION", "6.1");
+    }
+    generate(&resolved(&model, &host), &model, &host, out).expect("generate");
+    let pbx = read(&host, &out.join("Demo.xcodeproj/project.pbxproj"));
+    for (name, product, _, current, compatibility) in cases {
+        let settings = debug_settings(&pbx, product);
+        assert_eq!(
+            setting(settings, "DYLIB_CURRENT_VERSION"),
+            current,
+            "{name}: {settings}"
+        );
+        assert_eq!(
+            setting(settings, "DYLIB_COMPATIBILITY_VERSION"),
+            compatibility,
+            "{name}: {settings}"
+        );
+    }
+    for product in ["mo", "st"] {
+        let settings = debug_settings(&pbx, product);
+        assert!(!settings.contains("DYLIB_CURRENT_VERSION"), "{settings}");
+        assert!(
+            !settings.contains("DYLIB_COMPATIBILITY_VERSION"),
+            "{settings}"
+        );
+    }
+}
+
+/// CMake 4.5.1 writes `CODE_SIGNING_ALLOWED` only from the
+/// `XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED` property, for each target type.
+#[test]
+fn code_signing_allowed_comes_only_from_the_attribute() {
+    let host = PureHost::default();
+    let out = Path::new("/out");
+    let mut model = model(Path::new("/src"), out);
+    host.seed_file(Path::new("/src/a.c"), b"")
+        .expect("seed source");
+    let targets = [
+        ("exe", TargetKind::Executable, None),
+        ("app", TargetKind::Executable, Some("MACOSX_BUNDLE")),
+        ("sh", TargetKind::SharedLibrary, None),
+        ("fw", TargetKind::SharedLibrary, Some("FRAMEWORK")),
+        ("sfw", TargetKind::StaticLibrary, Some("FRAMEWORK")),
+        ("bun", TargetKind::ModuleLibrary, Some("BUNDLE")),
+    ];
+    let attributes = [
+        ("", None),
+        (
+            "_yes",
+            Some(("XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED", "YES")),
+        ),
+        ("_no", Some(("XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED", "NO"))),
+        (
+            "_dbg",
+            Some(("XCODE_ATTRIBUTE_CODE_SIGNING_ALLOWED[variant=Debug]", "YES")),
+        ),
+    ];
+    for (base, kind, property) in targets {
+        for (suffix, attribute) in attributes {
+            let id = add(&mut model, &format!("{base}{suffix}"), kind, Some("a.c"));
+            if let Some(property) = property {
+                prop(&mut model, id, property, "ON");
+            }
+            if let Some((key, value)) = attribute {
+                prop(&mut model, id, key, value);
+            }
+        }
+    }
+    generate(&resolved(&model, &host), &model, &host, out).expect("generate");
+    let pbx = read(&host, &out.join("Demo.xcodeproj/project.pbxproj"));
+    for (base, _, _) in targets {
+        for config in CONFIGS {
+            for (suffix, expected) in [
+                ("", ""),
+                ("_yes", "YES;"),
+                ("_no", "NO;"),
+                ("_dbg", if config == "Debug" { "YES;" } else { "" }),
+            ] {
+                let product = format!("{base}{suffix}");
+                let settings = config_settings(&pbx, &product, config);
+                assert!(!settings.is_empty(), "{product} {config}");
+                assert_eq!(
+                    setting(settings, "CODE_SIGNING_ALLOWED"),
+                    expected,
+                    "{product} {config}"
+                );
+            }
+        }
+    }
 }
