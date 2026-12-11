@@ -25,3 +25,4 @@ __pycache__/
 
 # Local-only agent rules for one workstation (see AGENTS.md)
 /AGENTS.local.md
+/CLAUDE.local.md

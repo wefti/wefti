@@ -2,7 +2,7 @@
 
 Wefti is a Rust replacement for CMake 4.5.1. One binary supplies `cmake`, `ctest`, `cpack`, and `ccmake`, and adds native `wefti` commands. Wefti must behave like the CMake 4.5.1 binary, which this repository calls the oracle. When the two tools give different results, Wefti has the bug. The only exceptions are an oracle crash and an oracle result that changes from run to run.
 
-If `AGENTS.local.md` exists in the repository root, read it before you start. It holds machine limits and workflow rules for one workstation, and it is not in Git.
+If `AGENTS.local.md` exists in the repository root, read it before you start. `CLAUDE.md` imports this file and `AGENTS.local.md` for Claude Code. Put personal Claude Code rules in `CLAUDE.local.md`, which is not in Git. It holds machine limits and workflow rules for one workstation, and it is not in Git.
 
 [`CONTRIBUTING.md`](CONTRIBUTING.md) is the full contributor guide. This file is the short version for coding agents.
 
@@ -51,7 +51,7 @@ The harness and the probe commands run the staged binary in `target/stage`, not 
 
 | Task | Command |
 | --- | --- |
-| Build `wefti` and stage it with the modules in `target/stage` | `scripts/stage.sh` |
+| Build `wefti` and `wefti-verify` and stage them with the modules in `target/stage` | `scripts/stage.sh` |
 | Run the tests of one crate | `cargo test -p wefti-commands` |
 | Run one test | `cargo test -p wefti-commands search_replace_and_join` |
 | Run one recorded suite against the oracle | `cargo run --bin wefti-harness -- --suite string_math` |
@@ -114,6 +114,7 @@ A small number of files carry an explicit `#[allow(...)]` for one of these lints
 
 ## Rules that need your judgment
 
+- **Keep the holdout sealed.** Do not read a sealed holdout manifest, ledger, or per-repository result. This includes the `split = "holdout"` entries of `conformance/corpus/unseen.toml`, a private holdout manifest, and the output of `tools/corpus/unseen_eval.py --show-holdout-details`. Use only the aggregate holdout counts, and debug with the `dev` split.
 - **Wefti does not run upstream `cmake`.** No gate checks process execution, so you must keep this rule. The only code that runs the oracle is `wefti-harness`, its `wefti-verify` binary (which `wefti verify` starts), and `tools/`.
 - **Apply the limits.** Use the fields of `wefti_base::Limits` for recursion depth, value size, file reads, and regex steps. Check the time budget in evaluator loops.
 - **Use absolute paths.** Give `Host` filesystem operations an absolute path. Do not read or change the process working directory. Use `Host::initial_cwd()` for the start directory, and set `RunRequest::cwd` for a child process.
@@ -131,7 +132,7 @@ A small number of files carry an explicit `#[allow(...)]` for one of these lints
 - **Add a dependency.** Follow [the steps in `CONTRIBUTING.md`](CONTRIBUTING.md#add-a-dependency): licence check, `docs/PRIOR_ART.md`, a decision record, and regenerated notices.
 - **Change a shared contract** in `wefti-base`, `wefti-diag`, `wefti-syntax`, `wefti-host`, or `wefti-model`. Add a decision record to [`docs/ADR.md`](docs/ADR.md).
 - **Change the package manifests.** Do not edit `packaging/homebrew`, `packaging/scoop`, or `packaging/winget` by hand. Run `scripts/generate-manifests.py --version <version> --checksums <file>`, where `<file>` is the `SHA256SUMS.txt` of the release.
-- **Change the playground engine.** Install Node.js, and run `rustup target add wasm32-wasip1`. Then run `scripts/build-wasm.sh` and commit the new `site/wasm/wefti_wasm.wasm`. Tests read the committed file.
+- **Change the playground engine.** Install Node.js, and run `rustup target add wasm32-wasip1`. Put the Binaryen `wasm-opt` program on `PATH` or in `env/oracle/binaryen/bin`. Then run `scripts/build-wasm.sh` and commit the new `site/wasm/wefti_wasm.wasm`. Tests read the committed file.
 
 ## Write documents
 
