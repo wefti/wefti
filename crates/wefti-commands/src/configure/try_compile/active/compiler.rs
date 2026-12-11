@@ -1137,6 +1137,14 @@ impl CompilerEvidence {
                 return None;
             }
         } else {
+            if self.toolchain.family == Family::Gnu
+                && !closure
+                    .files
+                    .iter()
+                    .all(|file| link::flat_search_input(self.host.as_ref(), file))
+            {
+                return None;
+            }
             closure
                 .searches
                 .retain(|search| !self.in_sealed_root(&search.root));
@@ -2194,6 +2202,66 @@ mod tests {
                     "{excluded}"
                 );
             }
+            Ok(())
+        }
+
+        #[test]
+        fn gnu_searches_follow_header_links_and_check_library_names() -> TestResult {
+            let mut probe = Probe::new(None)?;
+            let host = probe.host.as_ref();
+            let toolchain = Arc::get_mut(&mut probe.evidence.toolchain).unwrap();
+            toolchain.family = Family::Gnu;
+            toolchain.sdk = None;
+            toolchain.sealed.clear();
+            let root = Path::new("/usr/include");
+            host.create_dir_all(root)?;
+            host.seed_file(Path::new("/sdk/pkg/a.h"), b"")?;
+            host.symlink(Path::new("/sdk/pkg"), &root.join("pkg"))?;
+            host.seed_file(Path::new("/usr/lib/sub/unused"), b"")?;
+            host.symlink(Path::new("usr/lib"), Path::new("/lib"))?;
+            let scratch = Path::new(SCRATCH);
+            let header = probe
+                .evidence
+                .coverage(root, scratch, true)
+                .unwrap()
+                .unwrap();
+            let library = probe
+                .evidence
+                .coverage(Path::new("/lib"), scratch, false)
+                .unwrap()
+                .unwrap();
+            assert!(matches!(
+                header,
+                InputStamp::TreeListing {
+                    policy: TreePolicy::Sdk,
+                    ..
+                }
+            ));
+            assert!(matches!(
+                library,
+                InputStamp::TreeListing {
+                    policy: TreePolicy::Flat,
+                    ..
+                }
+            ));
+            let verify = |stamp| TraceMemo::default().verify(host, std::slice::from_ref(stamp));
+            assert_eq!(verify(&header), VerifyOutcome::Hit);
+            assert_eq!(verify(&library), VerifyOutcome::Hit);
+            host.seed_file(Path::new("/sdk/pkg/new.h"), b"")?;
+            host.seed_file(Path::new("/usr/lib/libnew.so"), b"")?;
+            assert_ne!(verify(&header), VerifyOutcome::Hit);
+            assert_ne!(verify(&library), VerifyOutcome::Hit);
+            assert!(
+                probe
+                    .evidence
+                    .classify(&Probe::plain_request(&[
+                        "-l:sub/other.a",
+                        "-o",
+                        "app",
+                        "probe.o"
+                    ]))
+                    .is_none()
+            );
             Ok(())
         }
 

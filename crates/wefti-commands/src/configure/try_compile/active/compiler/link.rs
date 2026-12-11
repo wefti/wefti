@@ -2,6 +2,72 @@
 
 use super::*;
 
+/// GNU ld can read a linker script in place of a library. A one-level
+/// search stamp cannot verify a script that searches a subdirectory.
+pub(super) fn flat_search_input(host: &dyn Host, file: &Path) -> bool {
+    let Ok(prefix) = host.read(
+        file,
+        ReadRange::Slice {
+            offset: 0,
+            len: Some(8),
+        },
+    ) else {
+        return false;
+    };
+    if prefix.starts_with(b"\x7fELF") || prefix.starts_with(b"!<arch>\n") {
+        return true;
+    }
+    let Ok(text) = host.read(file, ReadRange::All { limit: 64 * 1024 }) else {
+        return false;
+    };
+    simple_linker_script(&text)
+}
+
+fn simple_linker_script(mut input: &[u8]) -> bool {
+    let mut group = false;
+    while !input.is_empty() {
+        if let Some(comment) = input.strip_prefix(b"/*") {
+            let Some(end) = comment.windows(2).position(|pair| pair == b"*/") else {
+                return false;
+            };
+            input = comment.get(end + 2..).unwrap_or_default();
+            continue;
+        }
+        let end = input
+            .iter()
+            .position(|b| b.is_ascii_whitespace() || b"(),;".contains(b))
+            .unwrap_or(input.len());
+        let (word, rest) = input.split_at(end);
+        input = rest.get(1..).unwrap_or_default();
+        match word {
+            b"INPUT" | b"GROUP" => group = true,
+            b"" | b"OUTPUT_FORMAT" | b"AS_NEEDED" => {}
+            name if name.starts_with(b"elf") && flags::library_name(name) => {}
+            path if path.starts_with(b"/")
+                && path
+                    .iter()
+                    .all(|b| b.is_ascii_alphanumeric() || b"/_+.-".contains(b)) => {}
+            _ => return false,
+        }
+    }
+    group
+}
+
+#[cfg(test)]
+#[test]
+fn a_gnu_library_script_must_not_add_a_search_path() {
+    assert!(simple_linker_script(b"/* GNU ld script */\nOUTPUT_FORMAT(elf64-x86-64)\nGROUP ( /lib/libc.so.6 AS_NEEDED ( /lib64/ld.so ) )"));
+    for input in [
+        "INPUT(sub/library.a)",
+        "GROUP(-l:sub/library.a)",
+        "SEARCH_DIR(/other) GROUP(/lib/libx.a)",
+        "INCLUDE /tmp/script",
+        "GROUP(/lib/libx.a) /*",
+    ] {
+        assert!(!simple_linker_script(input.as_bytes()), "{input}");
+    }
+}
+
 pub(super) fn link_dependencies(bytes: &[u8], cwd: &Path) -> Option<DependencyClosure> {
     let bytes = bytes.strip_suffix(&[0])?;
     let mut files = BTreeSet::new();

@@ -201,6 +201,31 @@ impl CompilerEvidence {
                     digest: self.memo.sdk_digest(self.host.as_ref(), directory).ok()?,
                 }
             }
+            Ok(_) if self.toolchain.family == Family::Gnu && !scratch.starts_with(directory) => {
+                if compile {
+                    self.ordinary_coverage(directory, scratch).or_else(|| {
+                        // System headers can include a directory link. Keep the
+                        // directory graph and the checks on each header.
+                        Some(InputStamp::TreeListing {
+                            path: directory.to_owned(),
+                            policy: TreePolicy::Sdk,
+                            digest: self.memo.sdk_digest(self.host.as_ref(), directory).ok()?,
+                        })
+                    })?
+                } else {
+                    // The flag parser admits only bare library names. Also
+                    // check linker scripts before accepting the result.
+                    InputStamp::TreeListing {
+                        path: directory.to_owned(),
+                        policy: TreePolicy::Flat,
+                        digest: wefti_store::flat_tree_listing_digest(
+                            self.host.as_ref(),
+                            directory,
+                        )
+                        .ok()?,
+                    }
+                }
+            }
             Ok(_) => self.ordinary_coverage(directory, scratch)?,
             Err(error)
                 if error.kind == ErrorKind::NotFound
@@ -320,9 +345,11 @@ impl CompilerEvidence {
         let Some(parent) = file.parent() else {
             return false;
         };
-        // A link stamp covers no file below the link.
+        // Link targets and library names do not cover header searches.
         let roots = trace.iter().filter_map(|stamp| match stamp {
-            InputStamp::TreeListing { path, policy, .. } if *policy != TreePolicy::RootLink => {
+            InputStamp::TreeListing { path, policy, .. }
+                if !matches!(policy, TreePolicy::RootLink | TreePolicy::Flat) =>
+            {
                 Some((path, policy))
             }
             _ => None,
