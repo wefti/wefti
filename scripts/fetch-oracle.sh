@@ -99,7 +99,7 @@ fetch_archive() {
   download "$name$extension" "$hash"
   if [[ ! -d "$oracle/$name" ]]; then
     if [[ "$extension" == .zip ]]; then
-      unzip -q "$oracle/$name$extension" -d "$work"
+      python -m zipfile -e "$oracle/$name$extension" "$work"
     else
       tar -xzf "$oracle/$name$extension" -C "$work"
     fi
