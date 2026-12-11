@@ -46,7 +46,9 @@ TRIGGERS = {
     "cpath-add": '#include <wefti_probe_cpath_add.h>\n',
     "has-include": ('#if !__has_include(<wefti_probe_optional.h>)\n'
                     'int wefti_probe_header_required = ;\n#endif\n'),
-    "header-shadow": ('#include <limits.h>\n#ifndef WEFTI_PROBE_SHADOW\n'
+    # Shadow a standard compiler header. Some C libraries pull a macro-based
+    # _Pragma into limits.h, which correctly prevents reuse of that probe.
+    "header-shadow": ('#include <stdbool.h>\n#ifndef WEFTI_PROBE_SHADOW\n'
                       'int wefti_probe_shadow_required = ;\n#endif\n'),
     "lang": "#ifndef WEFTI_PROBE_POSIX\nint wefti_probe_posix_required = ;\n#endif\n",
     "compiler": "#ifndef WEFTI_PROBE_SWAP\nint wefti_probe_wrapper_change_required = ;\n#endif\n",
@@ -290,7 +292,7 @@ PROBE_HEADERS = {
     "transitive": ("include/existing/wefti_probe_inner.h", "#define WEFTI_PROBE_HEADER 1\n"),
     "cpath-add": ("empty/wefti_probe_cpath_add.h", "#define WEFTI_PROBE_HEADER 1\n"),
     "has-include": ("include/wefti_probe_optional.h", "#define WEFTI_PROBE_HEADER 1\n"),
-    "header-shadow": ("include/limits.h", "#define WEFTI_PROBE_SHADOW 1\n"),
+    "header-shadow": ("include/stdbool.h", "#define WEFTI_PROBE_SHADOW 1\n"),
 }
 
 
