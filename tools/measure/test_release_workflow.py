@@ -138,6 +138,17 @@ class ReleaseWorkflowTests(unittest.TestCase):
             (dist / f"{name}.sha256").unlink()
         return dist
 
+    def test_wheel_check_runs_before_upload_and_uses_the_local_packages(self) -> None:
+        job = self.jobs["build-wheels"]
+        repack, _ = find_step(job, "Repack the verified archives into wheels")
+        check, step = find_step(job, "Install and test the Linux wheels without a package index")
+        self.assertLess(repack, check)
+        for index, _ in find_action_steps(job, "actions/upload-artifact@"):
+            self.assertLess(check, index)
+        for part in ("--no-index", "--find-links=wheels-wefti ", "--find-links=wheels-wefti-cmake",
+                     '"$bin/cmake" -S', '"$bin/ctest" --test-dir', "--no-tests=error"):
+            self.assertIn(part, step["run"])
+
     def test_prepare_release_and_pypi_inputs_stay_intact(self) -> None:
         prepare = self.jobs["prepare-release"]
         self.assertEqual(

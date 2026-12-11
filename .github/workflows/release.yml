@@ -313,6 +313,27 @@ jobs:
             printf 'Expected six wheels for each project. Found %s and %s.\n' "${#engine[@]}" "${#shim[@]}" >&2
             exit 1
           fi
+      - name: Install and test the Linux wheels without a package index
+        shell: bash
+        run: |
+          root="$(mktemp -d)"
+          python3 -m venv "$root/env"
+          bin="$root/env/bin"
+          "$bin/python" -m pip install --no-index --no-cache-dir --pre \
+            --find-links=wheels-wefti --find-links=wheels-wefti-cmake wefti-cmake
+          "$bin/python" -m pip check
+          for tool in wefti cmake ctest cpack ccmake; do
+            "$bin/$tool" --version | grep -i wefti
+          done
+          cat > "$root/CMakeLists.txt" <<'CMAKE'
+          cmake_minimum_required(VERSION 3.25)
+          project(WheelCheck NONE)
+          include(CMakePrintHelpers)
+          enable_testing()
+          add_test(NAME launcher COMMAND "${CMAKE_COMMAND}" -E true)
+          CMAKE
+          "$bin/cmake" -S "$root" -B "$root/build"
+          "$bin/ctest" --test-dir "$root/build" --no-tests=error --output-on-failure
       - uses: actions/upload-artifact@v6
         with:
           name: wheels-wefti
