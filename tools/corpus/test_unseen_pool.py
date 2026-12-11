@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Tests for the windowed GitHub pool harvest."""
 
 from contextlib import redirect_stdout
 from datetime import date
@@ -41,9 +40,8 @@ def node(name, stars=60, pushed="2026-06-15", language="C++", **overrides):
 
 
 class FakeSearch:
-    """Answer search queries from a node list, two nodes per page."""
-
     QUERY = re.compile(r"language:(\S+) stars:(\S+) pushed:(\S+)\.\.(\S+) ")
+    PAGE_SIZE = 2
 
     def __init__(self, nodes):
         self.nodes, self.queries = nodes, []
@@ -57,12 +55,12 @@ class FakeSearch:
                    and int(low) <= item["stargazerCount"] <= int(high or 10**9)
                    and start <= item["pushedAt"][:10] <= end]
         offset = int(cursor or 0)
-        return {"repositoryCount": len(matched), "nodes": matched[offset:offset + 2],
-                "pageInfo": {"hasNextPage": offset + 2 < len(matched), "endCursor": str(offset + 2)}}
+        end = offset + self.PAGE_SIZE
+        return {"repositoryCount": len(matched), "nodes": matched[offset:end],
+                "pageInfo": {"hasNextPage": end < len(matched), "endCursor": str(end)}}
 
 
 def build(nodes, upstreams=frozenset(), extra=()):
-    # Pin the citations: the tracked files, this one included, change over time.
     with mock.patch.object(unseen_pool, "cited_repositories", return_value={"madler/zlib"}):
         return unseen_pool.build_pool(SINCE, UNTIL, upstreams, extra, fetch=FakeSearch(nodes))
 
@@ -95,8 +93,9 @@ class HarvestTest(unittest.TestCase):
             pool = build(nodes)
         self.assertEqual([entry["name"] for entry in pool["entries"]], [f"org/repo{index}" for index in range(7)])
         self.assertEqual(pool["truncated_windows"], 0)
-        # 2 languages x 6 bands x 2 months, and each split adds two windows.
-        self.assertGreater(pool["windows"], 24)
+        unsplit = (len(unseen_pool.LANGUAGES) * len(unseen_pool.STAR_BANDS)
+                   * len(unseen_pool.month_windows(SINCE, UNTIL)))
+        self.assertGreater(pool["windows"], unsplit)
 
     def test_a_window_that_cannot_be_split_counts_as_truncated(self):
         nodes = [node(f"org/same{index}", stars=70) for index in range(5)]
@@ -124,7 +123,6 @@ class HarvestTest(unittest.TestCase):
             node("org/few", stars=49), node("org/symlink", defaultBranchRef=target),
             node("org/nolists", defaultBranchRef={"name": "main", "target": {"oid": "a" * 40, "file": None}}),
         ]
-        # The fake search ignores the fork and date qualifiers, so the entry filter must act.
         pool = build([*rejected, node("org/kept")])
         self.assertEqual([entry["name"] for entry in pool["entries"]], ["org/kept"])
 
@@ -139,7 +137,6 @@ class HarvestTest(unittest.TestCase):
         for filename in unseen_pool.EXCLUSION_MANIFESTS:
             with (unseen_pool.CORPUS / filename).open("rb") as file:
                 projects = tomllib.load(file)["project"]
-            # Count misses instead of naming them: the holdout names stay sealed.
             missing = sum(project["name"].lower() not in names | repos for project in projects)
             with self.subTest(manifest=filename):
                 self.assertGreater(len(projects), 0)

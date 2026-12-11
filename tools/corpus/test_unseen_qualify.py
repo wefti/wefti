@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Tests for the stratified oracle qualification of holdout v2."""
 
 from __future__ import annotations
 
@@ -87,7 +86,6 @@ class QualifyPoolTest(unittest.TestCase):
         return {key: paths[key].read_bytes() for key in ("dev-out", "holdout-out", "commitment-out")}
 
     def _expected(self) -> dict:
-        """Compute each stratum's admissions and attempts from the pool, without unseen_qualify."""
         pool_sha256 = sha256(self.pool.read_bytes()).hexdigest()
         expected = {}
         for c, category in enumerate(CATEGORIES):
@@ -233,8 +231,6 @@ class QualifyPoolTest(unittest.TestCase):
 
 @unittest.skipIf(os.name == "nt", "The fake tools need POSIX executable scripts.")
 class QualifyOracleTest(unittest.TestCase):
-    """Run qualify() on a real Git checkout with a fake oracle."""
-
     def setUp(self) -> None:
         temporary = tempfile.TemporaryDirectory()
         self.addCleanup(temporary.cleanup)

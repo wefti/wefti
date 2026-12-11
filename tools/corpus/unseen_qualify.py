@@ -59,7 +59,6 @@ CLONE_TIMEOUT = 240
 SUBMODULE_CLONE_TIMEOUT = 600
 DRY_RUN = ["ninja", "-C", "build", "-n", "-v"]
 ADMITTED = "admitted"
-# The ledger fields of a candidate before qualification. They never name the repository.
 BLANK_RECORD = {"outcome": None, "oracle_seconds": None, "source_mib": None, "submodules": False,
                 "policy_minimum": False}
 
@@ -225,7 +224,6 @@ def run_waves(groups, known, ledger, attempt, jobs):
         print(f"Wave {wave_number}: qualify {len(wave)} candidates.", flush=True)
         with ThreadPoolExecutor(max_workers=jobs) as pool, ledger.open("a", encoding="utf-8") as stream:
             futures = {pool.submit(attempt, groups[stratum][rank]): (stratum, rank) for stratum, rank in wave}
-            # Only this thread writes the ledger.
             for future in as_completed(futures):
                 stratum, rank = futures[future]
                 record = {"stratum": stratum_key(stratum), "rank": rank, **future.result()}

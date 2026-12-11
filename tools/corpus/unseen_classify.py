@@ -32,7 +32,6 @@ TIE_ORDER = (NETWORK, MEDIA, DATA, SYSTEMS, CORE, MULTI)
 TOPIC_WEIGHT, NAME_WEIGHT, DESCRIPTION_WEIGHT = 3, 2, 1
 LANGUAGE_WEIGHT = 4
 FOREIGN_SHARE = 0.25
-# Build, documentation, shader, and parser-generator languages of a C or C++ project.
 NATIVE_LANGUAGES = frozenset({
     "Assembly", "Batchfile", "C", "C++", "CMake", "CSS", "Cuda", "Dockerfile", "GLSL", "HLSL",
     "HTML", "Lex", "Linker Script", "M4", "Makefile", "Meson", "Metal", "Objective-C",

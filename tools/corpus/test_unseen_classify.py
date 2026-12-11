@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Tests for the frozen category classifier of the unseen corpus."""
 
 import json
 from pathlib import Path
@@ -60,7 +59,6 @@ class ClassifyTest(unittest.TestCase):
         self.assertEqual(classify(entry(description="Fast Image Processing in C++")), MEDIA)
 
     def test_topic_outweighs_description_words(self):
-        # The description gives NETWORK 2 points. The topic gives DATA 3 points.
         item = entry(topics=("database",), description="An HTTP server.")
         self.assertEqual(classify(item), DATA)
 
@@ -76,11 +74,9 @@ class ClassifyTest(unittest.TestCase):
     def test_foreign_language_share_adds_the_multi_language_weight(self):
         python = {"C++": 0.7, "Python": 0.3}
         self.assertEqual(classify(entry(languages=python)), MULTI)
-        # Build, documentation, and shader languages are part of a C or C++ project.
         native = {"C": 0.4, "CMake": 0.2, "HTML": 0.2, "Shell": 0.1, "GLSL": 0.1}
         self.assertEqual(classify(entry(languages=native)), UNCLASSIFIED)
         self.assertEqual(classify(entry(languages={"C++": 0.76, "Python": 0.24})), UNCLASSIFIED)
-        # Two topics outweigh the language share.
         self.assertEqual(classify(entry(topics=("vulkan", "rendering"), languages=python)), MEDIA)
 
     def test_matching_ignores_case_and_missing_fields(self):
@@ -89,7 +85,6 @@ class ClassifyTest(unittest.TestCase):
                                    "languages": None}), UNCLASSIFIED)
 
     def test_table_digest_is_frozen(self):
-        # A table change changes the digest that the public commitment records.
         self.assertEqual(CLASSIFIER_SHA256,
                          "9157090989d860a82c2e6aa3d2eb250b34a1ae64961d378d9c6f475b392bf82e")
 

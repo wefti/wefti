@@ -1,6 +1,5 @@
 #!/usr/bin/env python3
 # SPDX-License-Identifier: MIT OR Apache-2.0
-"""Tests for the vcpkg upstream extractor."""
 
 from contextlib import redirect_stdout
 from hashlib import sha256

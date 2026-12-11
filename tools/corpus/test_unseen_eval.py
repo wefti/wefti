@@ -713,7 +713,6 @@ class UnseenEvalSchema2Test(unittest.TestCase):
             [{"levels": both, "category": core}] * 8
             + [{"levels": {"L1": "fail"}, "category": core, "failure_category": "configure"}]
             + [{"levels": {"L1": "pass", "L2": "fail"}, "category": core, "failure_category": "generator"}]
-            # An oracle failure at L2 makes the project ineligible.
             + [{"levels": {"L1": "pass", "L2": "oracle-red"}, "category": core,
                 "failure_category": "oracle-red", "oracle_red_reason": "dry-run"}]
             + [{"levels": both, "category": media}] * 9
@@ -734,7 +733,6 @@ class UnseenEvalSchema2Test(unittest.TestCase):
                           "pool_sha256": "a" * 64})
         self.assertEqual(report["environment"], {**self.ENVIRONMENT, "matches_manifest": True})
         holdout = report["holdout"]
-        # 24 projects: 6 oracle failures, 3 L2 failures, and 15 passes.
         self.assertEqual(holdout["categories"],
                          [{"category": "Core C/C++ Libraries", "reposTotal": 18, "reposPassed": 15}])
         self.assertEqual((holdout["projects_total"], holdout["oracle_red_reasons"]), (24, {"other": 6}))
@@ -748,8 +746,8 @@ class UnseenEvalSchema2Test(unittest.TestCase):
         self.assertIn("requires --level L2", error.getvalue())
 
     def test_reports_pass_the_dashboard_parser_and_the_release_leak_check(self) -> None:
-        import build_dashboard_json as builder  # noqa: E402
-        import verify_release_receipts  # noqa: E402
+        import build_dashboard_json as builder
+        import verify_release_receipts
         self.assertEqual(set(unseen_eval.ORACLE_RED_REASONS), builder.HOLDOUT_ORACLE_RED_REASONS)
         self.assertEqual(unseen_eval.CATEGORIES, builder.HOLDOUT_CATEGORIES)
         report, _ = self._run("full", "--split", "holdout")

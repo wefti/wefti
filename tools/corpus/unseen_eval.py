@@ -56,24 +56,21 @@ DIAGNOSTIC_CATEGORIES = {
     "policy": r"\bCMP\d{4}\b",
 }
 PROTOCOL_V2 = "unseen-v2:L1+L2:Ninja"
-# The time limits per command, in seconds. The schema 2 protocol fixes its limit.
 TIMEOUT = 120
 TIMEOUT_V2 = 300
 SUITES_V2 = ("dev-v2", "holdout-v2")
 TIERS = ("50-199", "200-999", "1000+")
 POLICY_MINIMUM = "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
 SUBMODULES = ["git", "submodule", "update", "--quiet", "--init", "--recursive", "--depth", "1"]
-# Fixed public labels for an oracle failure in schema 2. The first match wins.
-ORACLE_RED_PATTERNS = {
-    "cmake-minimum-removed": r"Compatibility with CMake < 3\.5 has been removed",
-    "missing-compiler": r"No CMAKE_\w+_COMPILER could be found|compiler identification is unknown",
-    "missing-package": r"Could not find a package configuration file|Could NOT find",
-    "missing-source": r"does not contain a CMakeLists\.txt|is not an existing directory|Cannot find source file",
-    "configure-error": r"CMake Error",
-}
-ORACLE_RED_REASONS = (*ORACLE_RED_PATTERNS, "crash", "dry-run", "other")
-# A category row with fewer eligible repositories could identify a sealed repository.
-MIN_CATEGORY_REPOS = 10
+ORACLE_RED_PATTERNS = (
+    ("cmake-minimum-removed", r"Compatibility with CMake < 3\.5 has been removed"),
+    ("missing-compiler", r"No CMAKE_\w+_COMPILER could be found|compiler identification is unknown"),
+    ("missing-package", r"Could not find a package configuration file|Could NOT find"),
+    ("missing-source", r"does not contain a CMakeLists\.txt|is not an existing directory|Cannot find source file"),
+    ("configure-error", r"CMake Error"),
+)
+ORACLE_RED_REASONS = (*(label for label, _ in ORACLE_RED_PATTERNS), "crash", "dry-run", "other")
+MIN_PUBLIC_CATEGORY_REPOS = 10
 # Limits for the difference samples in project records.
 SAMPLE_ENTRIES = 12
 SAMPLE_NINJA_EDGES = 8
@@ -496,7 +493,7 @@ def oracle_red_reason(command, level):
         return "crash"
     if level == "L2":
         return "dry-run"
-    return next((label for label, pattern in ORACLE_RED_PATTERNS.items()
+    return next((label for label, pattern in ORACLE_RED_PATTERNS
                  if re.search(pattern, command["stderr"])), "other")
 
 
@@ -706,7 +703,6 @@ def check_v2_project(project):
             or not isinstance(project.get("submodules"), bool)
             or not isinstance(arguments, list) or any(argument != POLICY_MINIMUM for argument in arguments)
             or type(timeout) is not int or timeout <= 0):
-        # Do not name the project: it can be a sealed holdout entry.
         raise ValueError("A schema 2 project has an invalid category, tier, submodules, "
                          "configure_args, or clone_timeout value.")
 
@@ -763,7 +759,7 @@ def category_rows(results, rungs):
     for category in CATEGORIES:
         verdicts = Counter(verdict(result, rungs) for result in results if result.get("category") == category)
         eligible = verdicts["pass"] + verdicts["fail"]
-        if eligible >= MIN_CATEGORY_REPOS:
+        if eligible >= MIN_PUBLIC_CATEGORY_REPOS:
             rows.append({"category": category, "reposTotal": eligible, "reposPassed": verdicts["pass"]})
     return rows
 
@@ -867,7 +863,7 @@ def markdown(report):
             lines.extend(f"- {reason} ({count})" for reason, count in data["oracle_red_reasons"].items())
             if not data["oracle_red_reasons"]:
                 lines.append("None.")
-            lines.extend(("", f"### Categories with at least {MIN_CATEGORY_REPOS} eligible projects", "",
+            lines.extend(("", f"### Categories with at least {MIN_PUBLIC_CATEGORY_REPOS} eligible projects", "",
                           "| Category | Passed | Eligible | Pass rate |", "| --- | ---: | ---: | ---: |"))
             lines.extend(f'| {row["category"]} | {row["reposPassed"]} | {row["reposTotal"]} | '
                          f'{percent(row["reposPassed"] / row["reposTotal"])} |' for row in data["categories"])

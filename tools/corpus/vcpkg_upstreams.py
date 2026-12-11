@@ -51,14 +51,14 @@ def slug(owner, repository):
 def portfile_upstreams(port, text):
     """Return the GitHub slugs of one portfile and the count of REPO values with variables."""
     found, unresolved = set(), 0
-    for call in FROM_GITHUB.finditer(COMMENT.sub("", text)):
+    code = COMMENT.sub("", text)
+    for call in FROM_GITHUB.finditer(code):
         for value in REPO_ARGUMENT.findall(call[1]):
             value = value.replace("${PORT}", port)
             if "${" in value:
                 unresolved += 1
             elif value.count("/") == 1 and (name := slug(*value.split("/"))):
                 found.add(name)
-    # Comments keep their URLs: a URL in a comment still names an upstream.
     found.update(name for match in GITHUB_URL.finditer(text) if (name := slug(*match.groups())))
     return found, unresolved
 
