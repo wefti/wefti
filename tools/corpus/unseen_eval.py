@@ -56,6 +56,9 @@ DIAGNOSTIC_CATEGORIES = {
     "policy": r"\bCMP\d{4}\b",
 }
 PROTOCOL_V2 = "unseen-v2:L1+L2:Ninja"
+# The time limits per command, in seconds. The schema 2 protocol fixes its limit.
+TIMEOUT = 120
+TIMEOUT_V2 = 300
 SUITES_V2 = ("dev-v2", "holdout-v2")
 TIERS = ("50-199", "200-999", "1000+")
 POLICY_MINIMUM = "-DCMAKE_POLICY_VERSION_MINIMUM=3.5"
@@ -189,6 +192,12 @@ def capture_l1(build, source, tool_paths, configure, generator="Ninja"):
         except (KeyError, OSError, ValueError, StopIteration, RecursionError) as error:
             errors[name] = str(error) or "Required File API or Ninja data is missing."
     return artifacts, errors, normalize
+
+
+def git_environment():
+    """Return an environment in which Git reads no user configuration and asks for no password."""
+    return {**clean_environment(), "GIT_TERMINAL_PROMPT": "0",
+            "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
 
 
 def clone(project, source, timeout, env, log):
@@ -510,8 +519,7 @@ def evaluate(project, root, args, envs, tool_paths):
     levels, log = result["levels"], result["commands"]
     extra = project.get("configure_args", ())
     seed = root / "checkout"
-    clone_env = {**clean_environment(), "GIT_TERMINAL_PROMPT": "0",
-                 "GIT_CONFIG_GLOBAL": os.devnull, "GIT_CONFIG_SYSTEM": os.devnull}
+    clone_env = git_environment()
     if not clone(project, seed, project.get("clone_timeout", args.clone_timeout), clone_env, log["clone"]):
         last = log["clone"][-1]
         # Git messages are not CMake diagnostics.
@@ -886,7 +894,9 @@ def parse_args(argv=None):
     parser.add_argument("--generator", choices=GENERATORS, default="Ninja")
     parser.add_argument("--arch", help="Set the platform (-A) for a Visual Studio generator.")
     parser.add_argument("--config", default="Debug", help="Configuration for a multi-config generator.")
-    parser.add_argument("--timeout", type=int, default=120, help="Set the time limit per command in seconds.")
+    parser.add_argument("--timeout", type=int,
+                        help=f"Set the time limit per command in seconds. Default: {TIMEOUT}, or {TIMEOUT_V2} "
+                             "for a schema 2 manifest.")
     parser.add_argument("--clone-timeout", type=int,
                         help="Set the time limit per Git command. Default: max(--timeout, 240).")
     parser.add_argument("--out-json", type=Path, required=True)
@@ -897,8 +907,9 @@ def parse_args(argv=None):
     if not args.merge and (args.stage is None or args.oracle is None):
         parser.error("Specify --stage and --oracle, or --merge.")
     if args.clone_timeout is None:
-        args.clone_timeout = max(args.timeout, 240)
-    if min(args.timeout, args.clone_timeout) <= 0 or (args.limit is not None and args.limit <= 0):
+        args.clone_timeout = max(args.timeout or TIMEOUT, 240)
+    if ((args.timeout is not None and args.timeout <= 0) or args.clone_timeout <= 0
+            or (args.limit is not None and args.limit <= 0)):
         parser.error("Use positive values for --timeout, --clone-timeout, and --limit.")
     if args.arch and not args.generator.startswith("Visual Studio"):
         parser.error("Use --arch only with a Visual Studio generator.")
@@ -914,6 +925,9 @@ def evaluate_manifest(args, manifest):
     args.schema_version = manifest.schema_version
     if manifest.schema_version >= 2 and (args.level, args.generator) != ("L2", "Ninja"):
         raise ValueError(f"The {PROTOCOL_V2} protocol requires --level L2 and the Ninja generator.")
+    if manifest.schema_version >= 2 and args.timeout not in (None, TIMEOUT_V2):
+        raise ValueError(f"The {PROTOCOL_V2} protocol uses --timeout {TIMEOUT_V2}.")
+    args.timeout = args.timeout or (TIMEOUT_V2 if manifest.schema_version >= 2 else TIMEOUT)
     rows = {split: [] for split in ("dev", "holdout") if args.split in (split, "all")}
     projects = select_projects(args, manifest)
     if not projects:

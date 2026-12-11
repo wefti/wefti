@@ -167,6 +167,9 @@ if step == "configure":
     source, build = Path(args[1]), Path(args[3])
     write(source / "generated.txt", "in-source output")
     write(source / "CMakeLists.txt", "changed by configure")
+    if plan.get("policy_removed") and "-DCMAKE_POLICY_VERSION_MINIMUM=3.5" not in args:
+        sys.stderr.write("Compatibility with CMake < 3.5 has been removed from CMake.\n")
+        sys.exit(1)
     sys.stderr.write(plan.get("stderr", ""))
     if plan.get("configure_exit"):
         sys.exit(plan["configure_exit"])
@@ -246,6 +249,7 @@ class UnseenEvalEvaluateTest(unittest.TestCase):
         work = root / "work"
         work.mkdir()
         args = _options(*options)
+        args.timeout = args.timeout or unseen_eval.TIMEOUT
         args.schema_version = schema_version
         result = unseen_eval.evaluate(self.project, work, args, envs, tool_paths)
         calls = []
@@ -742,6 +746,25 @@ class UnseenEvalSchema2Test(unittest.TestCase):
         with redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit):
             self._main("l1", "--manifest", str(self.manifest), "--stage", "s", "--oracle", "o")
         self.assertIn("requires --level L2", error.getvalue())
+
+    def test_protocol_fixes_the_time_limit(self) -> None:
+        seen = []
+
+        def evaluate(project, root, args, envs, tool_paths):
+            seen.append(args.timeout)
+            return _fake_v2_evaluate(project, root, args, envs, tool_paths)
+
+        v1 = unseen_eval.Manifest([{"name": "dev-org/repo1", "split": "dev"}])
+        v2 = unseen_eval.load_manifest(self.manifest)
+        with mock.patch.object(unseen_eval, "setup_paths", return_value=([{}], [])), \
+                mock.patch.object(unseen_eval, "environment_fingerprint", return_value=dict(self.ENVIRONMENT)), \
+                mock.patch.object(unseen_eval, "evaluate", evaluate):
+            unseen_eval.evaluate_manifest(_options("--level", "L2", "--limit", "1"), v2)
+            unseen_eval.evaluate_manifest(_options(), v1)
+            with self.assertRaises(ValueError) as error:
+                unseen_eval.evaluate_manifest(_options("--level", "L2", "--timeout", "120"), v2)
+        self.assertEqual(seen, [unseen_eval.TIMEOUT_V2, unseen_eval.TIMEOUT])
+        self.assertIn(f"--timeout {unseen_eval.TIMEOUT_V2}", str(error.exception))
 
     def test_shard_reports_merge_into_the_unsharded_report(self) -> None:
         whole, _ = self._run("whole", "--split", "all")
