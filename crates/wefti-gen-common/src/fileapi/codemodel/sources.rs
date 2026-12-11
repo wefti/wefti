@@ -1577,26 +1577,18 @@ impl CompileData {
             .model
             .generator
             .is_some_and(GeneratorKind::is_make_or_ninja);
-        let escape_flag = |flag: &BString| {
-            flag.strip_prefix(b"SHELL:").map_or_else(
-                || {
-                    if xcode {
-                        wefti_resolve::lower::xcode_flag_escape(flag)
-                    } else if build_file {
-                        let mut escaped = BString::default();
-                        for &byte in wefti_resolve::lower::cmake_posix_quote(flag).iter() {
-                            if byte == b'$' {
-                                escaped.push(b'$');
-                            }
-                            escaped.push(byte);
-                        }
-                        escaped
-                    } else {
-                        wefti_resolve::lower::cmake_posix_quote(flag)
-                    }
-                },
-                BString::from,
-            )
+        // A `SHELL:` value is raw text, except in a source option group, where
+        // it is one quoted option.
+        let escape_flag = |flag: &BString, source_option: bool| match flag.strip_prefix(b"SHELL:") {
+            Some(quoted) if source_option && build_file => {
+                wefti_resolve::lower::double_dollars(quoted)
+            }
+            Some(raw) => BString::from(raw),
+            None if xcode => wefti_resolve::lower::xcode_flag_escape(flag),
+            None if build_file => {
+                wefti_resolve::lower::double_dollars(&wefti_resolve::lower::cmake_posix_quote(flag))
+            }
+            None => wefti_resolve::lower::cmake_posix_quote(flag),
         };
         let option_groups: BTreeMap<usize, usize> = group
             .source_option_groups
@@ -1619,12 +1611,15 @@ impl CompileData {
                     if offset > 0 {
                         combined.push(b' ');
                     }
-                    combined.extend_from_slice(&escape_flag(&item.value));
+                    combined.extend_from_slice(&escape_flag(&item.value, true));
                 }
                 flags.push(BT::new(combined, flag.backtrace.clone()));
                 index += len;
             } else {
-                flags.push(BT::new(escape_flag(&flag.value), flag.backtrace.clone()));
+                flags.push(BT::new(
+                    escape_flag(&flag.value, false),
+                    flag.backtrace.clone(),
+                ));
                 index += 1;
             }
         }

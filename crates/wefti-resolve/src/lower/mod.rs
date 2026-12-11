@@ -51,7 +51,7 @@ pub use artifacts::{
     source_language,
 };
 pub(crate) use artifacts::{object_dir, short_object_paths};
-pub use compile::{ImplicitIncludes, codemodel_compile_info};
+pub use compile::{ImplicitIncludes, codemodel_compile_info, double_dollars};
 pub(crate) use compile::{language_flags, msvc::debug_options as msvc_debug_options};
 pub(crate) use custom::{checked_command_outputs, command_outputs};
 pub use graph::lower;

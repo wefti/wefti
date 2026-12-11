@@ -979,19 +979,23 @@ impl FileApi<'_, '_> {
                     ),
                 ])
             });
+            // The Ninja generator writes the link options in the `LINK_FLAGS`
+            // binding, with each `$` as `$$`.
+            let ninja = self.generator().is_some_and(GeneratorKind::is_ninja);
             fragments.extend(
                 link.fragments
                     .iter()
                     .filter(|fragment| fragment.role == LinkFragmentRole::Flags)
                     .map(|fragment| {
                         let mut item = members([("role", Value::string("flags"))]);
+                        let mut text = fragment.text.clone();
+                        if ninja {
+                            text.value = wefti_resolve::lower::double_dollars(&text.value);
+                        }
                         if static_archive {
-                            item.insert(
-                                "fragment".into(),
-                                Value::string(fragment.text.value.clone()),
-                            );
+                            item.insert("fragment".into(), Value::string(text.value));
                         } else {
-                            graph.tagged_value(&mut item, "fragment", &fragment.text);
+                            graph.tagged_value(&mut item, "fragment", &text);
                         }
                         Object(item)
                     }),
@@ -1050,13 +1054,15 @@ impl FileApi<'_, '_> {
                         ("fragment", Value::string(text)),
                     ]));
                 }
-                let ninja = self.generator().is_some_and(GeneratorKind::is_ninja);
+                let build_file = self
+                    .generator()
+                    .is_some_and(GeneratorKind::is_make_or_ninja);
                 let runtime_paths = config_indices
                     .build_graph
                     .and_then(|graph| graph.link_runtime_paths.get(&link.output));
                 if let Some(rpath) = runtime_paths
                     .and_then(|paths| paths.rpath.as_deref())
-                    .map(|value| format_runtime_path_fragment(value, ninja))
+                    .map(|value| format_runtime_path_fragment(value, build_file))
                     .filter(|value| !value.is_empty())
                 {
                     fragments.push(object([
@@ -1108,7 +1114,7 @@ impl FileApi<'_, '_> {
                 let mut remaining = BString::default();
                 if let Some(rpath_link) = runtime_paths
                     .and_then(|paths| paths.rpath_link.as_deref())
-                    .map(|value| format_runtime_path_fragment(value, ninja))
+                    .map(|value| format_runtime_path_fragment(value, build_file))
                     .filter(|value| !value.is_empty())
                 {
                     remaining.extend_from_slice(&rpath_link);
@@ -1243,19 +1249,15 @@ fn file_name(path: &[u8]) -> &[u8] {
     path.rsplit(|&byte| byte == b'/').next().unwrap_or(path)
 }
 
-fn format_runtime_path_fragment(raw: &[u8], ninja: bool) -> wefti_base::BString {
+/// A runtime path fragment. The Makefile and Ninja generators write each `$`
+/// of the quoted paths as `$$`.
+fn format_runtime_path_fragment(raw: &[u8], build_file: bool) -> wefti_base::BString {
     let trimmed = raw.trim_ascii();
-    if !ninja || !trimmed.contains(&b'$') {
-        return trimmed.into();
+    if build_file {
+        wefti_resolve::lower::double_dollars(trimmed)
+    } else {
+        trimmed.into()
     }
-    let mut out = Vec::with_capacity(trimmed.len() + 4);
-    for &byte in trimmed {
-        if byte == b'$' {
-            out.push(b'$');
-        }
-        out.push(byte);
-    }
-    out.into()
 }
 
 impl FileApi<'_, '_> {
