@@ -384,7 +384,10 @@ fn cmd_include(cx: &mut Cx<'_>, args: &[ExpandedArg]) -> CmdResult {
         }
     }
 
-    let base = cx.interp.current_source_dir_bytes();
+    let cwd_base = no_source_dir_base(cx);
+    let base = cwd_base
+        .clone()
+        .unwrap_or_else(|| cx.interp.current_source_dir_bytes());
     let abs = collapse_full_path(&fname, &base);
     if is_target_export(cx, &abs) {
         cx.interp.fatal_here(cat(&[
@@ -413,7 +416,11 @@ fn cmd_include(cx: &mut Cx<'_>, args: &[ExpandedArg]) -> CmdResult {
 
     let read = cx.interp.read_dependent_file(&abs, options);
     if let Some(var) = &result_var {
-        let value = if read { abs.clone() } else { "NOTFOUND".into() };
+        let value = match (read, &cwd_base) {
+            (false, _) => "NOTFOUND".into(),
+            (true, Some(cwd)) => relative_to(&abs, cwd),
+            (true, None) => abs.clone(),
+        };
         cx.set_var(var, value);
     }
     if !optional && !read && !cx.fatal_occurred() {
@@ -432,6 +439,33 @@ fn is_target_export(cx: &mut Cx<'_>, path: &[u8]) -> bool {
     let key = cat(&[b"_WEFTI_TARGET_EXPORT_OUTPUT_", path]);
     cx.interp.note_unit_global_property(&key);
     cx.interp.project.global.props.get(&key).is_some()
+}
+
+/// Return the working directory when the current directory has no source directory.
+///
+/// CPack runs `cmake_install.cmake` with an empty current source directory. Wefti
+/// stores the filesystem root as that directory, so that `file(INSTALL a ...)` reads
+/// `/a` as in CMake, and empties `CMAKE_CURRENT_SOURCE_DIR`. CMake resolves a
+/// relative `include()` in that state from the working directory.
+fn no_source_dir_base(cx: &Cx<'_>) -> Option<BString> {
+    let dir = cx.interp.current_source_dir_bytes();
+    let is_root = wefti_host::path::to_native(&dir).parent().is_none();
+    if !is_root || !cx.var_or_empty(b"CMAKE_CURRENT_SOURCE_DIR").is_empty() {
+        return None;
+    }
+    Some(wefti_host::path::from_native_cmake(&cx.host().initial_cwd()))
+}
+
+/// Show `abs` relative to `base` when `abs` is below `base`, as CMake reports a
+/// relative `include()` that it read from the working directory.
+fn relative_to(abs: &[u8], base: &[u8]) -> BString {
+    let mut prefix = BString::from(base);
+    if !prefix.ends_with(b"/") {
+        prefix.push(b'/');
+    }
+    abs.strip_prefix(prefix.as_slice())
+        .filter(|rest| !rest.is_empty())
+        .map_or_else(|| abs.into(), BString::from)
 }
 
 fn cmd_include_guard(cx: &mut Cx<'_>, args: &[ExpandedArg]) -> CmdResult {

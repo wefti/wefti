@@ -344,6 +344,55 @@ set(CPACK_PACKAGE_DIRECTORY "/work/source/out")
 }
 
 #[test]
+fn install_script_includes_relative_files_from_the_working_directory() {
+    let host = memory_host();
+    write(
+        host.as_ref(),
+        "/work/rel.cmake",
+        br#"file(WRITE "${CMAKE_INSTALL_PREFIX}/from-cwd" "cwd")"#,
+    );
+    write(
+        host.as_ref(),
+        "/work/build/cmake_install.cmake",
+        br#"
+include(./rel.cmake RESULT_VARIABLE found)
+file(WRITE "${CMAKE_INSTALL_PREFIX}/result" "${found}")
+"#,
+    );
+    write(
+        host.as_ref(),
+        "/work/CPackConfig.cmake",
+        br#"
+set(CPACK_GENERATOR TAR)
+set(CPACK_PACKAGE_NAME demo)
+set(CPACK_PACKAGE_VERSION 1)
+set(CPACK_PACKAGE_FILE_NAME demo)
+set(CPACK_CMAKE_GENERATOR Ninja)
+set(CPACK_INSTALL_CMAKE_PROJECTS "/work/build;demo;ALL;/")
+set(CPACK_INCLUDE_TOPLEVEL_DIRECTORY OFF)
+"#,
+    );
+    assert_eq!(invoke(host.clone(), &[]), 0);
+    let tree = extract(
+        host.as_ref(),
+        Path::new("/work/demo.tar"),
+        Path::new("/work/unpacked"),
+    );
+    assert_eq!(
+        tree.keys().map(String::as_str).collect::<Vec<_>>(),
+        ["from-cwd", "result"]
+    );
+    assert_eq!(
+        read(host.as_ref(), Path::new("/work/unpacked/from-cwd")),
+        b"cwd"
+    );
+    assert_eq!(
+        read(host.as_ref(), Path::new("/work/unpacked/result")),
+        b"rel.cmake"
+    );
+}
+
+#[test]
 fn component_groups_select_install_components() {
     let host = memory_host();
     write(
