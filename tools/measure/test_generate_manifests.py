@@ -581,6 +581,12 @@ class GenerateManifestsTests(unittest.TestCase):
                 else:
                     self.assertIn(f"target={triple} ;;", install_sh)
 
+    def test_release_zip_entries_use_the_smallest_deflate_level(self) -> None:
+        # .NET Optimal is zlib level 6. SmallestSize is level 9 and makes each ZIP about 2% smaller.
+        workflow = (ROOT / ".github" / "workflows" / "release.yml").read_text(encoding="utf-8")
+        levels = re.findall(r"\[IO\.Compression\.CompressionLevel\]::(\w+)", workflow)
+        self.assertEqual(levels, ["SmallestSize"])
+
     def test_checked_in_manifests_are_valid(self) -> None:
         homebrew = PACKAGING_DIR / "homebrew" / "wefti.rb"
         scoop = PACKAGING_DIR / "scoop" / "wefti.json"
