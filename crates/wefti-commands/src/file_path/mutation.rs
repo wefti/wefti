@@ -761,7 +761,7 @@ mod tests {
     use std::sync::Arc;
 
     use wefti_eval::{Interp, InterpConfig, RunMode};
-    use wefti_host::{FileKind, Follow, Host, PureHost, ReadRange};
+    use wefti_host::{Host, PureHost, ReadRange};
 
     use super::encode_text_write;
 
@@ -823,6 +823,8 @@ mod tests {
     #[test]
     fn make_directory_and_write_parent_read_backslashes_as_separators()
     -> Result<(), Box<dyn std::error::Error>> {
+        use wefti_host::{FileKind, Follow};
+
         let host = Arc::new(PureHost::new("/work".into(), "/cmake/bin/cmake".into()));
         let script = Path::new("/work/write.cmake");
         host.seed_file(

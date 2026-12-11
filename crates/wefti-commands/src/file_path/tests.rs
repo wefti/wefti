@@ -3,7 +3,7 @@ use std::sync::Arc;
 
 use wefti_base::{BString, hash::HashAlgo};
 use wefti_eval::{Interp, InterpConfig, Registry, RunMode};
-use wefti_host::{FileKind, Follow, Host, PureHost, ReadRange, Stream, WriteMode};
+use wefti_host::{FileKind, Follow, Host, PureHost, ReadRange, Stream};
 
 const DRIVE: &str = if cfg!(windows) { "C:" } else { "" };
 
@@ -108,6 +108,8 @@ fn file_configure_keeps_a_line_with_a_syntax_error_unexpanded() -> TestResult {
 #[cfg(unix)]
 #[test]
 fn file_remove_recurse_makes_directories_readable_and_writable() -> TestResult {
+    use wefti_host::WriteMode;
+
     struct Cleanup(Arc<wefti_host::NativeHost>, std::path::PathBuf);
     impl Drop for Cleanup {
         fn drop(&mut self) {

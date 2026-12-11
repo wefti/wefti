@@ -789,7 +789,7 @@ mod unit_tests {
     use std::sync::Arc;
 
     use wefti_eval::{Interp, InterpConfig, RunMode};
-    use wefti_host::{Host, PureHost, Stream};
+    use wefti_host::{PureHost, Stream};
     use wefti_model::CacheType;
 
     use super::{collapse_unix_rooted, directory, on_disk_case, unix_slashes};
@@ -833,6 +833,8 @@ mod unit_tests {
     #[cfg(not(windows))]
     #[test]
     fn name_components_keep_backslashes_on_a_posix_host() -> TestResult {
+        use wefti_host::Host;
+
         let host = Arc::new(PureHost::new("/work".into(), "/cmake".into()));
         host.env_set(b"HOME", Some(b"/home/me"));
         let script = Path::new("/work/names.cmake");
