@@ -747,6 +747,20 @@ class UnseenEvalSchema2Test(unittest.TestCase):
             self._main("l1", "--manifest", str(self.manifest), "--stage", "s", "--oracle", "o")
         self.assertIn("requires --level L2", error.getvalue())
 
+    def test_reports_pass_the_dashboard_parser_and_the_release_leak_check(self) -> None:
+        import build_dashboard_json as builder  # noqa: E402
+        import verify_release_receipts  # noqa: E402
+        self.assertEqual(set(unseen_eval.ORACLE_RED_REASONS), builder.HOLDOUT_ORACLE_RED_REASONS)
+        self.assertEqual(unseen_eval.CATEGORIES, builder.HOLDOUT_CATEGORIES)
+        report, _ = self._run("full", "--split", "holdout")
+        report["holdout"]["oracle_red_reasons"] = dict.fromkeys(unseen_eval.ORACLE_RED_REASONS, 1)
+        report["holdout"]["failure_categories"]["oracle-timeout"] = 1
+        self.assertEqual(verify_release_receipts.find_holdout_leaks(report), [])
+        result = builder.parse_holdout(report, builder.HOLDOUT_GATES["unseenHoldoutV2"])
+        self.assertEqual((result.projects_total, result.aggregate["reposTotal"], result.aggregate["reposPassed"]),
+                         (24, 18, 15))
+        self.assertEqual(set(result.categories), {"Core C/C++ Libraries"})
+
     def test_protocol_fixes_the_time_limit(self) -> None:
         seen = []
 

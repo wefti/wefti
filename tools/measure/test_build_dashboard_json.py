@@ -393,6 +393,75 @@ class DashboardTests(unittest.TestCase):
         self.assertNotIn(name, serialized)
         self.assertNotIn(url, serialized)
 
+    def holdout_report(self, name, passed, eligible, ineligible, **fields):
+        """Write an unseen_eval.py report. Each ineligible repository is an oracle failure."""
+        return self.report(name, {**fields.pop("header", {}), "holdout": {
+            "pass_rates": {"L1": {"passed": eligible, "eligible": eligible},
+                           "L2": {"passed": passed, "eligible": eligible}},
+            "failure_categories": {"generator": eligible - passed, "oracle-red": ineligible}, **fields}})
+
+    def test_holdout_gate_counts_repositories_and_eligible_repositories_separately(self):
+        cases = (
+            # 77 of 240 repositories are eligible. The old gate needed 240 eligible repositories.
+            (76, 77, 163, "pass"), (72, 77, 163, "fail"),
+            (60, 60, 180, "pass"), (59, 59, 181, "fail"),
+            (228, 240, 0, "pass"), (230, 230, 9, "fail"),
+        )
+        for passed, eligible, ineligible, status in cases:
+            with self.subTest(passed=passed, eligible=eligible, ineligible=ineligible):
+                path = self.holdout_report("holdout.json", passed, eligible, ineligible)
+                track = self.build("--unseen-holdout", path)["tracks"]["unseenHoldout"]
+                self.assertEqual((track["projectsTotal"], track["reposTotal"], track["reposPassed"], track["status"]),
+                                 (eligible + ineligible, eligible, passed, status))
+
+    def test_holdout_v2_has_its_own_track_and_gate(self):
+        labels = builder.HOLDOUT_CATEGORIES
+        header = {"schema_version": 2, "suite": "holdout-v2", "protocol": "unseen-v2:L1+L2:Ninja"}
+        path = self.holdout_report(
+            "v2.json", 291, 300, 60, header=header, projects_total=360,
+            oracle_red_reasons={"missing-package": 40, "dry-run": 19, "zlib": 1},
+            categories=[{"category": labels[0], "reposTotal": 50, "reposPassed": 49},
+                        {"category": labels[1], "reposTotal": 12, "reposPassed": 10}],
+        )
+        snapshot = self.build("--unseen-holdout-v2", path)
+        track = snapshot["tracks"]["unseenHoldoutV2"]
+        self.assertEqual((track["label"], track["status"], track["projectsTotal"], track["reposTotal"],
+                          track["reposPassed"], track["passRate"]),
+                         (builder.HOLDOUT_V2_LABEL, "pass", 360, 300, 291, 97.0))
+        self.assertEqual(track["oracleRedReasons"], {"dry-run": 19, "missing-package": 40, "other": 1})
+        self.assertEqual(track["failureCategories"], {"generator": 9, "oracle-red": 60})
+        self.assertEqual([row["status"] for row in track["categories"]],
+                         ["pass", "fail", "pending", "pending", "pending", "pending"])
+        self.assertEqual(snapshot["tracks"]["unseenHoldout"], self.base["tracks"]["unseenHoldout"])
+        short = self.holdout_report("short.json", 299, 299, 61, header=header, projects_total=360)
+        self.assertEqual(self.build("--unseen-holdout-v2", short)["tracks"]["unseenHoldoutV2"]["status"], "fail")
+        v1 = self.holdout_report("v1.json", 240, 240, 0)
+        for flag, report in (("--unseen-holdout", path), ("--unseen-holdout-v2", v1)):
+            with self.subTest(flag=flag), redirect_stderr(io.StringIO()), self.assertRaises(SystemExit) as exit_code:
+                builder.main(["--out", str(self.output), "--base", self.pending_base, flag, report])
+            self.assertEqual(exit_code.exception.code, 2)
+
+    def test_holdout_rows_absent_from_the_report_return_to_pending(self):
+        for row in self.base["tracks"]["unseenHoldout"]["categories"]:
+            row.update(reposTotal=20, reposPassed=20, passRate=100.0, status="pass")
+        base = self.report("filled-base.json", self.base)
+        path = self.holdout_report("holdout.json", 76, 77, 163)
+        track = self.build("--base", base, "--unseen-holdout", path)["tracks"]["unseenHoldout"]
+        self.assertEqual({row["status"] for row in track["categories"]}, {"pending"})
+        self.assertEqual({row["reposTotal"] for row in track["categories"]}, {None})
+
+    def test_pending_reset_clears_both_holdout_tracks(self):
+        header = {"schema_version": 2, "suite": "holdout-v2"}
+        path = self.holdout_report("v2.json", 300, 300, 60, header=header, projects_total=360,
+                                   oracle_red_reasons={"dry-run": 60})
+        snapshot = self.build("--unseen-holdout-v2", path)
+        builder.reset_tracks_to_pending(snapshot)
+        builder.validate(snapshot, self.schema, self.schema)
+        track = snapshot["tracks"]["unseenHoldoutV2"]
+        self.assertEqual((track["status"], track["reposPassed"]), ("pending", None))
+        for key in ("projectsTotal", "levelPassRates", "failureCategories", "oracleRedReasons"):
+            self.assertNotIn(key, track)
+
     def test_fuzz_counts_inputs_and_failures(self):
         self.report("fuzz/a.json", {"iterations": 200, "failures": []})
         self.report("fuzz/shard/b.json", {"iterations": 100, "failures": 2})
@@ -453,7 +522,7 @@ class DashboardTests(unittest.TestCase):
         with redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit) as exit_code:
             builder.main(["--out", str(self.output), "--unseen-holdout", path])
         self.assertEqual(exit_code.exception.code, 2)
-        self.assertIn("unseenHoldout.reposTotal", error.getvalue())
+        self.assertIn("unseenHoldout.projectsTotal", error.getvalue())
         self.assertEqual(self.output.read_text(encoding="utf-8"), "keep this file")
 
     def test_schema_rejects_wrong_types_and_category_extensions(self):
@@ -711,8 +780,9 @@ class DashboardTests(unittest.TestCase):
         track = self.build("--holdout", path)["tracks"]["unseenHoldout"]
         self.assertTrue(track["sealed"])
         # 2 failed at L1 + 2 failed at L2 = 4 failed; 235 passed L2 -> 235 / 239 eligible across L1+L2.
-        self.assertEqual((track["reposPassed"], track["reposTotal"], track["status"]),
-                         (235, 239, "fail"))
+        # The 235 passes and the 9 failures make 244 repositories.
+        self.assertEqual((track["reposPassed"], track["reposTotal"], track["projectsTotal"], track["status"]),
+                         (235, 239, 244, "pass"))
         self.assertEqual(track["passRate"], round(100 * 235 / 239, 2))
         self.assertEqual(track["levelPassRates"], {
             "L1": {"passed": 238, "eligible": 240, "passRate": 99.17},

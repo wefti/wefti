@@ -136,6 +136,15 @@ class ReleasePipelineTests(unittest.TestCase):
                 "failure_categories": {"configure": 1, "generator": 1},
             },
         }, "--unseen-holdout")
+        self.report("unseen_holdout_v2", {
+            "schema_version": 2, "suite": "holdout-v2", "protocol": "unseen-v2:L1+L2:Ninja",
+            "holdout": {
+                "pass_rates": {"L1": {"eligible": 340, "passed": 336}, "L2": {"eligible": 336, "passed": 330}},
+                "failure_categories": {"configure": 4, "generator": 6, "oracle-red": 15, "oracle-timeout": 5},
+                "oracle_red_reasons": {"missing-package": 10, "dry-run": 5},
+                "projects_total": 360,
+            },
+        }, "--unseen-holdout-v2")
         self.make_benchmarks()
 
         self.report("probe_cache", {
@@ -272,6 +281,9 @@ class ReleasePipelineTests(unittest.TestCase):
         self.assertEqual([tracks["bossFight"][f"l{i}Passed"] for i in range(1, 5)], [10] * 4)
         self.assertEqual(tracks["unseenHoldout"]["reposTotal"], 240)
         self.assertEqual(tracks["unseenHoldout"]["status"], "pass")
+        holdout_v2 = tracks["unseenHoldoutV2"]
+        self.assertEqual((holdout_v2["projectsTotal"], holdout_v2["reposTotal"], holdout_v2["reposPassed"],
+                          holdout_v2["status"]), (360, 340, 330, "pass"))
 
         result = self.verify()
         self.assertEqual(result.returncode, 0, result.stderr)
@@ -302,7 +314,9 @@ class ReleasePipelineTests(unittest.TestCase):
                 self.assertTrue(marker.value, marker.key)
                 self.assertNotRegex(marker.value, stamp_metrics.PENDING_VALUE_RE)
                 resolved[marker.key] = marker.value
-        self.assertEqual(resolved.keys(), stamp_metrics.EXPECTED_KEYS)
+        self.assertEqual(resolved.keys(), stamp_metrics.EXPECTED_KEYS - stamp_metrics.OPTIONAL_KEYS)
+        metrics, _ = stamp_metrics.extract_metrics(read_json(self.dashboard), None, {})
+        self.assertEqual(metrics["unseen_holdout_v2"], "97.06% (330 / 340 repositories)")
         self.assertEqual(resolved["conan_ecosystem"], "4 / 4 scenarios passed")
         self.assertEqual(resolved["path_swap_eval"], "pass (0 differences)")
         self.assertEqual(resolved["binary_size_macos"], "15.00 MiB (15,728,640 bytes)")
