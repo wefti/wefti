@@ -550,7 +550,11 @@ fn check_command(
             let Some((name, args)) = command.args.split_first() else {
                 return;
             };
-            let options = source_options(args, command.lower == "fetchcontent_declare");
+            let fetch_content = command.lower == "fetchcontent_declare";
+            // Only a FetchContent population reads wefti.lock. A direct
+            // ExternalProject_Add of the same name is a different source.
+            let lock = lock.filter(|_| fetch_content);
+            let options = source_options(args, fetch_content);
             let has = |key: &[u8]| options.contains_key(key);
             let values = |key: &[u8]| options.get(key).map_or(&[][..], Vec::as_slice);
             let one = |key: &[u8]| match values(key) {

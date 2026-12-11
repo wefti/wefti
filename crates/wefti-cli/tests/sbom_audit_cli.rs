@@ -373,7 +373,7 @@ fn audit_requires_a_literal_git_pin_and_exact_archive_url_order() -> io::Result<
         ),
     ] {
         fixture.write("CMakeLists.txt", format!(
-            "FetchContent_Declare(library GIT_REPOSITORY https://github.com/acme/library.git GIT_TAG {tag})\nExternalProject_Add(zip URL {urls})\n",
+            "FetchContent_Declare(library GIT_REPOSITORY https://github.com/acme/library.git GIT_TAG {tag})\nFetchContent_Declare(zip URL {urls})\n",
         ))?;
         let output = fixture.command(&["audit", "--json"]).output()?;
         status(&output, i32::from(expected.is_some()));
@@ -424,7 +424,7 @@ fn audit_reports_declarations_that_contradict_the_lock() -> io::Result<()> {
         ),
         (
             format!(
-                "ExternalProject_Add(zip URL https://mirror.invalid/archive.tar.gz URL_HASH SHA256={locked})\n"
+                "FetchContent_Declare(zip URL https://mirror.invalid/archive.tar.gz URL_HASH SHA256={locked})\n"
             ),
             Some("URLs"),
         ),
@@ -447,6 +447,53 @@ fn audit_reports_declarations_that_contradict_the_lock() -> io::Result<()> {
         assert_eq!(codes, ["lock-mismatch"], "{source}");
         let message = string(&findings[0], "message");
         assert!(message.contains(text), "{message}");
+    }
+    Ok(())
+}
+
+#[test]
+fn audit_does_not_apply_the_lock_to_external_projects() -> io::Result<()> {
+    let fixture = Fixture::new()?;
+    fixture.build_tree()?;
+    let first = "https://example.invalid/archive";
+    let second = "https://mirror.invalid/archive";
+    let other = "0123456789abcdef0123456789abcdef01234567";
+    fixture.write_lock(
+        "wefti.lock",
+        &[
+            ("library", git("v1")),
+            (
+                "zip",
+                LockEntry::Url(UrlEntry::from_bytes(
+                    vec![first.into(), second.into()],
+                    b"archive",
+                )),
+            ),
+        ],
+    )?;
+    // Other pins under the locked names are not lock mismatches, and the
+    // locked URL list does not pin an archive without a hash.
+    for (source, expected) in [
+        (
+            format!(
+                "ExternalProject_Add(library GIT_REPOSITORY https://github.com/other/library.git GIT_TAG {other})\nExternalProject_Add(zip URL {second} URL_HASH SHA256={DIGEST})\n"
+            ),
+            None,
+        ),
+        (
+            format!("ExternalProject_Add(zip URL {first};{second})\n"),
+            Some("unpinned-archive"),
+        ),
+    ] {
+        fixture.write("CMakeLists.txt", &source)?;
+        let output = fixture.command(&["audit", "--json"]).output()?;
+        status(&output, i32::from(expected.is_some()));
+        let report = json(&output.stdout);
+        let codes: Vec<_> = array(&report, "findings")
+            .iter()
+            .map(|item| string(item, "code"))
+            .collect();
+        assert_eq!(codes, expected.into_iter().collect::<Vec<_>>(), "{source}");
     }
     Ok(())
 }
