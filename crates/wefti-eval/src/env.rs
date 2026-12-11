@@ -26,6 +26,10 @@ pub struct CxEnv<'a, 'b> {
 }
 
 impl ExpandEnv for CxEnv<'_, '_> {
+    fn max_value_bytes(&self) -> usize {
+        self.cx.limits().max_value_bytes
+    }
+
     fn var(&mut self, name: &[u8]) -> Option<BString> {
         self.cx.var(name)
     }
@@ -73,6 +77,10 @@ impl ExpandEnv for CxEnv<'_, '_> {
 }
 
 impl ExpandEnv for Interp {
+    fn max_value_bytes(&self) -> usize {
+        self.config.limits.max_value_bytes
+    }
+
     fn var(&mut self, name: &[u8]) -> Option<BString> {
         if name == b"CMAKE_CURRENT_LIST_LINE" {
             // `--trace-expand` expands without a file context, so the variable is not
@@ -167,6 +175,10 @@ impl Interp {
 }
 
 impl CondEnv for Interp {
+    fn regex_steps(&self) -> u64 {
+        self.config.limits.regex_steps
+    }
+
     fn is_defined(&mut self, name: &[u8]) -> bool {
         self.record_guarded_var_read(name);
         let defined = self.vars.get(name).is_some() || {

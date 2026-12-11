@@ -84,6 +84,7 @@ Both `--diagnostics=cmake` and `--diagnostics=rich` allow replay.
 | `WEFTI_HERMETIC` | Select `off` (default, or `0`), `warn` (or `1`), or `strict`. |
 | `WEFTI_HERMETIC_ALLOW_ENV` | Semicolon-separated list of permitted environment variable names in hermetic mode. |
 | `WEFTI_HERMETIC_ALLOW_PATHS` | Semicolon-separated list of resolvable permitted absolute file or directory paths. |
+| `WEFTI_HERMETIC_ALLOW_WRITE_PATHS` | Use a semicolon to separate absolute paths. Hermetic mode permits reads and writes at these paths and below them. The build directory already permits writes. |
 | `WEFTI_HERMETIC_ALLOW_PROGRAMS` | Semicolon-separated list of resolvable permitted absolute executable paths. |
 | `WEFTI_EXTRACT_MAX_BYTES` | Set the size limit in bytes for extracted archives. The default is 200 times the compressed size, at least 256 MiB and at most 64 GiB. The limit can never go above 64 GiB. |
 

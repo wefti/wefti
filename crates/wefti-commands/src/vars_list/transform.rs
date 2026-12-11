@@ -4,7 +4,7 @@ use wefti_base::{BString, list, list_ops};
 use wefti_diag::{PolicyId, PolicyStatus};
 use wefti_eval::{CmdError, Cx};
 use wefti_expr::ExpandedArg;
-use wefti_regex::{Captures, MatchOptions, Regex, expand_replacement};
+use wefti_regex::{Captures, MatchOptions, Regex, expand_replacement_with_limit};
 
 use super::lists::{compile, matches};
 use super::{bytes, callbacks::Callback, cat};
@@ -344,7 +344,8 @@ impl<'a> Replacement<'a> {
         let empty = Captures {
             groups: [None; wefti_regex::MAX_CAPTURE_SLOTS],
         };
-        expand_replacement(template, b"", &empty, 9).map_err(|err| replace.error(&err.message))?;
+        expand_replacement_with_limit(template, b"", &empty, 9, cx.limits().max_value_bytes)
+            .map_err(|err| replace.error(&err.message))?;
         Ok(replace)
     }
 
@@ -365,9 +366,14 @@ impl<'a> Replacement<'a> {
             let Some((start, end)) = capture.groups.first().copied().flatten() else {
                 break;
             };
-            let value =
-                expand_replacement(self.template, input, &capture, self.regex.group_count())
-                    .map_err(|err| self.error(&err.message))?;
+            let value = expand_replacement_with_limit(
+                self.template,
+                input,
+                &capture,
+                self.regex.group_count(),
+                limit.saturating_sub(output.len()),
+            )
+            .map_err(|err| self.error(&err.message))?;
             let prefix = input.get(copied..start).unwrap_or_default();
             if output
                 .len()

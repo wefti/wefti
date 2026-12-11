@@ -65,7 +65,7 @@ pub(super) fn command(cx: &mut Cx<'_>, args: &[&[u8]]) -> CmdResult {
     });
     // Validate escapes even if the input has no matches. Check group numbers on use.
     let parsed = replacement
-        .map(Replacement::parse)
+        .map(|template| Replacement::parse_with_limit(template, cx.limits().max_value_bytes))
         .transpose()
         .map_err(replacement_error)?;
     let regex = regex?;

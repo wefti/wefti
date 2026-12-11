@@ -1,7 +1,8 @@
 use wefti_base::{BString, ByteSlice};
 use wefti_eval::{CmdError, CmdResult, Cx};
 use wefti_json::{
-    JsonError, ParseBudget, ReadOptions, Value, parse_bounded, write_compact, write_styled,
+    JsonError, ParseBudget, ReadOptions, Value, parse_bounded, write_compact_bounded,
+    write_styled_bounded,
 };
 
 use super::{append, check_size, set, trim_start};
@@ -92,7 +93,7 @@ fn evaluate<'a>(cx: &Cx<'_>, args: &'a [&'a [u8]]) -> Result<'a, BString> {
         return Err(Failure::new("missing json string argument"));
     };
     if *mode == b"STRING_ENCODE" {
-        return Ok(write_compact(&Value::string(*input)));
+        return compact(&Value::string(*input), cx.limits().max_value_bytes);
     }
 
     let budget = parse_budget(cx);
@@ -133,7 +134,7 @@ fn evaluate<'a>(cx: &Cx<'_>, args: &'a [&'a [u8]]) -> Result<'a, BString> {
                 }
                 value => return Err(wrong_type("SET", "OBJECT or ARRAY", value)),
             }
-            styled(&root)
+            styled(&root, cx.limits().max_value_bytes)?
         }
         b"REMOVE" => {
             let (key, parent) = path
@@ -149,7 +150,7 @@ fn evaluate<'a>(cx: &Cx<'_>, args: &'a [&'a [u8]]) -> Result<'a, BString> {
                 }
                 value => return Err(wrong_type("REMOVE", "ARRAY or OBJECT", value).at(parent)),
             }
-            styled(&root)
+            styled(&root, cx.limits().max_value_bytes)?
         }
         b"MEMBER" => {
             let (key, parent) = path
@@ -170,9 +171,9 @@ fn evaluate<'a>(cx: &Cx<'_>, args: &'a [&'a [u8]]) -> Result<'a, BString> {
                     Value::Null => BString::default(),
                     Value::Bool(flag) => boolean(*flag).into(),
                     Value::String(text) => text.clone(),
-                    _ => styled(value),
+                    _ => styled(value, cx.limits().max_value_bytes)?,
                 },
-                b"GET_RAW" => styled(value),
+                b"GET_RAW" => styled(value, cx.limits().max_value_bytes)?,
                 b"TYPE" => type_name(value).into(),
                 b"LENGTH" => match value {
                     Value::Object(map) => map.len().to_string().into(),
@@ -190,7 +191,7 @@ fn evaluate<'a>(cx: &Cx<'_>, args: &'a [&'a [u8]]) -> Result<'a, BString> {
     Ok(output)
 }
 
-/// Fewest input bytes for each value of a JSON document that `string(JSON)` reads.
+/// Charge each JSON node against the value budget.
 const BYTES_PER_NODE: usize = 8;
 
 fn parse_budget(cx: &Cx<'_>) -> ParseBudget {
@@ -431,8 +432,14 @@ fn boolean(flag: bool) -> &'static str {
     if flag { "ON" } else { "OFF" }
 }
 
-fn styled(value: &Value) -> BString {
-    write_styled(value, "  ")
+fn styled<'a>(value: &Value, limit: usize) -> Result<'a, BString> {
+    write_styled_bounded(value, "  ", limit)
+        .map_err(|_| Failure::new("result exceeds the value size limit"))
+}
+
+fn compact<'a>(value: &Value, limit: usize) -> Result<'a, BString> {
+    write_compact_bounded(value, limit)
+        .map_err(|_| Failure::new("result exceeds the value size limit"))
 }
 
 fn type_name(value: &Value) -> &'static str {
@@ -461,7 +468,8 @@ fn array_split<'a>(cx: &Cx<'_>, values: &[Value]) -> Result<'a, BString> {
         if i != 0 {
             output.push(b';');
         }
-        for &byte in write_compact(value).as_slice() {
+        let remaining = cx.limits().max_value_bytes.saturating_sub(output.len());
+        for &byte in compact(value, remaining)?.as_slice() {
             let encoded = match byte {
                 b';' => b"\\;".as_slice(),
                 b'[' if quoted => b"\\u005B".as_slice(),

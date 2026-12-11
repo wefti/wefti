@@ -2,7 +2,7 @@
 //!
 //! CMake's `VERSION_LESS` / `VERSION_GREATER` / `VERSION_EQUAL` operators compare
 //! arbitrarily many dot-separated decimal components of arbitrary digit length
-//! (ignoring leading zeros and treating empty or missing components as zero).
+//! and ignore leading zeros. Comparison stops when both components have no digits.
 
 use core::cmp::Ordering;
 use core::fmt;
@@ -104,48 +104,33 @@ impl fmt::Display for Version {
     }
 }
 
-/// Compare two version byte strings using CMake 4.5.1's `VERSION_*` semantics:
-/// arbitrary component count, arbitrary-length decimal integers, ignoring leading
-/// zeros, stopping each side at the first non-digit/non-dot character, and treating
-/// empty components (`1..2`, `.1`) and missing trailing components as zero.
+/// Compare decimal components as CMake 4.5.1 does for `VERSION_*`.
+/// An empty component compares equal to zero. If both components have
+/// no digits, the comparison ends, even if more components follow.
 #[must_use]
 pub fn compare(a: &[u8], b: &[u8]) -> Ordering {
-    let mut ia = VersionComponents::new(a);
-    let mut ib = VersionComponents::new(b);
+    let mut left = VersionComponents::new(a);
+    let mut right = VersionComponents::new(b);
     loop {
-        match (ia.next(), ib.next()) {
-            (None, None) => return Ordering::Equal,
-            (Some(ca), Some(cb)) => {
-                let ord = cmp_decimal_digits(ca, cb);
-                if ord != Ordering::Equal {
-                    return ord;
-                }
-            }
-            (Some(ca), None) => {
-                if !is_all_zero(ca) {
-                    return Ordering::Greater;
-                }
-            }
-            (None, Some(cb)) => {
-                if !is_all_zero(cb) {
-                    return Ordering::Less;
-                }
-            }
+        let a = left.next().unwrap_or_default();
+        let b = right.next().unwrap_or_default();
+        if a.is_empty() && b.is_empty() {
+            return Ordering::Equal;
+        }
+        let order = cmp_decimal_digits(a, b);
+        if order != Ordering::Equal {
+            return order;
         }
     }
 }
 
 struct VersionComponents<'a> {
     rest: &'a [u8],
-    done: bool,
 }
 
 impl<'a> VersionComponents<'a> {
     fn new(input: &'a [u8]) -> Self {
-        Self {
-            rest: input,
-            done: false,
-        }
+        Self { rest: input }
     }
 }
 
@@ -153,7 +138,7 @@ impl<'a> Iterator for VersionComponents<'a> {
     type Item = &'a [u8];
 
     fn next(&mut self) -> Option<Self::Item> {
-        if self.done || self.rest.is_empty() {
+        if self.rest.is_empty() {
             return None;
         }
         let mut end = 0;
@@ -169,7 +154,6 @@ impl<'a> Iterator for VersionComponents<'a> {
             self.rest = self.rest.get(end + 1..).unwrap_or(&[]);
         } else {
             self.rest = &[];
-            self.done = true;
         }
         Some(digits)
     }
@@ -185,10 +169,6 @@ fn strip_leading_zeros(digits: &[u8]) -> &[u8] {
         }
     }
     digits.get(i..).unwrap_or(&[])
-}
-
-fn is_all_zero(digits: &[u8]) -> bool {
-    strip_leading_zeros(digits).is_empty()
 }
 
 fn cmp_decimal_digits(a: &[u8], b: &[u8]) -> Ordering {
@@ -220,6 +200,10 @@ mod tests {
     fn empty_components_are_zero() {
         for (left, right, expected) in [
             (b"1..2".as_slice(), b"1.0.2".as_slice(), Ordering::Equal),
+            (b"1..2", b"1", Ordering::Equal),
+            (b"1..2", b"1..3", Ordering::Equal),
+            (b"1..2", b"1.0.1", Ordering::Greater),
+            (b"1.0.1", b"1..2", Ordering::Less),
             (b".1", b"0.1", Ordering::Equal),
             (b"..1", b"0.0.1", Ordering::Equal),
             (b"01..002", b"1.0.2", Ordering::Equal),

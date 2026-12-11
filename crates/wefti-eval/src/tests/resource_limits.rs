@@ -246,6 +246,32 @@ fn argument_bytes_stop_at_the_byte_cap() {
 }
 
 #[test]
+fn escaped_argument_uses_the_expanded_size() {
+    let script = format!("set(X \"{}\")\n", "\\t".repeat(300));
+    let (exit, stderr, interp) = run_real(&script, |limits| limits.max_value_bytes = 500);
+    assert_eq!(exit, 0, "{stderr}");
+    assert_eq!(interp.vars.get(b"X").map(|v| v.len()), Some(300));
+}
+
+#[test]
+fn condition_and_expansion_use_the_run_limits() {
+    let script = "if(\"abc\" MATCHES \"a.*\")\n  set(AFTER reached)\nendif()\n";
+    let (exit, stderr, interp) = run_real(script, |limits| limits.regex_steps = 0);
+    assert_ne!(exit, 0);
+    assert!(stderr.contains("exceeded step limit"), "{stderr}");
+    assert_eq!(interp.vars.get(b"AFTER"), None);
+
+    let script = format!("set(X {})\nset(OVER \"${{X}}${{X}}\")\n", "x".repeat(300));
+    let (exit, stderr, interp) = run_real(&script, |limits| limits.max_value_bytes = 500);
+    assert_ne!(exit, 0);
+    assert!(
+        stderr.contains("Variable expansion exceeded the value size limit."),
+        "{stderr}"
+    );
+    assert_eq!(interp.vars.get(b"OVER"), None);
+}
+
+#[test]
 fn a_literal_argument_stops_at_the_configured_value_limit() {
     let script = format!("set(OVER {})\nset(AFTER reached)\n", "x".repeat(600));
     let (exit, stderr, interp) = run_real(&script, |limits| limits.max_value_bytes = 500);

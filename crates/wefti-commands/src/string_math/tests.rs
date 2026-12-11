@@ -440,8 +440,10 @@ fn json_documents_stop_at_the_value_limit() {
         PathBuf::from("/bin/cmake"),
     ));
     let values = vec!["1"; 100].join(",");
+    let nested = format!("{}0{}", "[".repeat(24), "]".repeat(24));
     let script = format!(
         "string(JSON small LENGTH \"[1,2,3]\")\n\
+         string(JSON pretty ERROR_VARIABLE size_error GET \"{nested}\")\n\
          string(JSON large ERROR_VARIABLE error LENGTH \"[{values}]\")\n"
     );
     assert!(
@@ -458,7 +460,15 @@ fn json_documents_stop_at_the_value_limit() {
     config.limits.max_value_bytes = 400;
     let mut interp = Interp::new(config, crate::register_all);
     run(&mut interp, &host);
-    check(&mut interp, &[("small", b"3"), ("large", b"NOTFOUND")]);
+    check(
+        &mut interp,
+        &[
+            ("small", b"3"),
+            ("large", b"NOTFOUND"),
+            ("pretty", b"NOTFOUND"),
+            ("size_error", b"result exceeds the value size limit"),
+        ],
+    );
     let error = interp.cx().var(b"error").unwrap_or_default();
     assert!(
         error.contains_str("Exceeded the JSON value limit of 66."),

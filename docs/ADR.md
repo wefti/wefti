@@ -75,6 +75,8 @@ We verified each decision below against the pinned CMake 4.5.1 oracle.
 - [ADR-069 Remote cache trust levels, pack transport, and GitHub Actions Cache v2](#adr-069-remote-cache-trust-levels-pack-transport-and-github-actions-cache-v2)
 - [ADR-070 Unified `wefti.lock` and native workflow commands](#adr-070-unified-weftilock-and-native-workflow-commands)
 - [ADR-071 Compact binary configure replay snapshots and partial leaf generation (F2)](#adr-071-compact-binary-configure-replay-snapshots-and-partial-leaf-generation-f2)
+- [ADR-072 Windows command arguments](#adr-072-windows-command-arguments)
+- [ADR-073 Persistent SDK directory listings](#adr-073-persistent-sdk-directory-listings)
 
 ---
 
@@ -1312,3 +1314,26 @@ Profiling on 500-target projects showed that JSON-in-frame `configure.v1.bin` sn
 - **Partial leaf Ninja generation (F2).** When a reconfigure only modifies leaf target properties, resolve the dirty targets and their transitive `INTERFACE_*` / genex dependency closure, splice updated build steps into the existing `build.ninja` using compact byte-range references, and guard equivalence with `WEFTI_VERIFY_INCREMENTAL=1`.
 
 Related source files are [binary journal codec](../crates/wefti-eval/src/journal/binary.rs), [fragment cache](../crates/wefti-gen-ninja/src/fragment_cache.rs), and [generation skip](../crates/wefti-cli/src/generate/skip.rs).
+
+## ADR-072 Windows command arguments
+
+Accepted on 2026-12-11.
+
+The Windows command interpreter and the target program read quotes differently.
+First, encode the argument for the target program. Then protect command operators
+outside quoted text. Replace a carriage return, line feed, or null byte with a
+space. The [argument tests](../crates/wefti-base/src/shell.rs) check the result
+after both parsing steps.
+
+## ADR-073 Persistent SDK directory listings
+
+Accepted on 2026-12-11.
+
+The compiler probe cache records directory listings for the software development
+kit (SDK). A new process can reuse a listing from `sdk-listings-v1.bin` after it
+checks the directory metadata and symbolic links. If a check fails, read the
+directories again. A protected directory can use the metadata of its nearest
+protected root during the same run. Each probe still checks the files it read.
+
+The [listing cache](../crates/wefti-store/src/stamp/persistent_sdk.rs) stores
+the data next to the file digests. Verification mode ignores the saved listings.

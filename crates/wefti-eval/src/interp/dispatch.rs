@@ -115,6 +115,10 @@ impl PolicyAnchor {
 }
 
 impl ExpandEnv for CommandExpansion<'_> {
+    fn max_value_bytes(&self) -> usize {
+        self.0.config.limits.max_value_bytes
+    }
+
     fn var(&mut self, name: &[u8]) -> Option<BString> {
         self.0.observe_replay_variable_access(name);
         self.0.var(name)
@@ -170,6 +174,10 @@ impl ExpandEnv for CommandExpansion<'_> {
 }
 
 impl CondEnv for CommandExpansion<'_> {
+    fn regex_steps(&self) -> u64 {
+        self.0.config.limits.regex_steps
+    }
+
     fn is_defined(&mut self, name: &[u8]) -> bool {
         self.0.observe_replay_variable(name);
         self.0.is_defined(name)
@@ -605,28 +613,15 @@ impl Interp {
                 raw_end = arg.span.end;
             }
             let text = arg.text.as_slice();
-            if text.len() > max_literal {
-                self.fatal_here("Variable expansion exceeded the value size limit.".into());
-                return Err(CmdError::Reported);
-            }
-            if arg.kind == ArgKind::Bracket {
-                if let Err(e) = budget.take(text.len()) {
-                    self.fatal_here(e.message);
+            if arg.kind == ArgKind::Bracket
+                || !text.iter().any(|&b| {
+                    matches!(b, b'$' | b'\\') || (b == b';' && arg.kind == ArgKind::Unquoted)
+                })
+            {
+                if text.len() > max_literal {
+                    self.fatal_here("Variable expansion exceeded the value size limit.".into());
                     return Err(CmdError::Reported);
                 }
-                out.push(ExpandedArg {
-                    value: arg.text.clone(),
-                    kind: arg.kind,
-                    line: arg.line,
-                });
-                continue;
-            }
-            // Literal arguments without variable references, escapes, or unquoted list
-            // separators need no scanner pass or list splitting.
-            if !text
-                .iter()
-                .any(|&b| matches!(b, b'$' | b'\\') || (b == b';' && arg.kind == ArgKind::Unquoted))
-            {
                 if !text.is_empty() || arg.kind != ArgKind::Unquoted {
                     if let Err(e) = budget.take(text.len()) {
                         self.fatal_here(e.message);
