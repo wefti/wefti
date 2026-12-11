@@ -111,7 +111,7 @@ The unified `wefti.lock` file uses the `wefti.lock.v1` schema. It records depend
 
 ## Run tests with `wefti test`
 
-`wefti test [<dir>]` runs tests from a configured build and shows live progress on a terminal. It shows output from failed tests by default (`--output-on-failure`). Use `-V` or `--verbose` for output from all tests. The `ctest` alias continues to use CTest compatibility mode.
+`wefti test [<dir>]` runs tests from a configured build and shows live progress on a terminal. It shows output from failed tests by default (`--output-on-failure`). Use `-V` or `--verbose` for output from all tests. The `ctest` alias continues to use CTest compatibility mode. `wefti ctest` and `wefti cpack` run the bundled CTest and CPack drivers. They take the options of `ctest` and `cpack`.
 
 By default, it uses the `build` subdirectory if it contains `CTestTestfile.cmake` or `CMakeCache.txt`. Otherwise, it uses the current directory.
 
@@ -527,7 +527,7 @@ From version 0.3.0, each release has six archives (ADR-059). Releases up to 0.2.
 | Windows ARM64 | `aarch64-pc-windows-msvc` |
 
 - **Install scripts.** `scripts/install.sh` (Linux and macOS) and `scripts/install.ps1` (Windows) pick the archive for your computer and check its SHA-256 digest. `--wire-shell` and `-WireShell` also set up your shell. The short URLs `https://wefti.dev/install.sh` and `https://wefti.dev/install.ps1` serve the same scripts. `install.ps1` also installs `wefti-shim.exe`, which `wefti shim enable` needs on Windows. Update an install with [`wefti self-update`](#update-with-wefti-self-update).
-- **Homebrew, Scoop, and WinGet.** `brew install wefti/tap/wefti`, `scoop bucket add wefti https://github.com/wefti/scoop-bucket` then `scoop install wefti/wefti`, or `winget install Wefti.Wefti`. These packages put only `wefti`, `wefti-lsp`, and `wefti-verify` on `PATH`, so they do not conflict with an installed CMake.
+- **Homebrew, Scoop, and WinGet.** `brew install wefti/tap/wefti`, or `scoop bucket add wefti https://github.com/wefti/scoop-bucket` then `scoop install wefti/wefti`. The WinGet package `Wefti.Wefti` is pending review in [winget-pkgs#495618](https://github.com/microsoft/winget-pkgs/pull/495618). These packages put only `wefti`, `wefti-lsp`, and `wefti-verify` on `PATH`, so they do not conflict with an installed CMake.
 - **Nix.** The root `flake.nix` builds from source for `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, and `aarch64-darwin`. Run `nix profile install github:wefti/wefti` for the `wefti` commands, `nix profile install github:wefti/wefti#wefti-dropin` to also get `cmake`, `ctest`, `cpack`, and `ccmake`, or `nix develop github:wefti/wefti` for a development shell.
 - **`cargo-binstall`.** Run `cargo binstall --git https://github.com/wefti/wefti wefti-cli`. This installs only the `wefti` program. Before you configure a project, set `WEFTI_VENDORED_DATA_ROOT` to the `share/cmake-4.5` directory of a release archive, unless the build includes the `embedded-data` feature (ADR-063).
 - **PyPI.** `pip install wefti` installs `wefti` and `wefti-lsp` with the CMake data, and `pip install wefti-cmake` adds `cmake`, `ctest`, `cpack`, and `ccmake` for builds with `scikit-build-core`.

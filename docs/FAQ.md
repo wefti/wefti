@@ -209,7 +209,7 @@ Package managers work too.
 | --- | --- |
 | Homebrew | `brew install wefti/tap/wefti` |
 | Scoop | `scoop bucket add wefti https://github.com/wefti/scoop-bucket`, then `scoop install wefti/wefti` |
-| WinGet | `winget install Wefti.Wefti` |
+| WinGet | Pending review in [winget-pkgs#495618](https://github.com/microsoft/winget-pkgs/pull/495618). Then run `winget install Wefti.Wefti`. |
 | Nix | `nix profile install github:wefti/wefti` |
 | `cargo-binstall` | `cargo binstall --git https://github.com/wefti/wefti wefti-cli` |
 | PyPI (from 0.3.1) | `pip install wefti` |

@@ -435,134 +435,134 @@
       {
         "channel": "GitHub releases",
         "status": "public",
-        "verificationUrl": "https://github.com/wefti/wefti/releases/tag/v0.3.1",
-        "checkedAt": "2026-12-04"
+        "verificationUrl": "https://github.com/wefti/wefti/releases/tag/v0.4.0",
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "PyPI engine",
         "status": "public",
-        "verificationUrl": "https://pypi.org/project/wefti/0.3.1/",
-        "checkedAt": "2026-12-04"
+        "verificationUrl": "https://pypi.org/project/wefti/0.4.0/",
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "PyPI compatibility commands",
         "status": "public",
-        "verificationUrl": "https://pypi.org/project/wefti-cmake/0.3.1/",
-        "checkedAt": "2026-12-04"
+        "verificationUrl": "https://pypi.org/project/wefti-cmake/0.4.0/",
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "Homebrew tap",
-        "status": "public",
+        "status": "pending",
         "verificationUrl": "https://github.com/wefti/homebrew-tap/blob/main/Formula/wefti.rb",
-        "checkedAt": "2026-12-04"
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "Scoop bucket",
-        "status": "public",
+        "status": "pending",
         "verificationUrl": "https://github.com/wefti/scoop-bucket/blob/main/bucket/wefti.json",
-        "checkedAt": "2026-12-04"
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "WinGet",
         "status": "pending",
         "verificationUrl": "https://github.com/microsoft/winget-pkgs/pull/495618",
-        "checkedAt": "2026-12-04"
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "VS Code extension package",
         "status": "downloadable artifact",
-        "verificationUrl": "https://github.com/wefti/wefti/releases/download/v0.3.1/wefti-0.3.1.vsix",
-        "checkedAt": "2026-12-04"
+        "verificationUrl": "https://github.com/wefti/wefti/releases/download/v0.4.0/wefti-0.4.0.vsix",
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "VS Code Marketplace",
         "status": "planned",
         "verificationUrl": "https://marketplace.visualstudio.com/items?itemName=wefti.wefti",
-        "checkedAt": "2026-12-04"
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "Open VSX",
         "status": "planned",
         "verificationUrl": "https://open-vsx.org/extension/wefti/wefti",
-        "checkedAt": "2026-12-04"
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "Zed extension directory",
         "status": "planned",
         "verificationUrl": "https://github.com/zed-industries/extensions/blob/main/extensions.toml",
-        "checkedAt": "2026-12-04"
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "Zed development extension",
         "status": "public",
-        "verificationUrl": "https://github.com/wefti/wefti/tree/v0.3.1/editors/zed",
-        "checkedAt": "2026-12-04"
+        "verificationUrl": "https://github.com/wefti/wefti/tree/v0.4.0/editors/zed",
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "GitHub Actions",
         "status": "public",
-        "verificationUrl": "https://github.com/wefti/wefti/tree/v0.3.1/actions/setup-wefti",
-        "checkedAt": "2026-12-04"
+        "verificationUrl": "https://github.com/wefti/wefti/tree/v0.4.0/actions/setup-wefti",
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "pre-commit hooks",
         "status": "public",
-        "verificationUrl": "https://github.com/wefti/wefti/blob/v0.3.1/.pre-commit-hooks.yaml",
-        "checkedAt": "2026-12-04"
+        "verificationUrl": "https://github.com/wefti/wefti/blob/v0.4.0/.pre-commit-hooks.yaml",
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "GitHub Container Registry",
-        "status": "public",
+        "status": "pending",
         "verificationUrl": "https://github.com/wefti/wefti/pkgs/container/wefti",
-        "checkedAt": "2026-12-04"
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "Nix flake",
         "status": "public",
-        "verificationUrl": "https://github.com/wefti/wefti/blob/v0.3.1/flake.nix",
-        "checkedAt": "2026-12-04"
+        "verificationUrl": "https://github.com/wefti/wefti/blob/v0.4.0/flake.nix",
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "crates.io",
         "status": "planned",
         "verificationUrl": "https://crates.io/crates/wefti-cli",
-        "checkedAt": "2026-12-04"
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "Arch User Repository",
         "status": "planned",
         "verificationUrl": "https://aur.archlinux.org/packages/wefti-bin",
-        "checkedAt": "2026-12-04"
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "Nixpkgs",
         "status": "planned",
         "verificationUrl": "https://github.com/NixOS/nixpkgs/tree/master/pkgs/by-name/we/wefti",
-        "checkedAt": "2026-12-04"
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "macOS and Linux installer",
         "status": "public",
         "verificationUrl": "https://wefti.dev/install.sh",
-        "checkedAt": "2026-12-04"
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "Windows installer",
         "status": "public",
         "verificationUrl": "https://wefti.dev/install.ps1",
-        "checkedAt": "2026-12-04"
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "cargo-binstall release metadata",
         "status": "public",
-        "verificationUrl": "https://github.com/wefti/wefti/blob/v0.3.1/crates/wefti-cli/Cargo.toml",
-        "checkedAt": "2026-12-04"
+        "verificationUrl": "https://github.com/wefti/wefti/blob/v0.4.0/crates/wefti-cli/Cargo.toml",
+        "checkedAt": "2026-12-11"
       },
       {
         "channel": "Source archive",
         "status": "public",
-        "verificationUrl": "https://github.com/wefti/wefti/archive/refs/tags/v0.3.1.tar.gz",
-        "checkedAt": "2026-12-04"
+        "verificationUrl": "https://github.com/wefti/wefti/archive/refs/tags/v0.4.0.tar.gz",
+        "checkedAt": "2026-12-11"
       }
     ]
   },

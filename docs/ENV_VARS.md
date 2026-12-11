@@ -124,6 +124,16 @@ The `wefti` program never reads `WEFTI_ORACLE_CMAKE` and never runs upstream `cm
 | `WEFTI_VERIFY_NINJA` | Absolute path to an independent trusted `ninja` executable outside the source and scratch trees for `wefti-verify` dry-run checks. |
 | `WEFTI_ROOT` | Repository root used by `wefti-harness` to locate test cases, baselines, and staged tools (default current directory). |
 | `WEFTI_ORACLE_BIN_DIR` | Directory containing reference CMake 4.5.1 binaries for `wefti-harness` oracle runs. |
+| `WEFTI_ORACLE_CTEST` | Path to the reference CMake 4.5.1 `ctest`. `tools/measure/runcmake_eval.py` and `tools/measure/corpus_eval.py` read it. The default is the `ctest` next to the oracle `cmake`. |
+| `WEFTI_ORACLE_CPACK` | Path to the reference CMake 4.5.1 `cpack`. `tools/measure/runcmake_eval.py` and `tools/measure/corpus_eval.py` read it. The default is the `cpack` next to the oracle `cmake`. |
+| `WEFTI_ORACLE_DIR` | The `env/oracle` cache directory. `env/env.sh` sets it. In a Git worktree without `env/oracle/bin`, it is the `env/oracle` directory of the main checkout. The `cli-ux` conformance cases read it. |
+| `WEFTI_ORACLE_ROOT` | Installation root of the reference CMake 4.5.1 in the oracle cache. On macOS, it is the `CMake.app/Contents` directory. `env/env.sh` and the output of `scripts/fetch-oracle.sh` set it, and `WEFTI_ORACLE_BIN_DIR` is its `bin` directory. |
+| `WEFTI_ORACLE_SRC` | The CMake 4.5.1 source tree in the oracle cache. `env/env.sh` sets it. `tools/gen/` and `tools/measure/runcmake_eval.py` read it. |
+| `WEFTI_ORACLE_RUNCMAKE_DIR` | The `Tests/RunCMake` directory of `WEFTI_ORACLE_SRC`. `env/env.sh` sets it. `tools/measure/runcmake_eval.py` and `tools/gen/gen_target_init.py` read it. |
+| `WEFTI_ORACLE_SHA256` | Default for `--oracle-sha256` in `tools/measure/cross_toolchain_eval.py`. The script requires this checksum for the oracle binary. |
+| `WEFTI_EVAL_TEMP_DIR` | Base directory for the temporary trees of `tools/measure/runcmake_eval.py`. The default is `/tmp` on Linux and macOS. |
+| `WEFTI_EVAL_FIXTURE_BUILD_DIR` | Build directory for the fixtures of `tools/measure/runcmake_eval.py`, when no command-line option sets it. |
+| `WEFTI_EVAL_FIXTURE_BUILD_JOBS` | Parallel jobs for the fixture build of `tools/measure/runcmake_eval.py`. The default is 2. |
 
 ## CTest script state, measurements, and test settings
 
@@ -135,8 +145,13 @@ The `wefti` program never reads `WEFTI_ORACLE_CMAKE` and never runs upstream `cm
 | `WEFTI_MEASURE_PRELUDE`, `WEFTI_MEASURE_MEMO`, `WEFTI_PROBE_STATS` | Set to `1` to print counters for the `try_compile` setup snapshot, the host file digest memo, or probe admission decisions. |
 | `WEFTI_PROBE_PURITY_LOG` | Write a log of probe purity checks to this path. A relative path resolves from the invocation directory. |
 | `WEFTI_MEASURE_ENTRY`, `WEFTI_MEASURE_ARM`, `WEFTI_MEASURE_CHECKPOINT` | Interruption-test hooks that pause a numbered cache entry publication for up to 60 seconds behind an arm file and checkpoint symlink. |
+| `WEFTI_STAGE_PROFILE` | Set to `release` to make `scripts/stage.sh` stage a release build. The default is `debug`. |
+| `WEFTI_BIN` | The `wefti` binary for `tools/measure/determinism.py`. The default is `target/stage/bin/wefti`. |
+| `WEFTI_BINARY` | Default for `--wefti` in `tools/measure/cross_toolchain_eval.py`. |
+| `WEFTI_CUDA_ARCH`, `WEFTI_HIP_ARCH` | GPU architecture for the CUDA and HIP cases of `tools/measure/cross_toolchain_eval.py`. The defaults are `75` and `gfx906`. |
+| `WEFTI_GIANTS_CACHE_DIR` | Cache directory for the source clones of `tools/measure/bench_giants.py`. The default is `wefti-bench-giants` in `XDG_CACHE_HOME` or `~/.cache`. |
 | `WEFTI_FUZZ_SCALE` | Multiply random CLI integration test case count (default 1, clamped 1 to 100). |
 | `WEFTI_ARCHIVE_INTEROP_CMAKE`, `WEFTI_CTEST_COMPARISON`, `WEFTI_NINJA_TEST_CMAKE`, `WEFTI_TEST_EXECUTABLE`, `WEFTI_TEST_REFERENCE_CMAKE`, `WEFTI_TEST_REFERENCE_CPACK` | Optional reference executables used only by ignored or optional Rust integration tests. |
 | `WEFTI_TEST_INDEX_LOCK_BUILD`, `WEFTI_VS_TEST_OUTPUT` | Internal test paths for instrumentation index locking and Visual Studio fixture output. |
 
-Internal unit tests also read their own variables (`WEFTI_HOST_CONFORMANCE`, `WEFTI_HIDDEN`, `WEFTI_VALUE`, `WEFTI_TEST_UNDECLARED`, `WEFTI_VAR_TEST`, `WEFTI_TEST_EPOCH`, `WEFTI_TEST_UNSET`, `WEFTI_FETCH_LOCK_MODE`, `WEFTI_PROBE_LOG`, `WEFTI_RECEIPT_TEST`, `WEFTI_SHADOW`, `WEFTI_WINPROC_TEST_HELPER`, and `WEFTI_M6_*` wrapper logs). `WEFTI_OPEN_PATH` is an internal variable that passes a file path to a child PowerShell process. `WEFTI_NINJA_LOCK_DIR` is an internal variable that Wefti sets for the regeneration command of a built-in Ninja build. Names such as `WEFTI_HERMETIC_ENV` and `WEFTI_HERMETIC_READ` are hermetic diagnostic codes, not environment variables.
+Internal unit tests also read their own variables (`WEFTI_HOST_CONFORMANCE`, `WEFTI_HIDDEN`, `WEFTI_VALUE`, `WEFTI_TEST_UNDECLARED`, `WEFTI_VAR_TEST`, `WEFTI_TEST_EPOCH`, `WEFTI_TEST_UNSET`, `WEFTI_FETCH_LOCK_MODE`, `WEFTI_PROBE_LOG`, `WEFTI_RECEIPT_TEST`, `WEFTI_SHADOW`, `WEFTI_WINPROC_TEST_HELPER`, and `WEFTI_M6_*` wrapper logs). `WEFTI_OPEN_PATH` is an internal variable that passes a file path to a child PowerShell process. `WEFTI_TEST_OPAQUE_LOG` is an internal variable that `tools/measure/determinism.py` passes to its own child script. `WEFTI_NINJA_LOCK_DIR` is an internal variable that Wefti sets for the regeneration command of a built-in Ninja build. Names such as `WEFTI_HERMETIC_ENV` and `WEFTI_HERMETIC_READ` are hermetic diagnostic codes, not environment variables.

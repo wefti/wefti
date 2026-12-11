@@ -615,8 +615,9 @@ class SiteSeoTests(unittest.TestCase):
                 self.assertNotIn(marker, content, f"Placeholder or unverified claim {marker!r} in {name}")
             self.assertNotRegex(content, r"/(?:Users|home)/", f"Developer home path found in {name}")
         self.assertLessEqual(len(llms.splitlines()), 35)
+        version = json.loads((SITE_DIR / "data" / "facts.json").read_text(encoding="utf-8"))["project"]["version"]
         for content in (llms, full):
-            for required_fact in ("CMake 4.5.1", "v0.3.1", "27,952", "27,953", REPO_URL):
+            for required_fact in ("CMake 4.5.1", f"v{version}", "27,952", "27,953", REPO_URL):
                 self.assertIn(required_fact, content)
         for name in (
             "cmake-replacement.html", "migrate-from-cmake.html", "benchmarks.html",
@@ -1318,10 +1319,13 @@ class SiteSeoTests(unittest.TestCase):
         parser.feed(markup)
         actual = {row[0]: row[1].lower() for row in parser.rows}
         expected = {}
+        version = facts["project"]["version"]
         for entry in facts["availability"]["channels"]:
             expected[entry["channel"]] = entry["status"]
             self.assertIn(entry["verificationUrl"], page.main_links)
             date.fromisoformat(entry["checkedAt"])
+            for linked in re.findall(r"\d+\.\d+\.\d+", entry["verificationUrl"]):
+                self.assertEqual(linked, version, entry["verificationUrl"])
         self.assertEqual(actual, expected)
         self.assertEqual(actual["VS Code extension package"], "downloadable artifact")
         self.assertEqual(actual["WinGet"], "pending")
