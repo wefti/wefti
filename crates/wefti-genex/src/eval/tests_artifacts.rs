@@ -593,3 +593,96 @@ fn target_property_link_recursion_uses_the_current_property_role() {
         .is_ok()
     );
 }
+
+struct NamingHost(
+    Host,
+    std::collections::HashMap<(TargetHandle, ArtifactKind, ArtifactPart), &'static str>,
+);
+
+impl GenexHost for NamingHost {
+    fn find_target(&self, name: &[u8]) -> Option<TargetHandle> {
+        self.0.find_target(name)
+    }
+
+    fn target_name(&self, target: TargetHandle) -> BString {
+        self.0.target_name(target)
+    }
+
+    fn raw_property(&self, target: TargetHandle, name: &[u8]) -> Option<BString> {
+        self.0.raw_property(target, name)
+    }
+
+    fn transitive_property(
+        &mut self,
+        target: TargetHandle,
+        name: &[u8],
+        ctx: &EvalContext,
+    ) -> Result<InterfaceView, GenexError> {
+        self.0.transitive_property(target, name, ctx)
+    }
+
+    fn artifact(
+        &self,
+        target: TargetHandle,
+        kind: ArtifactKind,
+        part: ArtifactPart,
+        _: &ConfigId,
+    ) -> Option<BString> {
+        self.1
+            .get(&(target, kind, part))
+            .map(|value| (*value).into())
+    }
+
+    fn link_closure(
+        &mut self,
+        _: TargetHandle,
+        _: &EvalContext,
+    ) -> Result<Vec<TargetHandle>, GenexError> {
+        Ok(Vec::new())
+    }
+
+    fn definition(&self, name: &[u8]) -> Option<BString> {
+        self.0.definition(name)
+    }
+}
+
+#[test]
+fn file_prefix_and_suffix_follow_unknown_and_framework_naming() {
+    use ArtifactKind::{BundleDir, File, LinkerFile};
+    use ArtifactPart::{Name, Prefix, Suffix};
+
+    let mut host = NamingHost(Host::default(), std::collections::HashMap::new());
+    host.0.set(OTHER, "TYPE", "UNKNOWN_LIBRARY");
+    host.0.set(OTHER, "IMPORTED", "TRUE");
+    host.0.set(LEFT, "TYPE", "SHARED_LIBRARY");
+    host.0.set(LEFT, "FRAMEWORK", "TRUE");
+    host.0.set(RIGHT, "TYPE", "SHARED_LIBRARY");
+    host.0.set(RIGHT, "FRAMEWORK", "TRUE");
+    host.0.set(RIGHT, "IMPORTED", "TRUE");
+    for kind in [File, LinkerFile] {
+        for (target, prefix, suffix) in [
+            (OTHER, "lib", ".so"),
+            (LEFT, "", ""),
+            (RIGHT, "lib", ".dylib"),
+        ] {
+            host.1.insert((target, kind, Prefix), prefix);
+            host.1.insert((target, kind, Suffix), suffix);
+        }
+    }
+    host.1.insert((LEFT, BundleDir, Name), "Left.framework");
+    host.1.insert((RIGHT, BundleDir, Name), "Right.framework");
+    let expression = concat!(
+        "$<TARGET_FILE_PREFIX:other>|$<TARGET_FILE_SUFFIX:other>|",
+        "$<TARGET_LINKER_FILE_PREFIX:other>|$<TARGET_LINKER_FILE_SUFFIX:other>|",
+        "$<TARGET_FILE_PREFIX:left>|$<TARGET_FILE_SUFFIX:left>|",
+        "$<TARGET_LINKER_FILE_PREFIX:left>|$<TARGET_LINKER_FILE_SUFFIX:left>|",
+        "$<TARGET_FILE_PREFIX:right>|$<TARGET_FILE_SUFFIX:right>",
+    );
+    let result = parse(expression.as_bytes())
+        .and_then(|ast| evaluate(&ast, &context(), &mut host))
+        .map(|(value, _)| value);
+    assert_eq!(
+        result,
+        Ok("||||Left.framework/||Left.framework/||lib|.dylib".into())
+    );
+}

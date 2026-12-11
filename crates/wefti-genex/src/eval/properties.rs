@@ -5,7 +5,7 @@ use super::{
     context::is_link_libraries_property,
     targets::{DAGChecker, DAGEntry, FrameKind, valid_target},
 };
-use crate::{EvalContext, GenexError, TargetHandle, parse};
+use crate::{EvalContext, GenexError, GenexHost, TargetHandle, UsageTraversal, parse};
 
 const HEAD_PROPERTY_REQUIRED: &str = "$<TARGET_PROPERTY:prop> may only be used with binary targets.  It may not be used with add_custom_command or add_custom_target.  Specify the target to read a property from using the $<TARGET_PROPERTY:tgt,prop> signature instead.";
 
@@ -120,10 +120,15 @@ impl Evaluator<'_> {
             property.as_slice(),
             b"LINK_LIBRARIES" | b"INTERFACE_LINK_LIBRARIES"
         );
+        let custom = if link_list || built_in || link_evaluation {
+            None
+        } else {
+            self.custom_transitive(target, property, call.ctx)?
+        };
         let transitive = if link_list {
             self.host.directory_policy(b"CMP0189", call.ctx) != Some(false)
         } else {
-            built_in || (!link_evaluation && self.custom_transitive(target, property))
+            built_in || custom.is_some()
         };
         if !transitive {
             let view = self.host.scalar_property(target, property, call.ctx)?;
@@ -164,20 +169,47 @@ impl Evaluator<'_> {
             current: Some(target),
             ..call.ctx.clone()
         };
-        let view = self.host.transitive_property(target, property, &context)?;
+        let view = match custom {
+            Some(traversal) => self
+                .host
+                .custom_transitive_property(target, property, traversal, &context)?,
+            None => self.host.transitive_property(target, property, &context)?,
+        };
         self.flags = self.flags.union(view.flags);
         Ok(view.value)
     }
 
-    fn custom_transitive(&self, target: TargetHandle, property: &[u8]) -> bool {
+    fn custom_transitive(
+        &mut self,
+        target: TargetHandle,
+        property: &[u8],
+        ctx: &EvalContext,
+    ) -> Result<Option<UsageTraversal>, GenexError> {
+        let interface = property.starts_with(b"INTERFACE_");
         let base = property.strip_prefix(b"INTERFACE_").unwrap_or(property);
-        [
-            b"TRANSITIVE_COMPILE_PROPERTIES".as_slice(),
-            b"TRANSITIVE_LINK_PROPERTIES",
-        ]
-        .iter()
-        .filter_map(|key| self.host.raw_property(target, key))
-        .any(|names| list::iter(&names, list::Empty::Drop).any(|name| name.as_ref() == base))
+        for (key, traversal) in [
+            (
+                b"TRANSITIVE_LINK_PROPERTIES".as_slice(),
+                UsageTraversal::Link,
+            ),
+            (b"TRANSITIVE_COMPILE_PROPERTIES", UsageTraversal::Compile),
+        ] {
+            let lists = |target: TargetHandle, host: &dyn GenexHost| {
+                host.raw_property(target, key).is_some_and(|names| {
+                    list::iter(&names, list::Empty::Drop).any(|name| name.as_ref() == base)
+                })
+            };
+            if lists(target, &*self.host)
+                || self
+                    .host
+                    .usage_dependencies(target, interface, traversal, ctx)?
+                    .into_iter()
+                    .any(|dependency| lists(dependency, &*self.host))
+            {
+                return Ok(Some(traversal));
+            }
+        }
+        Ok(None)
     }
 
     pub(super) fn scoped_property(&mut self, call: Call<'_>) -> Value {

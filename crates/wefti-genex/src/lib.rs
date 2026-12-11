@@ -346,6 +346,31 @@ pub trait GenexHost {
         ctx: &EvalContext,
     ) -> Result<Vec<TargetHandle>, GenexError>;
 
+    /// Targets that a usage walk of `target` with `traversal` reaches: its link
+    /// libraries (its interface link libraries when `interface` is set), and their
+    /// interface link libraries transitively. The default reports no targets.
+    fn usage_dependencies(
+        &mut self,
+        _target: TargetHandle,
+        _interface: bool,
+        _traversal: UsageTraversal,
+        _ctx: &EvalContext,
+    ) -> Result<Vec<TargetHandle>, GenexError> {
+        Ok(Vec::new())
+    }
+
+    /// Evaluated property that `TRANSITIVE_COMPILE_PROPERTIES` or
+    /// `TRANSITIVE_LINK_PROPERTIES` makes transitive, walked with `traversal`.
+    fn custom_transitive_property(
+        &mut self,
+        target: TargetHandle,
+        name: &[u8],
+        _traversal: UsageTraversal,
+        ctx: &EvalContext,
+    ) -> Result<InterfaceView, GenexError> {
+        self.transitive_property(target, name, ctx)
+    }
+
     /// Variable value of the evaluation directory (`CMAKE_<LANG>_COMPILER_ID`, and so
     /// on).
     fn definition(&self, name: &[u8]) -> Option<BString>;

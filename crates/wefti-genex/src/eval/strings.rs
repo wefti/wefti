@@ -428,15 +428,6 @@ impl Evaluator<'_> {
         Ok(out)
     }
 
-    pub(super) fn regex(&self, call: Call<'_>, pattern: &[u8]) -> Result<Regex, crate::GenexError> {
-        Regex::new(pattern).map_err(|_| {
-            call.error(format!(
-                "Regular expression \"{}\" cannot compile.",
-                BString::from(pattern)
-            ))
-        })
-    }
-
     pub(super) fn regex_matches(
         &mut self,
         call: Call<'_>,
