@@ -1374,7 +1374,8 @@ mod walk_tests {
         let walk = WalkDirs::fresh(&host);
         let mut pending = vec![root.clone()];
         let mut visited = BTreeSet::new();
-        let mut covered = 0;
+        let mut covered = BTreeSet::new();
+        let mut observed = BTreeSet::new();
         while let Some(directory) = pending.pop() {
             if !visited.insert(directory.clone()) {
                 continue;
@@ -1391,7 +1392,11 @@ mod walk_tests {
                     } => {
                         assert_eq!(host.canonicalize(&child)?, resolved, "{child:?}");
                         assert_eq!(host.metadata(&child, Follow::Yes)?.kind, kind);
-                        covered += usize::from(!observe);
+                        if observe {
+                            observed.insert(child);
+                        } else {
+                            covered.insert(child);
+                        }
                         if kind == FileKind::Dir {
                             pending.push(resolved);
                         }
@@ -1404,7 +1409,23 @@ mod walk_tests {
                 }
             }
         }
-        assert!(covered >= 12, "{covered}");
+        for name in [
+            "one",
+            "multi",
+            "sub/back",
+            "chain1",
+            "chain2",
+            "viadir",
+            "after-link",
+            "trailing",
+            "inner-dot",
+            "double",
+        ] {
+            assert!(covered.contains(&root.join(name)), "{name}: {covered:?}");
+        }
+        for name in ["updir", "dir-out", "up-in", "parent", "absolute"] {
+            assert!(observed.contains(&root.join(name)), "{name}: {observed:?}");
+        }
         Ok(())
     }
 }

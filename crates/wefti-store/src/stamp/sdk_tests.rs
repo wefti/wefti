@@ -1086,7 +1086,7 @@ mod native {
     }
 
     #[test]
-    fn links_inside_the_sdk_need_no_recheck() -> HostResult<()> {
+    fn only_links_that_leave_the_sdk_need_a_recheck() -> HostResult<()> {
         let (_temp, system, root) = system()?;
         let include = sdk(system.as_ref(), &root.join("sdk"))?;
         system.symlink(Path::new("../include/sub/b.h"), &include.join("up"))?;
@@ -1101,7 +1101,8 @@ mod native {
         let session = Session::new(&system, &root.join("cache"));
         session.digests(&system, std::slice::from_ref(&include))?;
         let listing = kept(&session.memo, &include)?;
-        assert!(listing.links.is_empty());
+        let paths: Vec<_> = listing.links.iter().map(|link| link.path.clone()).collect();
+        assert_eq!(paths, [include.join("up")]);
         assert!(listing.protected_generation.is_some());
         Ok(())
     }
