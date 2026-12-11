@@ -14,18 +14,19 @@ TARGET_DIR="${CARGO_TARGET_DIR:-$ROOT/target}"
 case "$TARGET_DIR" in /*) ;; *) TARGET_DIR="$ROOT/$TARGET_DIR" ;; esac
 PROFILE="${WEFTI_STAGE_PROFILE:-debug}"
 if [[ "$PROFILE" == "release" ]]; then
-  cargo build --locked --release --bin wefti --target-dir "$TARGET_DIR"
-  BIN_SRC="$TARGET_DIR/release/wefti"
+  cargo build --locked --release --bin wefti --bin wefti-verify --target-dir "$TARGET_DIR"
+  BIN_DIR="$TARGET_DIR/release"
 else
-  cargo build --locked --bin wefti --target-dir "$TARGET_DIR"
-  BIN_SRC="$TARGET_DIR/debug/wefti"
+  cargo build --locked --bin wefti --bin wefti-verify --target-dir "$TARGET_DIR"
+  BIN_DIR="$TARGET_DIR/debug"
 fi
 
 STAGE="$ROOT/target/stage"
 rm -rf "$STAGE"
 mkdir -p "$STAGE/bin" "$STAGE/share/cmake-4.5"
 
-cp "$BIN_SRC" "$STAGE/bin/wefti"
+cp "$BIN_DIR/wefti" "$STAGE/bin/wefti"
+cp "$BIN_DIR/wefti-verify" "$STAGE/bin/wefti-verify"
 ln -sf wefti "$STAGE/bin/cmake"
 ln -sf wefti "$STAGE/bin/ctest"
 ln -sf wefti "$STAGE/bin/cpack"
@@ -37,4 +38,4 @@ ln -s "$ROOT/modules/cmake-4.5/Modules" "$STAGE/share/cmake-4.5/Modules"
 ln -s "$ROOT/modules/cmake-4.5/Templates" "$STAGE/share/cmake-4.5/Templates"
 ln -s "$ROOT/modules/cmake-4.5/Help" "$STAGE/share/cmake-4.5/Help"
 
-echo "Staged wefti at $STAGE/bin/{wefti,cmake,ctest,cpack,ccmake,wefti-lsp} with share/cmake-4.5"
+echo "Staged wefti at $STAGE/bin/{wefti,cmake,ctest,cpack,ccmake,wefti-lsp,wefti-verify} with share/cmake-4.5"

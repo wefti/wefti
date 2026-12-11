@@ -753,7 +753,11 @@ _wefti_completions() {
             return 0
         fi
         if [[ $COMP_CWORD -eq 2 ]]; then
-            COMPREPLY=( $(compgen -W "enable disable status -h --help" -- "$cur") )
+            COMPREPLY=( $(compgen -W "enable disable status install uninstall -h --help" -- "$cur") )
+        elif [[ $COMP_CWORD -eq 3 && ( "$second" == "install" || "$second" == "uninstall" ) ]]; then
+            COMPREPLY=( $(compgen -W "ninja" -- "$cur") )
+        elif [[ "$second" == "install" || "$second" == "uninstall" ]]; then
+            COMPREPLY=( $(compgen -W "--dir -h --help" -- "$cur") )
         else
             COMPREPLY=( $(compgen -W "--dir --write-rc -h --help" -- "$cur") )
         fi

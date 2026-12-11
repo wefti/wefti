@@ -721,10 +721,15 @@ Register-ArgumentCompleter -Native -CommandName wefti -ScriptBlock {
 
     # Subcommand: wefti shim
     if ($first -eq 'shim' -and $inSubcommand) {
+        if (($second -eq 'install' -or $second -eq 'uninstall') -and $priorArgs.Count -eq 1) {
+            return & $matchOptions @(@{ Name = 'ninja'; Tip = 'The optional Ninja shim' }) $wordToComplete
+        }
         $shimOpts = @(
             @{ Name = 'enable'; Tip = 'Create the shim links' }
             @{ Name = 'disable'; Tip = 'Remove the shim links' }
             @{ Name = 'status'; Tip = 'Show the shim state' }
+            @{ Name = 'install'; Tip = 'Create an optional tool shim' }
+            @{ Name = 'uninstall'; Tip = 'Remove an optional tool shim' }
             @{ Name = '--dir'; Tip = 'Use this shim directory' }
             @{ Name = '--write-rc'; Tip = 'Add the PATH block to the shell startup file' }
             @{ Name = '-h'; Tip = 'Show shim help' }

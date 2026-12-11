@@ -35,6 +35,11 @@ function __wefti_needs_second_token
     test (count $tokens) -eq 2; and test "$tokens[2]" = "$argv[1]"
 end
 
+function __wefti_needs_shim_tool
+    set -l tokens (commandline -opc)
+    test (count $tokens) -eq 3; and test "$tokens[2]" = shim; and contains -- "$tokens[3]" install uninstall
+end
+
 function __wefti_verify_before_sep
     set -l tokens (commandline -opc)
     test (count $tokens) -ge 2; and test "$tokens[2]" = "verify"; and not contains -- "--" $tokens
@@ -354,6 +359,9 @@ complete -c wefti -n '__wefti_in_mode watch' -s h -l help -d "Show watch help"
 # Subcommand: shim
 complete -c wefti -n __wefti_needs_subcommand -f -a shim -d "Make cmake, ctest, cpack, and ccmake run Wefti"
 complete -c wefti -n '__wefti_needs_second_token shim' -f -a "enable disable status"
+complete -c wefti -n '__wefti_needs_second_token shim' -f -a install -d "Create an optional tool shim"
+complete -c wefti -n '__wefti_needs_second_token shim' -f -a uninstall -d "Remove an optional tool shim"
+complete -c wefti -n '__wefti_needs_shim_tool' -f -a ninja -d "The optional Ninja shim"
 complete -c wefti -n '__wefti_in_mode shim' -l dir -r -a '(__fish_complete_directories)' -d "Use this shim directory"
 complete -c wefti -n '__wefti_in_mode shim' -l write-rc -d "Add the PATH block to the shell startup file"
 complete -c wefti -n '__wefti_in_mode shim' -s h -l help -d "Show shim help"

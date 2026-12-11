@@ -1,5 +1,36 @@
 
 wefti extensions
+  wefti build [<dir>] [<targets>...] [-j N] [-k N] [-n] [-v]
+              [--config <cfg>] [--profile[=<dir>]] [-t <tool> [args...]]
+                               Build with the built-in Ninja executor.
+  wefti test [<dir>] [-j N] [-C <cfg>] [--failed] [--watch]
+             [-R|-E <regex>] [-L|-LE <label>] [--slow] [--timeout <secs>]
+                               Run CTest tests with the Wefti reporter.
+  wefti new <name> [--exe|--lib] [--lang c|cxx] [--std <N>] [--test]
+                   [--preset|--no-preset]
+                               Create a project in a new directory.
+  wefti init [--name <name>] [same options as new]
+                               Create a project in the current directory.
+  wefti add <spec> [--name <dep>] [--target <tgt>] [--link <library>]
+                   [--private|--public|--interface] [--sha256 <hex>]
+                   [--tag <ref>] [--commit <sha>] [--no-lock] [--dry-run]
+  wefti add --find <Package> [--components <c1,c2,...>] [--target <tgt>]
+                   [--link <library>] [--no-lock] [--dry-run]
+                               Add a dependency to CMakeLists.txt.
+  wefti remove <name> [--target <tgt>] [--no-lock] [--dry-run]
+                               Remove a dependency from CMakeLists.txt.
+  wefti env [--arch x64|arm64|x86] [--vs <version>]
+            [--json | --shell pwsh|cmd|bash|zsh|sh] [-- <command>...]
+                               Show the toolchain environment or run a command
+                               with it.
+  wefti modernize [<path>...] [--diff] [--apply] [--allow-behavior-change]
+                  [--rule <id>]... [--no-verify] [-G <gen>] [-B <dir>] [--json]
+                               Rewrite old CMake patterns.
+  wefti sbom [<dir>] [--format spdx|cyclonedx] [--output <file>]
+             [--source <src-dir>]
+                               Write a software bill of materials.
+  wefti audit [<dir>] [--source <src-dir>] [--json] [--osv]
+                               Check dependency pins, hashes, and advisories.
   wefti explain <name> [-B <build-dir>] [--target|--var]
                 [--flag|--define|--include|--dep <val>]
                 [--config <cfg>] [--filter <val>] [--json]
@@ -34,8 +65,10 @@ wefti extensions
   wefti verify [--json] [--timeout <secs>] [--oracle <path>] -- <configure args>
   wefti doctor [-B <build-dir>]
                                Show tool paths, probe cache, and build drift.
-  wefti cache [status|dir|clear|export <file>|import <file> [--sha256 <hex>]]
-                               Inspect, clear, export, or import probe cache.
+  wefti cache [status|dir|clear|remote|pull|push|export <file>
+              |import <file> [--sha256 <hex>]]
+                               Inspect, clear, share, export, or import the
+                               probe cache.
   wefti ccmake [options]       Start the interactive cache editor TUI.
   wefti ctest [options]        Run the bundled ctest driver.
   wefti cpack [options]        Run the bundled cpack driver.
@@ -45,6 +78,8 @@ wefti extensions
                                Configure again when a listfile changes.
   wefti shim enable|disable|status [--dir <path>] [--write-rc]
                                Make cmake, ctest, cpack, and ccmake run wefti.
+  wefti shim install|uninstall ninja [--dir <path>]
+                               Add or remove the optional Ninja shim.
   wefti self-update [--check] [--version <v>] [--force]
                                Install the latest wefti release.
   --diagnostics=cmake|rich     Select the diagnostic format.

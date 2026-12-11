@@ -167,9 +167,10 @@ jobs:
             scripts/stage.sh
           else
             source env/env.sh
-            cargo build --locked --bin wefti --bin wefti-shim --target-dir target
+            cargo build --locked --bin wefti --bin wefti-shim --bin wefti-verify --target-dir target
             mkdir -p target/stage/bin target/stage/share
             cp target/debug/wefti.exe target/stage/bin/wefti.exe
+            cp target/debug/wefti-verify.exe target/stage/bin/wefti-verify.exe
             cp target/debug/wefti-shim.exe target/stage/bin/wefti-shim.exe
             for tool in cmake ctest cpack ccmake wefti-lsp; do
               cp target/debug/wefti-shim.exe "target/stage/bin/$tool.exe"

@@ -463,9 +463,14 @@ _wefti_watch() {
     '(-h --help)'{-h,--help}'[Show watch help]'
 }
 
+_wefti_shim_tool() {
+  [[ ${line[1]} == (install|uninstall) ]] && _values 'tool' 'ninja[The optional Ninja shim]'
+}
+
 _wefti_shim() {
   _arguments -s -S \
-    '1:action:((enable\:"Create the shim links" disable\:"Remove the shim links" status\:"Show the shim state"))' \
+    '1:action:((enable\:"Create the shim links" disable\:"Remove the shim links" status\:"Show the shim state" install\:"Create an optional tool shim" uninstall\:"Remove an optional tool shim"))' \
+    '2::tool:_wefti_shim_tool' \
     '--dir=[Use this shim directory]:directory:_directories' \
     '--write-rc[Add the PATH block to the shell startup file]' \
     '(-h --help)'{-h,--help}'[Show shim help]'
