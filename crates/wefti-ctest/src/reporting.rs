@@ -622,12 +622,8 @@ impl<'a> Report<'a> {
         let mut subprojects = BTreeMap::<BString, (Duration, usize)>::new();
         let mut labels_total = BTreeMap::<BString, (Duration, usize)>::new();
         let records = self.records.borrow();
-        for (test, _) in plan
-            .tests
-            .iter()
-            .zip(statuses)
-            .filter(|(_, status)| status.is_some())
-        {
+        // CTest lists the labels of a test that did not run, with no time.
+        for (test, status) in plan.tests.iter().zip(statuses) {
             let elapsed = records
                 .get(&test.number)
                 .map_or(Duration::ZERO, |record| record.elapsed);
@@ -639,8 +635,10 @@ impl<'a> Report<'a> {
                     &mut labels_total
                 };
                 let (time, count) = totals.entry(label).or_default();
-                *time = time.saturating_add(weighted);
-                *count += 1;
+                if status.is_some() {
+                    *time = time.saturating_add(weighted);
+                    *count += 1;
+                }
             }
         }
         for (title, enabled, totals) in [
@@ -651,7 +649,7 @@ impl<'a> Report<'a> {
                 self.write(format_args!("\n{title} Time Summary:\n"));
                 for (label, (time, count)) in totals {
                     let spaces = " ".repeat(width + 4 - label.len());
-                    let suffix = if count == 1 { "" } else { "s" };
+                    let suffix = if count > 1 { "s" } else { "" };
                     self.write(format_args!(
                         "{label}{spaces}= {:>6.2} sec*proc ({count} test{suffix})\n",
                         time.as_secs_f64()

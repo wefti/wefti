@@ -489,6 +489,12 @@ pub(crate) fn execute(
             });
             let mut output = run.stdout;
             output.extend(run.stderr);
+            // CTest reads a NUL byte of test output as a line break.
+            for byte in &mut output {
+                if *byte == 0 {
+                    *byte = b'\n';
+                }
+            }
             let mut result = match run.results.first() {
                 Some(ProcessResult::Exited(code)) => ResultLine {
                     exit_code: Some(*code),

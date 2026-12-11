@@ -294,6 +294,53 @@ The following tests FAILED:
 }
 
 #[test]
+fn shows_each_nul_byte_of_test_output_as_a_line_break() -> TestResult {
+    let host = tree("add_test(nul \"/work/tool\")\n")?;
+    host.seed_file(Path::new("/work/tool"), b"")?;
+    host.set_command_handler(|_, _, _| Ok(output(ProcessResult::Exited(0), b"a\0b\nc\0\0d")))?;
+    assert_eq!(invoke(&host, &["-V"]), 0);
+    let stdout = String::from_utf8(host.stream_bytes(Stream::Stdout).to_vec())?;
+    assert!(stdout.contains("1: a\n1: b\n1: c\n1: \n1: d\n"), "{stdout}");
+    let log = state::last_log(host.as_ref(), Path::new("/work"))?.ok_or("Missing test log")?;
+    assert!(String::from_utf8(log)?.contains("a\nb\nc\n\nd"));
+    Ok(())
+}
+
+#[test]
+fn label_summary_lists_the_labels_of_tests_that_did_not_run() -> TestResult {
+    let host = tree(
+        r#"
+add_test(f "/work/tool" fail)
+add_test(g "/work/tool")
+add_test(h "/work/tool")
+set_tests_properties(g PROPERTIES LABELS lab)
+set_tests_properties(h PROPERTIES LABELS "lab;other")
+"#,
+    )?;
+    host.seed_file(Path::new("/work/tool"), b"")?;
+    host.set_command_handler(|_, request, _| {
+        let code = if request.pipeline[0].args.is_empty() {
+            0
+        } else {
+            1
+        };
+        Ok(output(ProcessResult::Exited(code), b""))
+    })?;
+    assert_eq!(invoke(&host, &["--stop-on-failure"]), 8);
+    let stdout = String::from_utf8(host.stream_bytes(Stream::Stdout).to_vec())?;
+    assert!(
+        stdout.contains(
+            "\n0% tests passed, 1 tests failed out of 1\n\n\
+             Label Time Summary:\n\
+             lab      =   0.00 sec*proc (0 test)\n\
+             other    =   0.00 sec*proc (0 test)\n"
+        ),
+        "{stdout}"
+    );
+    Ok(())
+}
+
+#[test]
 fn aligns_start_lines_with_the_progress_column() -> TestResult {
     let script: String = (1..=10)
         .map(|index| format!("add_test(t{index} \"/work/tool\")\n"))
@@ -723,6 +770,22 @@ fn no_arguments_without_a_test_file_prints_the_short_usage() -> TestResult {
         BString::from(
             "*********************************\nNo test configuration file found!\n*********************************\n"
         )
+    );
+    Ok(())
+}
+
+#[test]
+fn a_positional_argument_without_a_test_file_runs_an_empty_project() -> TestResult {
+    let host = Arc::new(PureHost::default());
+    host.create_dir_all(Path::new("/work"))?;
+    assert_eq!(invoke(&host, &["foo"]), 0);
+    assert_eq!(
+        host.stream_bytes(Stream::Stdout),
+        BString::from("Test project /work\n")
+    );
+    assert_eq!(
+        host.stream_bytes(Stream::Stderr),
+        BString::from("No tests were found!!!\n")
     );
     Ok(())
 }
