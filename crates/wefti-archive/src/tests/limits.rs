@@ -632,6 +632,47 @@ fn grzip_external_filter_respects_output_limit() -> TestResult {
     Ok(())
 }
 
+#[test]
+fn extraction_without_external_filters_does_not_run_grzip() -> TestResult {
+    use std::sync::Arc;
+    use std::sync::atomic::{AtomicBool, Ordering};
+
+    let host = test_host();
+    let bin_dir = if cfg!(windows) {
+        Path::new("C:\\bin")
+    } else {
+        Path::new("/bin")
+    };
+    let grzip = bin_dir.join(format!("grzip{}", std::env::consts::EXE_SUFFIX));
+    host.seed_file(&grzip, b"")?;
+    host.set_permissions(&grzip, 0o755)?;
+    host.env_set(b"PATH", Some(&wefti_host::path::from_native(bin_dir)));
+    let ran = Arc::new(AtomicBool::new(false));
+    let handler_ran = Arc::clone(&ran);
+    host.set_command_handler(move |_, _, _| {
+        handler_ran.store(true, Ordering::SeqCst);
+        Ok(wefti_host::RunOutput {
+            results: vec![wefti_host::ProcessResult::Exited(0)],
+            stdout: vec![0; 1024],
+            ..Default::default()
+        })
+    })?;
+    let archive = Path::new("/untrusted.tar.grz");
+    host.seed_file(archive, b"GRZipII\0payload")?;
+    let options = extract_options();
+    let strict = extract_archive(
+        &host,
+        archive,
+        options.with_confined_links().without_external_filters(),
+    );
+    assert!(strict.is_err_and(|error| error.message.contains("grzip")));
+    assert!(!ran.load(Ordering::SeqCst));
+    assert!(absent(&host, "/extract"));
+    assert!(extract_archive(&host, archive, &options).is_ok());
+    assert!(ran.load(Ordering::SeqCst));
+    Ok(())
+}
+
 fn ustar_magic_gnu_longname_tar(
     long_path: &[u8],
     corrupt_checksum: bool,

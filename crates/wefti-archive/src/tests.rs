@@ -10,6 +10,7 @@ use super::*;
 
 mod apple_double;
 mod limits;
+mod modes;
 #[cfg(unix)]
 mod oracle;
 mod paths;
@@ -837,6 +838,38 @@ fn ar_lists_and_extracts_members_with_short_gnu_and_bsd_names() -> TestResult {
 }
 
 #[test]
+fn compressed_ar_larger_than_the_memory_stage_lists_and_extracts() -> TestResult {
+    use std::io::Write;
+
+    let large: Vec<u8> = (0..3 * 1024 * 1024)
+        .map(|index| (index % 251) as u8)
+        .collect();
+    let mut plain = b"!<arch>\n".to_vec();
+    plain.extend(ar_member("large.bin/", &large));
+    plain.extend(ar_member("tail.txt/", b"tail"));
+    let mut encoder = crate::codec::Encoder::new(Some(TarCompression::Gzip), None, 1)?;
+    encoder.write_all(&plain)?;
+    let host = test_host();
+    let archive = Path::new("/archive.a.gz");
+    host.seed_file(archive, &encoder.finish()?)?;
+    let expected = names(&["large.bin", "tail.txt"]);
+    assert_eq!(
+        list_command_archive(&host, archive, Vec::new(), None)?,
+        expected
+    );
+    assert_eq!(
+        extract_archive(&host, archive, &extract_options())?,
+        expected
+    );
+    assert!(read_bytes(&host, Path::new("/extract/large.bin"), 4 * 1024 * 1024)? == large);
+    assert_eq!(
+        read_bytes(&host, Path::new("/extract/tail.txt"), 16)?,
+        b"tail"
+    );
+    Ok(())
+}
+
+#[test]
 fn ar_rejects_unsafe_names_and_truncated_members_before_extraction() -> TestResult {
     let host = test_host();
     let archive = Path::new("/archive");
@@ -902,12 +935,7 @@ fn compressed_ar_archives_list_and_extract_within_bounds() -> TestResult {
         let bounded_err = crate::extract::run_with_output_limit(
             &host,
             archive,
-            ExtractRequest {
-                options: &bounded_opts,
-                confined_links: false,
-                mac_extensions: false,
-                collect_names: true,
-            },
+            ExtractRequest::from(&bounded_opts).with_mac_extensions(false),
             crate::extract::Listing::Names,
             1,
         )
