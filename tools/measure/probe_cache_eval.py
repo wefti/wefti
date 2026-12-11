@@ -1201,6 +1201,7 @@ def env_inert(args, root: Path, row: dict) -> None:
         "GITHUB_RUN_ID": "1001",
         "CI_JOB_ID": "job-a",
         "RUNNER_NAME": "runner-a",
+        "WEFTI_TRAP": "alpha",
     }
     env_warm = {
         **base_env,
@@ -1210,11 +1211,12 @@ def env_inert(args, root: Path, row: dict) -> None:
         "TERM_SESSION_ID": "wefti-session-b",
         "GITHUB_RUN_ID": "2002",
         "CI_JOB_ID": "job-b",
-        # The runner name stays in the probe key: configure inputs can read it.
-        "RUNNER_NAME": "runner-a",
+        "RUNNER_NAME": "runner-b",
+        # An unlisted variable stays in the probe key: a compiler can read it.
+        "WEFTI_TRAP": "alpha",
     }
     row["mutated_vars"] = ["PWD", "OLDPWD", "SHLVL", "TERM_SESSION_ID",
-                           "GITHUB_RUN_ID", "CI_JOB_ID"]
+                           "GITHUB_RUN_ID", "CI_JOB_ID", "RUNNER_NAME"]
     calls = row["compiler_calls"] = {}
 
     cold, calls["cold"] = configure(args, case, "cold", env_cold, cwd=cwd_a)
@@ -1235,14 +1237,14 @@ def env_inert(args, root: Path, row: dict) -> None:
     if audit_store(store) != entries:
         raise ValueError("The inert-env warm lane changed the seeded probe entries.")
 
-    # A changed runner name is a different probe key: compile again, like CMake.
-    env_runner = {**env_warm, "RUNNER_NAME": "runner-c"}
-    runner, calls["runner"] = configure(args, case, "runner", env_runner, cwd=cwd_b)
-    require_calls(calls, "runner", 1)
-    oracle_runner, calls["oracle_runner"] = configure(
-        args, case, "oracle-runner", env_runner, oracle=True, cwd=cwd_b)
-    require_calls(calls, "oracle_runner", 1)
-    compare(runner, oracle_runner, PARITY_KEYS, "Changed-runner CMake parity")
+    # A changed unlisted variable is a different probe key: compile again, like CMake.
+    env_trap = {**env_warm, "WEFTI_TRAP": "beta"}
+    trap, calls["trap"] = configure(args, case, "trap", env_trap, cwd=cwd_b)
+    require_calls(calls, "trap", 1)
+    oracle_trap, calls["oracle_trap"] = configure(
+        args, case, "oracle-trap", env_trap, oracle=True, cwd=cwd_b)
+    require_calls(calls, "oracle_trap", 1)
+    compare(trap, oracle_trap, PARITY_KEYS, "Changed-trap CMake parity")
 
 
 def _read_try_run_outputs(data: dict) -> dict:
@@ -2771,7 +2773,7 @@ EXTENDED_CASES: tuple[CaseSpec, ...] = (
              "Refuse to cache probes using plugin, linker, host-arch, or profile flags.",
              flag_plugin),
     CaseSpec("env-inert", "G3", "extended",
-             "Hit the probe cache across mutated proven-inert shell and CI variables; a new RUNNER_NAME compiles again.",
+             "Hit the probe cache across mutated proven-inert shell and CI variables; a changed unlisted variable compiles again.",
              env_inert),
     CaseSpec("run-env", "G3", "extended",
              "Compile and run try_run fresh in each build directory with changed runtime environment variables.",

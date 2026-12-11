@@ -617,8 +617,12 @@ class ExtendedTrapBehaviorTests(unittest.TestCase):
         sample = _sample_probe_output()
         published = {self.root / "e.entry": pce.PublishedProbe("b" * 64, sample["copies"][0])}
 
-        for warm_calls, should_pass in ((0, True), (1, False)):
-            case_root = self.root / f"inert-{warm_calls}"
+        for warm_calls, trap_calls, error_pattern in (
+            (0, 1, None),
+            (1, 1, "Wrong compiler call count in the warm lane"),
+            (0, 0, "Wrong compiler call count in the trap lane"),
+        ):
+            case_root = self.root / f"inert-{warm_calls}-{trap_calls}"
             args = _make_args(case_root)
             seen_envs = {}
             seen_cwds = {}
@@ -627,25 +631,30 @@ class ExtendedTrapBehaviorTests(unittest.TestCase):
             def fake_configure(_args, _case, name, env, *, oracle=False, cwd=None, **_kw):
                 seen_envs[name] = dict(env)
                 seen_cwds[name] = cwd
-                if oracle or name in ("cold", "runner"):
+                if oracle or name == "cold":
                     return sample, 1
-                return sample, warm_calls
+                return sample, trap_calls if name == "trap" else warm_calls
 
             with (
                 mock.patch.object(pce, "configure", side_effect=fake_configure),
                 mock.patch.object(pce, "audit_store", return_value=published),
             ):
-                if should_pass:
+                if error_pattern is None:
                     pce.env_inert(args, case_root, row)
                     self.assertNotEqual(seen_cwds["cold"], seen_cwds["warm"])
                     for var in row["mutated_vars"]:
                         self.assertNotEqual(seen_envs["cold"][var], seen_envs["warm"][var], var)
-                    self.assertNotIn("RUNNER_NAME", row["mutated_vars"])
-                    self.assertEqual(seen_envs["cold"]["RUNNER_NAME"], seen_envs["warm"]["RUNNER_NAME"])
-                    self.assertNotEqual(seen_envs["warm"]["RUNNER_NAME"], seen_envs["runner"]["RUNNER_NAME"])
-                    self.assertEqual(seen_envs["runner"], seen_envs["oracle-runner"])
+                    self.assertIn("RUNNER_NAME", row["mutated_vars"])
+                    self.assertNotIn("WEFTI_TRAP", row["mutated_vars"])
+                    self.assertEqual(seen_envs["cold"]["WEFTI_TRAP"], seen_envs["warm"]["WEFTI_TRAP"])
+                    trap_env = dict(seen_envs["trap"])
+                    self.assertNotEqual(trap_env.pop("WEFTI_TRAP"), seen_envs["warm"]["WEFTI_TRAP"])
+                    warm_env = dict(seen_envs["warm"])
+                    warm_env.pop("WEFTI_TRAP")
+                    self.assertEqual(trap_env, warm_env)
+                    self.assertEqual(seen_envs["trap"], seen_envs["oracle-trap"])
                 else:
-                    with self.assertRaisesRegex(ValueError, "Wrong compiler call count in the warm lane"):
+                    with self.assertRaisesRegex(ValueError, error_pattern):
                         pce.env_inert(args, case_root, row)
 
     def test_run_env_compiles_fresh_and_publishes_no_entry(self):
