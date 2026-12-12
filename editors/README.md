@@ -37,25 +37,22 @@ Turn off other CMake extensions and language servers in the same project, so tha
 
 ## VS Code
 
-The extension adds syntax highlighting, the language server, formatting, and a debugger for configure runs. It finds Wefti without any settings. Build and install it from a copy of the Wefti repository.
+The extension adds syntax highlighting, the language server, formatting, and configure debugging. It can find Wefti on `PATH`. Download `wefti-0.4.1.vsix` from GitHub Releases. [v0.4.1 VSIX](https://github.com/wefti/wefti/releases/download/v0.4.1/wefti-0.4.1.vsix)
 
 ```sh
-cd editors/vscode
-npm install
-npm run package
-code --install-extension wefti-*.vsix
+code --install-extension wefti-0.4.1.vsix
 ```
 
-The [extension guide](vscode/README.md) covers format on save and debugging.
+The extension guide covers format on save, debugging, and how to build the VSIX from source. [VS Code extension](vscode/README.md)
 
 ## Cursor, VSCodium, and Windsurf
 
-These editors run the same extension. Cursor and VSCodium get extensions from the Open VSX registry. Until the Wefti extension is listed there, build the `.vsix` file as shown for VS Code and install it with the command of your editor.
+These editors use the same VSIX. Install the v0.4.1 release package with the command of your editor. Publishing to the Visual Studio Marketplace and Open VSX is pending for v0.4.1.
 
 ```sh
-cursor --install-extension wefti-*.vsix
-codium --install-extension wefti-*.vsix
-windsurf --install-extension wefti-*.vsix
+cursor --install-extension wefti-0.4.1.vsix
+codium --install-extension wefti-0.4.1.vsix
+windsurf --install-extension wefti-0.4.1.vsix
 ```
 
 ## Zed
@@ -118,14 +115,17 @@ CLion keeps its own CMake support, and shows the results from `wefti-lsp` next t
 
 ## Terminal commands that fit your editor
 
-Two commands of the `wefti` program help while you edit. Run them in the terminal of your editor.
+Run these commands in the terminal of your editor.
 
 ```sh
 wefti watch -B build --build          # configure and build again each time you save
 wefti explain --why-rebuilt -B build  # what changed since the last configure
+wefti test build --watch              # rebuild and test when source files change
 ```
 
 `wefti watch` checks `CMakeLists.txt`, `*.cmake`, and the presets files every 300 ms, and it keeps watching after a failed configure. Add `--test` to run `ctest` and `--preset <name>` to use a configure preset. `wefti explain --why-rebuilt` compares the receipts of the last two native configures. To update Wefti, run `wefti self-update`, then restart the language server in your editor.
+
+Use `--no-motion` with `wefti test` for plain output in the editor terminal. See [Terminal progress](../docs/TOOLING.md#terminal-progress).
 
 ## pre-commit
 

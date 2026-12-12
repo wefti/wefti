@@ -20,19 +20,21 @@ irm https://wefti.dev/install.ps1 | iex
 
 The Pages workflow copies `scripts/install.sh` and `scripts/install.ps1` from the `main` branch to the site, so the short URLs serve the current scripts. The long `raw.githubusercontent.com` URLs of earlier releases still work.
 
-Or use a package manager, a Python package, or a container image.
+Use a release archive or a package manager to install v0.4.1.
 
 | Method | Command |
 | --- | --- |
-| Homebrew | `brew install wefti/tap/wefti` |
-| Scoop | `scoop bucket add wefti https://github.com/wefti/scoop-bucket`, then `scoop install wefti/wefti` |
-| WinGet | The first submission is for v0.3.1. Use the Windows installer or Scoop for v0.4.1. |
+| GitHub | [Download a v0.4.1 archive](https://github.com/wefti/wefti/releases/tag/v0.4.1) |
+| Homebrew | `brew install wefti/tap/wefti`. [Tap formula](https://github.com/wefti/homebrew-tap/blob/main/Formula/wefti.rb) |
+| Scoop | `scoop bucket add wefti https://github.com/wefti/scoop-bucket`, then `scoop install wefti/wefti`. [Bucket manifest](https://github.com/wefti/scoop-bucket/blob/main/bucket/wefti.json) |
+| WinGet | Use the Windows installer or Scoop for v0.4.1. The [first WinGet submission](https://github.com/microsoft/winget-pkgs/pull/495618) is for v0.3.1. |
 | Nix | `nix profile install github:wefti/wefti` |
 | `cargo-binstall` | `cargo binstall --git https://github.com/wefti/wefti wefti-cli` |
-| PyPI (from 0.3.1) | `pip install wefti`, and `pip install wefti-cmake` where `cmake` should run Wefti |
-| Container (restricted access) | `docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:latest -S . -B build` |
+| PyPI | `pip install wefti==0.4.1`. Use `pip install wefti-cmake==0.4.1` where `cmake` must run Wefti. [wefti](https://pypi.org/project/wefti/0.4.1/), [wefti-cmake](https://pypi.org/project/wefti-cmake/0.4.1/) |
 
-The `winget` command works after `microsoft/winget-pkgs` accepts the package. In CI on GitHub, use the [`setup-wefti`](../actions/setup-wefti/README.md) action. In a pre-commit setup, use the hooks of `.pre-commit-hooks.yaml`, which the [editor guide](../editors/README.md#pre-commit) explains.
+GitHub Releases also provides the v0.4.1 VSIX and its checksum. Marketplace publication and a new WinGet submission are pending for this release. GitHub Container Registry denies anonymous access to the image. See the [VS Code installation steps](../editors/vscode/README.md#install) and the [installation channel status](https://wefti.dev/install.html#availability).
+
+In GitHub Actions, use the `setup-wefti` action. For pre-commit, use the hooks in `.pre-commit-hooks.yaml`. [Setup Wefti](../actions/setup-wefti/README.md), [pre-commit hooks](../editors/README.md#pre-commit)
 
 ### Nix
 
@@ -78,11 +80,11 @@ Install `wefti-cmake` only where `cmake` should run Wefti. A Python project that
 
 ### Container image
 
-From version 0.3.1, the `publish-ghcr` job of the release workflow pushes a multi-platform image for `linux/amd64` and `linux/arm64`. The image can configure and build a C or C++ project with Ninja. Anonymous users cannot download the v0.4.1 image.
+From version 0.3.1, the `publish-ghcr` job of the release workflow pushes a multi-platform image for `linux/amd64` and `linux/arm64`. The image can configure and build a C or C++ project with Ninja. To run these commands, sign in to `ghcr.io` with an account that has access to `wefti/wefti`.
 
 ```sh
-docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:latest -S /work -B /work/build -G Ninja
-docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:latest --build /work/build
+docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:0.4.1 -S /work -B /work/build -G Ninja
+docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:0.4.1 --build /work/build
 ```
 
 The image has the tags `latest` and the release version, for example `0.4.1`. It uses `debian:trixie-slim` as its base, because the release binaries need a newer C library than Debian 12 provides. It adds Ninja, GCC, G++, and CA certificates. Its entry point is `wefti`, its working directory is `/work`, and the CMake data lives in `/usr/local/share/cmake-4.5`. The `cmake`, `ctest`, `cpack`, and `ccmake` names are in `/usr/local/bin`, so call them with `--entrypoint`.
@@ -105,7 +107,7 @@ On Windows, each shim is a copy of `wefti-shim.exe`, and a `wefti.target` file i
 
 ## Commands on `PATH`
 
-Homebrew, Scoop, WinGet, and Nix add only `wefti`, `wefti-lsp`, and `wefti-verify` to `PATH`. The `cmake`, `ctest`, `cpack`, and `ccmake` commands stay in a private directory of the package, so the package does not clash with your CMake. To replace CMake, put that directory at the start of `PATH`.
+Homebrew, Scoop, and the default Nix package add `wefti`, `wefti-lsp`, and `wefti-verify` to `PATH`. The `cmake`, `ctest`, `cpack`, and `ccmake` commands stay in a private directory of the package. To replace CMake, put that directory at the start of `PATH`. The WinGet manifests also define only the three `wefti` commands as aliases.
 
 Each package keeps the programs and the CMake 4.5.1 data together, and Wefti finds the data next to its program.
 
@@ -161,12 +163,14 @@ ruby -ryaml -e 'ARGV.each { |f| YAML.safe_load_file(f) }' packaging/winget/*.yam
 
 ## Publish a release
 
-When you push a version tag, the `publish-manifests` job of [`release.yml`](../.github/workflows/release.yml) runs after the GitHub Release. It skips prerelease tags such as `v0.3.0-rc.1`. If a secret is missing, the step fails with an error, and the other steps still run. Add the secret and rerun the job. The `publish-vscode-extension` job uses `VSCE_PAT` and `OVSX_PAT` in the same way.
+When you push a stable version tag, `release.yml` builds and attaches the archives, `SHA256SUMS.txt`, the VSIX, and the VSIX checksum to GitHub Releases. After that, the publication jobs run. They skip prerelease tags such as `v0.3.0-rc.1`. If a secret is missing, the step fails with an error and the independent publication steps can still run. Add the secret and rerun the job. [Release workflow](../.github/workflows/release.yml)
 
 | Secret | Result | Token permissions |
 | --- | --- | --- |
 | `TAP_DEPLOY_TOKEN` | Pushes `Formula/wefti.rb` to `wefti/homebrew-tap` and `bucket/wefti.json` to `wefti/scoop-bucket`. | Contents read and write on both repositories |
 | `WINGET_TOKEN` | Opens or updates a pull request on `microsoft/winget-pkgs` from a fork of the token owner. | Classic token with the `public_repo` scope |
+
+The `publish-vscode-extension` job uses `VSCE_PAT` for the Visual Studio Marketplace and `OVSX_PAT` for Open VSX. The workflow attests the VSIX and its checksum. Use `gh attestation verify <file> --repo wefti/wefti` to verify the provenance of either file.
 
 The two PyPI jobs, `publish-pypi` and `publish-pypi-cmake`, need no secret. They use trusted publishing, so register `wefti` and `wefti-cmake` as trusted publishers on PyPI and add the `pypi` and `pypi-cmake` environments to the repository before the first release. The `publish-ghcr` job pushes the container image.
 

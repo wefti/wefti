@@ -32,8 +32,11 @@ When you call `wefti`, repeated configures get faster and stale build trees get 
 On GitHub Actions, use the setup action to install Wefti and enable GitHub Actions Cache v2 for later steps. [Setup Wefti](../actions/setup-wefti/README.md)
 
 ```yaml
-- uses: wefti/wefti/actions/setup-wefti@v0.4.0
+- uses: wefti/wefti/actions/setup-wefti@v0.4.1
+  with:
+    version: v0.4.1
 - run: wefti -S . -B build
+- run: wefti cache status
 ```
 
 Wefti can send `try_compile` probes and `ConfigureV1` facts to a remote cache. These facts include compiler identification results, stamped platform queries, and toolchain evidence. Wefti keeps environment snapshots and process receipts in the local store. It keeps `noop.v1.bin`, `generation.v1.bin`, `target-cache.v1.bin`, and the replay journal in the local build tree.
@@ -128,7 +131,7 @@ An imported entry hits only when the computer has the same compiler bytes at the
 
 ### CI recipe with `actions/cache`
 
-In this workflow, a job on a protected `main` push exports the probes. It passes the digest to later jobs of the same run as a workflow artifact.
+In this workflow, a job on a protected `main` push exports the probes. It passes the digest to later jobs of the same run as a workflow artifact. Each job installs the same Wefti release and disables the automatic GitHub Actions cache backend.
 
 ```yaml
 on:
@@ -145,6 +148,10 @@ jobs:
       key: ${{ steps.key.outputs.key }}
     steps:
       - uses: actions/checkout@v4
+      - uses: wefti/wefti/actions/setup-wefti@v0.4.1
+        with:
+          version: v0.4.1
+          cache: 'false'
       - name: Cache key
         id: key
         run: |
@@ -172,6 +179,10 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
+      - uses: wefti/wefti/actions/setup-wefti@v0.4.1
+        with:
+          version: v0.4.1
+          cache: 'false'
       - uses: actions/download-artifact@v4
         with:
           name: probes-digest
@@ -232,11 +243,11 @@ Each native configure that finishes generation writes a receipt at `CMakeFiles/w
 | Field | Content |
 | --- | --- |
 | `mode` | `noop`, `incremental`, or `full` |
-| `f0Decision` | `noop`, `skip`, `rerun-only`, `filegen-only`, or `full` |
-| `listfiles`, `listfileDigests` | The listfiles that the configure read, each with its length and modification time, or `missing` |
-| `cacheDigest`, `cacheEntries` | One digest of the cache and a short digest for each cache entry. The receipt never holds a cache value. |
-| `envVars`, `envDigest` | The values of `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `CMAKE_TOOLCHAIN_FILE`, `CMAKE_PREFIX_PATH`, `CMAKE_GENERATOR`, `CMAKE_BUILD_TYPE`, and `CMAKE_MAKE_PROGRAM`, and one digest of them |
-| `argv` | The command line |
+| `f0Decision` | The Ninja generation decision, for example `noop`, `skip`, `rerun-only`, `filegen-only`, `partial-leaf`, or `full` |
+| `listfiles`, `listfileDigests` | The listfiles that the configure read and the content digests that Wefti could calculate |
+| `cacheDigest`, `cacheEntries` | One digest of the cache and short digests for individual non-internal entries |
+| `envDigests`, `envDigest` | Digests for set variables among `CC`, `CXX`, `CFLAGS`, `CXXFLAGS`, `CPPFLAGS`, `LDFLAGS`, `CMAKE_TOOLCHAIN_FILE`, `CMAKE_PREFIX_PATH`, `CMAKE_GENERATOR`, `CMAKE_BUILD_TYPE`, and `CMAKE_MAKE_PROGRAM`, and one digest of that map |
+| `argv`, `argFingerprints` | Command-line arguments with `-D` values removed, and a digest for each `-D` definition |
 
 Run `wefti explain --why-rebuilt -B build` to compare the two receipts and see what changed between the last two configures. A write error leaves no receipt and never fails the configure, and compatibility mode writes none.
 

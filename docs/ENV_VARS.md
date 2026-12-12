@@ -96,16 +96,18 @@ Wefti ignores an invalid hermetic allow entry and prints a warning.
 | --- | --- |
 | `WEFTI_ORACLE_MODE` | Set to `1` to force compatibility mode even when invoked as `wefti`. |
 | `WEFTI_DIAGNOSTICS` | In native mode, select `cmake` or `rich`. Defaults to `rich` on a terminal stderr and `cmake` otherwise. |
-| `NO_COLOR`, `CLICOLOR_FORCE` | Non-empty `NO_COLOR` disables ANSI color. `CLICOLOR_FORCE=1` forces color in rich mode and overrides `NO_COLOR`. |
-| `WEFTI_NO_MOTION` | Set to `1` to disable the animation for `wefti build` and `wefti test`. |
-| `WEFTI_PROGRESS` | Select `cat` (default), `cabin`, `train`, `weaver`, or `perch` for native builds and tests. Use `ascii` for ASCII art or `off` for plain output. |
-| `WEFTI_THEME` | Set `light` or `dark` for the animation colors. The default uses the background from `COLORFGBG` if available. |
+| `NO_COLOR`, `CLICOLOR_FORCE` | Non-empty `NO_COLOR` disables rich diagnostic colors. `CLICOLOR_FORCE=1` forces those colors and takes priority over `NO_COLOR`. For terminal progress, any set `NO_COLOR` removes the scene colors. |
+| `WEFTI_NO_MOTION` | Set to `1`, `yes`, `on`, or `true` to disable the scene for `wefti build` and `wefti test`. |
+| `WEFTI_PROGRESS` | Select `cat` (default), `cabin`, `train`, `weaver`, or `perch`. Use `ascii` for an ASCII scene or `off` for plain output. The setting applies to `wefti build` and `wefti test`. |
+| `WEFTI_THEME` | Set `light` or `dark` for the scene colors. By default, a `COLORFGBG` background value of `7` or `15` selects `light`. Other values select `dark`. |
 | `WEFTI_NO_HINTS` | Set to `1` to suppress trailing native `find_package()` hint lines on stderr after failed lookups, and the spelling hint for an unused `-D` variable. The `help:` line of a rich error does not depend on this variable. |
 | `WEFTI_PROFILE` | Set the native configure profile output directory (writes `flamegraph.html`, `trace.json`, `stacks.folded`, `run-*`, and `current`). |
 | `WEFTI_PROFILE_KEEP_CACHE` | Set to `1` to keep the probe cache active during a profiled configure. The value has the same effect as `--profile=<dir>,keep-cache`. |
 | `WEFTI_EXEC_LOG` | Write JSON Lines invocation records (`tool` and effective `persona`) to this path. |
 | `WEFTI_VENDORED_DATA_ROOT` | Override the bundled CMake 4.5.1 data root (`Modules/`, `Templates/`, `Help/`). Verified by checking `Modules/CMakeDetermineSystem.cmake`. Without this variable, Wefti looks for `share/cmake-4.5` next to the program, then for `modules/cmake-4.5` in a checkout. A build with the `embedded-data` feature then unpacks its built-in copy into `cmake-4.5-<digest>` in the cache directory (see [ADR-063](ADR.md#adr-063-embedded-compressed-cmake-data-archive-and-cold-crate-size-profile)). |
 | `WEFTI_CPACK_TOOL_TIMEOUT` | Optional timeout in seconds for external CPack installer tools (`pkgbuild`, `productbuild`, `makensis`, `wix`, `candle`, `light`, `binarycreator`). Unset matches CMake with no timeout. |
+
+The scene requires a terminal on standard error. A set `CI` variable or `TERM=dumb` disables it. Use `--no-motion` for one run. [Terminal progress](TOOLING.md#terminal-progress)
 
 ## Update, shim, and watch commands
 

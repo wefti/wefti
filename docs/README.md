@@ -10,7 +10,8 @@ Wefti is a drop-in replacement for CMake 4.5.1. Start with the README, then pick
 
 ## Set up your tools
 
-- [Install packages](../packaging/README.md). Homebrew, Scoop, WinGet, Nix, `cargo-binstall`, and Python wheels.
+- [Wefti v0.4.1](https://github.com/wefti/wefti/releases/tag/v0.4.1). Release archives, checksums, and the VS Code extension package.
+- [Install packages](../packaging/README.md). Install scripts, Homebrew, Scoop, Nix, `cargo-binstall`, and Python wheels.
 - [GitHub Action](../actions/setup-wefti/README.md). Install Wefti in CI with `setup-wefti`.
 - [Editors and pre-commit](../editors/README.md). VS Code, Zed, Neovim, Helix, Emacs, Sublime Text, and CLion.
 - [Language server settings](../crates/wefti-lsp/README.md).
@@ -20,6 +21,10 @@ Wefti is a drop-in replacement for CMake 4.5.1. Start with the README, then pick
 ## Use Wefti
 
 - [Tooling](TOOLING.md). Every command that Wefti adds to CMake.
+  - [`wefti build`](TOOLING.md#build-with-the-built-in-ninja-executor) builds with the built-in Ninja executor.
+  - [`wefti test`](TOOLING.md#run-tests-with-wefti-test) runs CTest tests. [`wefti build` and `wefti test` can display terminal progress](TOOLING.md#terminal-progress).
+  - [`wefti new` and `wefti init`](TOOLING.md#create-a-project-with-wefti-new-or-wefti-init) create starter projects.
+  - [`wefti sbom` and `wefti audit`](TOOLING.md#dependency-inventory-and-audit) list and check dependencies.
   - [`wefti explain`](TOOLING.md#provenance-and-inspection-with-wefti-explain) shows where a flag, definition, or dependency comes from.
   - [`wefti preset show`](TOOLING.md#inspect-presets-and-unused-definitions) prints a resolved preset.
   - [`wefti diff-config`](TOOLING.md#build-tree-comparison-with-wefti-diff-config) compares two build trees.
@@ -48,6 +53,7 @@ Wefti is a drop-in replacement for CMake 4.5.1. Start with the README, then pick
 ## On the web
 
 - [Website](https://wefti.dev/)
+- [Installation guide and channel status](https://wefti.dev/install.html#availability)
 - [Browser playground](https://wefti.dev/playground.html)
 - [Compatibility report](https://wefti.dev/dashboard.html)
 - Text for AI tools in [llms.txt](https://wefti.dev/llms.txt) and [llms-full.txt](https://wefti.dev/llms-full.txt). The source is [site/llms.txt](../site/llms.txt).

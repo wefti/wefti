@@ -33,7 +33,7 @@ Wefti is not affiliated with Kitware. CMake is a trademark of Kitware, Inc.
 The name you call decides the mode.
 
 - **Compatibility mode** applies to `cmake`, `ccmake`, `ctest`, `cpack`, or any call with `WEFTI_ORACLE_MODE=1`. Flags, output, diagnostics, and exit codes match CMake 4.5.1, within the [documented limits](#what-is-intentionally-different-or-not-implemented-in-wefti). Wefti rejects its own extra commands and flags here and writes none of its own files.
-- **Native mode** applies to `wefti`. It turns on the persistent probe cache, parallel probes, incremental replay, the no-op configure, the Ninja generation skip, the Ninja fragment cache, drift checks, and `compile_commands.json` for each configuration. It also adds `explain`, `diff-config`, `unused`, `graph`, `fmt`, `lint`, `verify`, `doctor`, `cache`, `preset`, `watch`, `shim`, `self-update`, `--profile`, `--diagnostics=rich`, `--hermetic`, and `--fetch-lock`.
+- **Native mode** applies to `wefti`. It enables the persistent probe cache, parallel probes, incremental replay, the no-op configure, the Ninja generation skip, the Ninja fragment cache, drift checks, and `compile_commands.json` for each configuration. It also provides the [native developer tools](#what-native-developer-tools-does-wefti-include).
 
 When a build of a native build directory runs configure again, it stays in native mode.
 
@@ -113,6 +113,8 @@ When nothing changed at all, the no-op configure skips the evaluation of every l
 
 | Tool | What it does |
 | --- | --- |
+| `wefti build` | Builds a Ninja or Ninja Multi-Config tree with the built-in Ninja executor |
+| `wefti test` | Runs CTest tests. Use `--failed` to rerun failures or `--watch` to rebuild and test when source files change |
 | `wefti explain` | Shows where flags, definitions, includes, dependencies, variables, and generator expressions come from, why `find_package()` rejected a package, and with `--why-rebuilt`, what changed between the last two configures |
 | `wefti watch` | Configures again each time a CMake input file changes, and can build and test too |
 | `wefti preset show` | Prints a resolved preset without configuring |
@@ -127,11 +129,13 @@ When nothing changed at all, the no-op configure skips the evaluation of every l
 | `wefti self-update` | Updates an install from the script or an archive to the newest release, after it checks the SHA-256 digest |
 | `wefti shim` | Makes `cmake`, `ctest`, `cpack`, and `ccmake` run Wefti through links in one directory that you put on `PATH` |
 
-Native mode also adds `--profile` flame graphs, `--hermetic` input checks, `--fetch-lock` lockfiles, rich errors that point at the source line, and a `compile_commands.json` for each configuration. [Tooling](TOOLING.md) has examples, every flag, and the project commands that this table does not list: `build`, `test`, `new`, `init`, `env`, `add`, `remove`, `modernize`, `sbom`, and `audit`.
+Wefti v0.4.1 can show animated progress on a terminal during native builds and tests. Use `WEFTI_PROGRESS=train wefti build build` to select the train. Use `wefti test build --no-motion` for plain output. For scene choices and terminal requirements, see [Terminal progress](TOOLING.md#terminal-progress).
+
+Native mode also adds `--profile` flame graphs, `--hermetic` checks, `--fetch-lock` lockfiles, and rich diagnostics. The tooling guide also covers `new`, `init`, `env`, `add`, `remove`, `modernize`, `sbom`, and `audit`. [Tooling](TOOLING.md)
 
 ## How do I see why a configure ran, or configure again on every save?
 
-After each native configure, Wefti writes a receipt to `CMakeFiles/wefti/why.v1.json` and keeps the one before it as `why.prev.v1.json`. The receipt records how the configure got its result, the listfiles it read, digests of the cache, and the environment variables that matter. It never copies a cache value. Compare the last two receipts with this command.
+After a successful native configure, Wefti writes a receipt to `CMakeFiles/wefti/why.v1.json`. It keeps the previous receipt as `why.prev.v1.json`. The receipt records the configure mode and the listfiles that Wefti read. It stores digests for cache values, selected environment values, and `-D` definitions. Compare the last two receipts with this command.
 
 ```sh
 wefti explain --why-rebuilt -B build
@@ -150,7 +154,7 @@ It checks `CMakeLists.txt`, `*.cmake`, and the presets files every 300 ms, runs 
 Yes.
 
 - **Language server.** Run `wefti-lsp` or `wefti lsp`. It gives completion (installed packages in `find_package()`, targets in `target_link_libraries()`, and keys, preset names, and macros in `CMakePresets.json`), go to definition, references, rename, formatting, and all 12 lint rules with quick fixes. Release builds can also configure your project in memory. That adds hover with real values, dims `if()` branches that did not run, and writes `compile_commands.json` for `clangd` after each save. See [Language server](TOOLING.md#language-server).
-- **Editors.** There are extensions for VS Code (also Cursor and Windsurf) and Zed that find `wefti-lsp` on their own, and setup files for Neovim and Helix. The VS Code extension also has a preset picker and configure debugging. The [editor guide](../editors/README.md) also covers Emacs, Sublime Text, and CLion.
+- **Editors.** The VS Code extension includes a preset picker and configure debugging. Install the v0.4.1 VSIX from GitHub Releases. Zed uses a development extension. The [editor guide](../editors/README.md) also covers Neovim, Helix, Emacs, Sublime Text, and CLion.
 - **Browser playground.** The [playground](https://wefti.dev/playground.html) runs Wefti as WebAssembly with no backend server.
 - **Rust API.** `wefti-api` runs configure and `explain` inside your own program. It also builds for `wasm32-unknown-unknown` and `wasm32-wasip1` with `default-features = false`, with no C dependencies. See [wefti-api](../crates/wefti-api/README.md).
 
@@ -160,20 +164,21 @@ On GitHub Actions, use [`setup-wefti`](../actions/setup-wefti/README.md). It ins
 
 ```yaml
 - uses: wefti/wefti/actions/setup-wefti@v0.4.1
+  with:
+    version: v0.4.1
 - run: wefti -S . -B build
 - run: cmake --build build
 ```
 
 For [pre-commit](https://pre-commit.com), the `.pre-commit-hooks.yaml` file of the repository gives the `wefti-fmt`, `wefti-fmt-fix`, and `wefti-lint` hooks. The [editor guide](../editors/README.md#pre-commit) shows the configuration.
 
-For a Python project that builds with `scikit-build-core`, install the `wefti-cmake` wheel. It adds `cmake`, `ctest`, `cpack`, and `ccmake` commands that run Wefti, and it depends on the `wefti` wheel, so one `pip install` gets both. The container image `ghcr.io/wefti/wefti` requires access to the package.
+For a Python project that builds with `scikit-build-core`, install the `wefti-cmake` wheel. It adds `cmake`, `ctest`, `cpack`, and `ccmake`. It installs the same version of `wefti` as a dependency.
 
 ```sh
-pip install wefti-cmake
-docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:latest -S . -B build -G Ninja
+pip install wefti-cmake==0.4.1
 ```
 
-See the packaging guide for installation and release details. [Packaging](../packaging/README.md)
+GitHub Container Registry (GHCR) denies anonymous access to `ghcr.io/wefti/wefti:0.4.1`. See the container instructions for use with a GitHub account that has package access. [Packaging](../packaging/README.md#container-image)
 
 ## Does wefti use unsafe Rust or copied CMake C++ code, and what is the licence?
 
@@ -203,20 +208,20 @@ The installer adds `wefti`, `wefti-lsp`, `wefti-verify`, the CMake data in `shar
 - **Verify a download.** Run `gh attestation verify wefti-<version>-<target>.tar.gz --repo wefti/wefti`.
 - **Uninstall.** Run `scripts/install.sh --uninstall` or `install.ps1 -Uninstall`. Delete the cache directory yourself if you want the space back.
 
-Package managers work too.
+Use a release archive or one of these package managers to install v0.4.1.
 
-| Manager | Command |
+| Method | Command |
 | --- | --- |
+| GitHub | [Download a v0.4.1 archive](https://github.com/wefti/wefti/releases/tag/v0.4.1) |
 | Homebrew | `brew install wefti/tap/wefti` |
 | Scoop | `scoop bucket add wefti https://github.com/wefti/scoop-bucket`, then `scoop install wefti/wefti` |
-| WinGet | The first WinGet submission in [winget-pkgs#495618](https://github.com/microsoft/winget-pkgs/pull/495618) is for v0.3.1. Use the Windows installer for v0.4.1. |
+| WinGet | Use the Windows installer or Scoop for v0.4.1. The [first WinGet submission](https://github.com/microsoft/winget-pkgs/pull/495618) is for v0.3.1. |
 | Nix | `nix profile install github:wefti/wefti` |
 | `cargo-binstall` | `cargo binstall --git https://github.com/wefti/wefti wefti-cli` |
-| PyPI (from 0.3.1) | `pip install wefti` |
-| Container (restricted access) | `docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:latest --version` |
+| PyPI | `pip install wefti==0.4.1` |
 | From source | `git clone https://github.com/wefti/wefti.git && cd wefti && scripts/install.sh --from-source` |
 
-Homebrew, Scoop, WinGet, and Nix keep `cmake`, `ctest`, `cpack`, and `ccmake` off `PATH`, so they do not clash with an installed CMake. Use `github:wefti/wefti#wefti-dropin` with Nix to get those four too. `cargo-binstall` installs only the program, so point `WEFTI_VENDORED_DATA_ROOT` at the `share/cmake-4.5` directory of a release archive, unless the build has the `embedded-data` feature, which unpacks a built-in copy into the cache directory. A source build needs Rust 1.99.1 and Python 3.
+Homebrew, Scoop, and the default Nix package keep `cmake`, `ctest`, `cpack`, and `ccmake` in a private directory. Use `github:wefti/wefti#wefti-dropin` with Nix to put those commands on `PATH`. `cargo-binstall` installs only `wefti`. The v0.4.1 release binary can unpack its bundled CMake data on first use. A source build needs Rust 1.99.1 and Python 3.
 
 From version 0.3.0, releases cover `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, and `aarch64-pc-windows-msvc`. Releases up to 0.2.2 have no Intel macOS or Windows ARM64 archive. See [Packaging](../packaging/README.md).
 

@@ -6,7 +6,7 @@ Thank you for helping. Bug reports, tests, docs, and code are all welcome.
 
 Wefti must behave like CMake 4.5.1. We test it against the official CMake 4.5.1 binary, which we call the oracle. When the two give different results, Wefti has the bug, unless CMake itself gives random results or crashes.
 
-[Architecture](docs/ARCHITECTURE.md) explains the crates and how data moves between them.
+The architecture guide explains the crates and how data moves between them. The documentation index lists the user guides and release information. [Architecture](docs/ARCHITECTURE.md), [Documentation](docs/README.md)
 
 ## Set up
 
@@ -38,7 +38,7 @@ Complete [Set up](#set-up) first.
    scripts/stage.sh
    ```
 
-   This writes the staged tree into `target/stage`, where `target/stage/bin/cmake` links to `wefti`.
+   This writes the staged tree into `target/stage`. On Linux and macOS, `target/stage/bin/cmake` links to `wefti`. On Windows, the **Stage Wefti** step installs `cmake.exe` as a launcher. Stage the build again after each code change before you run a probe or the differential test runner, including in `--offline` mode. [CI workflow](.github/workflows/ci.yml)
 
 2. Run one unit test. Pass the crate name to `-p`, then part of the test name.
 
@@ -52,16 +52,21 @@ Complete [Set up](#set-up) first.
    registry.add("cmake_path", path_cmd::run, flags);
    ```
 
-4. Compare a behavior with CMake 4.5.1. Run the same small script with both and compare the output.
+4. Compare a behavior with CMake 4.5.1. Run the same small script with both programs in a temporary directory.
 
    ```sh
-   printf 'string(TOUPPER "abc" out)\nmessage(STATUS "${out}")\n' > probe.cmake
-   "$WEFTI_ORACLE_CMAKE" -P probe.cmake > oracle.txt 2>&1
-   target/stage/bin/cmake -P probe.cmake > wefti.txt 2>&1
-   diff oracle.txt wefti.txt
+   (
+     cd "$(mktemp -d)" || exit 1
+     printf 'string(TOUPPER "abc" out)\nmessage(STATUS "${out}")\n' > probe.cmake
+     oracle_status=0
+     wefti_status=0
+     "$WEFTI_ORACLE_CMAKE" -P probe.cmake > oracle.txt 2>&1 || oracle_status=$?
+     "$WEFTI_ROOT/target/stage/bin/cmake" -P probe.cmake > wefti.txt 2>&1 || wefti_status=$?
+     diff oracle.txt wefti.txt && test "$oracle_status" -eq "$wefti_status"
+   )
    ```
 
-   An empty diff means the two tools agree.
+   Exit code 0 means the output and exit codes agree.
 
 5. Run a recorded differential suite. The suite name matches a file in `conformance/cases/` without the `.case` suffix, and `--filter` selects one case.
 
@@ -78,6 +83,16 @@ Complete [Set up](#set-up) first.
 3. For a new command, add its name to the `PROJECT` list in `crates/wefti-commands/src/registry_tests.rs`. If it does not work in scripts, add it to `PROJECT_ONLY` as well.
 4. Add a unit test to the family's `tests.rs` file using `PureHost`.
 5. Add a case to the matching `conformance/cases/<suite>.case` file and record its oracle baseline with `cargo run --bin wefti-harness -- --suite <suite> --record`.
+
+### Add a native command or environment variable
+
+For a native `wefti` subcommand, update the dispatch in `crates/wefti-cli/src/lib.rs`. Update `crates/wefti-cli/help/native_usage.txt`, the [tooling guide](docs/TOOLING.md), the four [shell completions](completions/README.md), and [wefti(1)](docs/man/wefti.1). For a new `WEFTI_*` variable, update the [environment variable reference](docs/ENV_VARS.md).
+
+Run the source checks for the native command and environment variable documentation.
+
+```sh
+python3 -m unittest discover -s tools/measure -p 'test_native_cli_docs.py'
+```
 
 ## Independent implementation and licensing rules
 
@@ -146,6 +161,13 @@ If you touch `wefti-gen-xcode` or `wefti-gen-vs`, run Clippy with the cross-plat
 
 ```sh
 cargo clippy -p wefti-cli --features vs-cross,xcode-cross --all-targets -- -D warnings
+```
+
+For a change to the website or its metrics, run the site checks. For a change to packaging, run the manifest checks.
+
+```sh
+python3 -m unittest discover -s tools/measure -p 'test_site_seo.py'
+python3 -m unittest discover -s tools/measure -p 'test_generate_manifests.py'
 ```
 
 The licence scanner enforces these repository checks.

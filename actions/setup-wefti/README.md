@@ -1,16 +1,20 @@
 # Setup Wefti
 
-This action installs Wefti on Linux, macOS, and Windows. It verifies the release archive against a SHA-256 checksum.
+This action installs Wefti on Linux, macOS, and Windows. It runs on Node.js 24 and verifies the release archive against a SHA-256 checksum.
 
 ```yaml
-- uses: wefti/wefti/actions/setup-wefti@v0.4.0
+- uses: wefti/wefti/actions/setup-wefti@v0.4.1
+  with:
+    version: v0.4.1
+- run: wefti -S . -B build
+- run: wefti cache status
 ```
 
-Run `wefti -S . -B build` after setup. Your workflow supplies the compiler and build tool.
+Set `version` to pin the installed release. The `uses` tag pins the action code. Your workflow supplies the compiler and build tool.
 
 | Input | Default | Effect |
 | --- | --- | --- |
-| `version` | `latest` | Install the latest release or an exact version, such as `v0.4.0`. |
+| `version` | `latest` | Install the latest release or an exact version, such as `v0.4.1`. |
 | `sha256` | empty | Use this checksum for the runner's archive. If empty, use the published checksum. |
 | `cache` | `true` | Enable the local probe cache and GitHub Actions Cache v2 for later steps. |
 | `cache-trust` | `scoped` | Use `scoped`, `pinned`, or `signed`. Signed mode uses `WEFTI_CACHE_REMOTE_KEY` from the configure step. |
@@ -19,7 +23,7 @@ Run `wefti -S . -B build` after setup. Your workflow supplies the compiler and b
 | `install-prefix` | empty | Use a custom installation directory. The default is under the runner tool cache. |
 | `cache-key-suffix` | empty | Select a separate cache scope. Use at most 128 letters, digits, periods, underscores, or hyphens. |
 
-The action reports `version` and `prefix`. Wefti restores packs during configure. Use `wefti cache status` after configure to see the result. The legacy `cache-hit` output is always `false`.
+The action reports `version` and `prefix`. With `cache: 'true'`, it sets `WEFTI_PROBE_CACHE=on`, which also enables cached probes for `cmake` calls. Wefti restores packs during configure. Use `wefti cache status` after configure to see the result. The legacy `cache-hit` output is always `false`. See [Cache between CI jobs](../../docs/CACHING.md#cache-between-ci-jobs).
 
 Fork pull requests can restore packs that GitHub permits their merge ref to read. The action disables GitHub Actions Cache and withholds its credentials from later steps on `pull_request_target` and `workflow_run`. Keep secrets out of compiler output. Set `cache: "false"` to withhold the cache token on other events.
 

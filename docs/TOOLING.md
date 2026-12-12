@@ -7,6 +7,7 @@ When you call it as `cmake`, `ccmake`, `ctest`, or `cpack`, or set `WEFTI_ORACLE
 ## Contents
 
 - [Build with the built-in Ninja executor](#build-with-the-built-in-ninja-executor)
+  - [Terminal progress](#terminal-progress)
 - [Create a project with wefti new or wefti init](#create-a-project-with-wefti-new-or-wefti-init)
 - [Toolchain environment with wefti env](#toolchain-environment-with-wefti-env)
 - [Modernize CMake files with wefti modernize](#modernize-cmake-files-with-wefti-modernize)
@@ -45,23 +46,21 @@ wefti build build --config Release
 
 Use `-j N` to limit parallel jobs and `-k N` to stop after N failures. Use `0` with `-j` for the maximum job count or with `-k` to continue all jobs that can run. Use `-n` to preview the build and `-v` to print full command lines. For Ninja Multi-Config, use `--config <config>` to select a configuration. Use `--profile[=<dir>]` to save a build trace and summary, or `-t <tool> [args...]` to run a Ninja tool.
 
+For Ninja and Ninja Multi-Config, native `wefti --build` uses the built-in executor if the configured Ninja executable is unset or unavailable. `cmake --build` keeps the CMake 4.5.1 behavior. To call the built-in executor through `ninja`, install the optional [Ninja shim](#run-cmake-through-shims-with-wefti-shim).
+
 ### Terminal progress
 
-During `wefti build` and `wefti test`, a kitten plays with a ball of yarn. It falls asleep after a successful run of at least two seconds. Use `WEFTI_PROGRESS` to select a scene.
+Wefti v0.4.1 can display a terminal scene during `wefti build` and `wefti test`. The default scene shows a kitten with a ball of yarn. The progress bar counts completed commands or tests. The build total can change when Ninja calculates a new plan.
 
 ```sh
-WEFTI_PROGRESS=cat wefti build
-WEFTI_PROGRESS=cabin wefti test
-WEFTI_PROGRESS=train wefti build
+WEFTI_PROGRESS=cabin wefti build build
+WEFTI_PROGRESS=train wefti test build
+wefti build build --no-motion
 ```
 
-The cabin windows light up as work finishes. The train lays track and stops at a red signal if a job fails. Use `weaver` for the bird that builds a nest or `perch` for a small bird. Small terminals show a compact scene. Use `ascii` for ASCII art.
+Set `WEFTI_PROGRESS` to `cat`, `cabin`, `train`, `weaver`, or `perch` to select a scene. Use `ascii` for an ASCII scene, or `off` for plain output. Use `--no-motion` for one run or set `WEFTI_NO_MOTION=1` for all runs. Set `NO_COLOR=1` to keep the scene and remove its colors. Set `WEFTI_THEME` to `light` or `dark` to select the palette.
 
-The scene can move while a single job runs. The progress bar shows completed commands or tests. The build total can change if Ninja calculates a new plan.
-
-The animation uses standard error. It starts after 150 ms and stops for interactive build commands. A dry run, a redirected standard error stream, `CI`, or `TERM=dumb` disables it. Use `--no-motion` for one run or set `WEFTI_NO_MOTION=1` for all runs. To keep the animation and remove the colors, set `NO_COLOR=1`.
-
-For Ninja and Ninja Multi-Config, native `wefti --build` uses the built-in executor if the configured Ninja executable is unset or unavailable. `cmake --build` keeps the CMake 4.5.1 behavior. To call the built-in executor through `ninja`, install the optional [Ninja shim](#run-cmake-through-shims-with-wefti-shim).
+The scene uses standard error and starts after 150 ms. It can update while one job runs. It pauses for an interactive build command. Small terminals show a compact scene. A build dry run, standard error without a terminal, a set `CI` variable, or `TERM=dumb` disables the scene. These options apply to `wefti build` and `wefti test`. The `cmake --build` and `ctest` commands use CMake 4.5.1 output.
 
 ## Create a project with `wefti new` or `wefti init`
 
@@ -217,7 +216,7 @@ Every native configure that finishes generation writes a receipt at `CMakeFiles/
 wefti explain --why-rebuilt -B build
 ```
 
-The receipt records how the configure got its result (`noop`, `incremental`, or `full`), what the Ninja generation did, the listfiles that it read, a digest of the cache, and the environment variables that matter, such as `CC` and `CMAKE_PREFIX_PATH`. It stores digests of cache values, not the values. [Caching](CACHING.md#why-a-configure-ran) lists every field.
+The receipt records the configure mode (`noop`, `incremental`, or `full`), the Ninja generation decision, and the listfiles that Wefti read. It stores digests for cache values, selected environment values, and `-D` definitions. See the [receipt fields](CACHING.md#why-a-configure-ran).
 
 ## Configure again on every save with `wefti watch`
 
@@ -516,7 +515,7 @@ The repository has two editor extensions. Both find `wefti-lsp` without any sett
 - **VS Code, Cursor, and Windsurf (`editors/vscode/`).** Syntax highlighting for `CMakeLists.txt`, `*.cmake`, and `*.cmake.in`, all `wefti-lsp` features, the default CMake formatter, and breakpoints for configure runs and `-P` scripts through the `wefti` debugger. Use `wefti.restartLsp` to restart the server, `wefti.selectPreset` to pick a configure preset, and `wefti.syncCompileCommands` to refresh `compile_commands.json`. Settings are `wefti.lspPath`, `wefti.executablePath`, `wefti.buildDirectory`, `wefti.configurePreset`, `wefti.dimInactiveBranches`, and `wefti.syncCompileCommandsOnSave`. Build the package with `npm install && npm run package` in `editors/vscode`. See [editors/vscode/README.md](../editors/vscode/README.md).
 - **Zed (`editors/zed/`).** Tree-sitter highlighting, bracket matching, indentation, outline, and `wefti-lsp`. To find the server, it tries `lsp.wefti-lsp.binary.path`, then `wefti-lsp` on `PATH`, then `wefti lsp --stdio`, and last it downloads the latest GitHub release. Install it with `zed: install dev extension` on the `editors/zed` directory. See [editors/zed/README.md](../editors/zed/README.md).
 
-To install the VS Code package for this release, run `code --install-extension wefti-0.4.1.vsix`. Select the **Explain target** code lens or run **Wefti: Explain Target** (`wefti.explain`) at a target declaration. The extension calls `wefti/explainTarget` and opens a read-only Markdown tab with the saved configure data and available details from the current evaluation.
+Install `wefti-0.4.1.vsix` from GitHub Releases. See the [VS Code installation steps](../editors/vscode/README.md#install). Select the **Explain target** code lens or run **Wefti: Explain Target** (`wefti.explain`) at a target declaration. The extension calls `wefti/explainTarget` and opens a read-only Markdown tab with the saved configure data and available details from the current evaluation.
 
 Enable inlay hints in Zed to see the evaluated labels. Go to Definition can open the dependency files that the server finds.
 
@@ -532,7 +531,7 @@ The `actions/setup-wefti` GitHub Action runs on Node.js 24. It installs Wefti, a
 
 The `.pre-commit-hooks.yaml` file in the repository root supplies the `wefti-fmt`, `wefti-fmt-fix`, and `wefti-lint` hooks. See the [editor guide](../editors/README.md#pre-commit).
 
-Outside GitHub Actions, the container image `ghcr.io/wefti/wefti` runs `wefti` as its entry point, and the PyPI packages `wefti` and `wefti-cmake` serve Python builds. Set `WEFTI_PROBE_CACHE=on` and `WEFTI_CACHE_DIR` to a saved directory to reuse compiler checks when a job calls `cmake`.
+For Python builds, install `wefti` or `wefti-cmake` from PyPI. GitHub Container Registry denies anonymous access to the v0.4.1 image. In other CI systems, set `WEFTI_PROBE_CACHE=on` and set `WEFTI_CACHE_DIR` to a saved directory to reuse compiler checks when a job calls `cmake`.
 
 ## Install channels and release targets
 
@@ -548,11 +547,11 @@ From version 0.3.0, each release has six archives (ADR-059). Releases up to 0.2.
 | Windows ARM64 | `aarch64-pc-windows-msvc` |
 
 - **Install scripts.** `scripts/install.sh` (Linux and macOS) and `scripts/install.ps1` (Windows) pick the archive for your computer and check its SHA-256 digest. `--wire-shell` and `-WireShell` also set up your shell. The short URLs `https://wefti.dev/install.sh` and `https://wefti.dev/install.ps1` serve the same scripts. `install.ps1` also installs `wefti-shim.exe`, which `wefti shim enable` needs on Windows. Update an install with [`wefti self-update`](#update-with-wefti-self-update).
-- **Homebrew, Scoop, and WinGet.** `brew install wefti/tap/wefti`, or `scoop bucket add wefti https://github.com/wefti/scoop-bucket` then `scoop install wefti/wefti`. The first WinGet submission in [winget-pkgs#495618](https://github.com/microsoft/winget-pkgs/pull/495618) is for v0.3.1. Use the Windows installer for v0.4.1. These packages put only `wefti`, `wefti-lsp`, and `wefti-verify` on `PATH`, so they do not conflict with an installed CMake.
+- **Homebrew and Scoop.** Run `brew install wefti/tap/wefti`. For Scoop, run `scoop bucket add wefti https://github.com/wefti/scoop-bucket`, then `scoop install wefti/wefti`. These packages put `wefti`, `wefti-lsp`, and `wefti-verify` on `PATH` and keep the CMake commands in a private directory. Use Scoop or the Windows installer for v0.4.1. The [first WinGet submission](https://github.com/microsoft/winget-pkgs/pull/495618) is for v0.3.1.
 - **Nix.** The root `flake.nix` builds from source for `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, and `aarch64-darwin`. Run `nix profile install github:wefti/wefti` for the `wefti` commands, `nix profile install github:wefti/wefti#wefti-dropin` to also get `cmake`, `ctest`, `cpack`, and `ccmake`, or `nix develop github:wefti/wefti` for a development shell.
-- **`cargo-binstall`.** Run `cargo binstall --git https://github.com/wefti/wefti wefti-cli`. This installs only the `wefti` program. Before you configure a project, set `WEFTI_VENDORED_DATA_ROOT` to the `share/cmake-4.5` directory of a release archive, unless the build includes the `embedded-data` feature (ADR-063).
+- **`cargo-binstall`.** Run `cargo binstall --git https://github.com/wefti/wefti wefti-cli`. This installs only the `wefti` program. The release binary embeds the CMake data and can unpack it into the cache on first use (ADR-063).
 - **PyPI.** `pip install wefti` installs `wefti` and `wefti-lsp` with the CMake data, and `pip install wefti-cmake` adds `cmake`, `ctest`, `cpack`, and `ccmake` for builds with `scikit-build-core`.
-- **Container.** Access to the image is restricted. `docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:latest -S . -B build` configures a project in a `linux/amd64` or `linux/arm64` container.
+- **Container.** The image for `linux/amd64` and `linux/arm64` requires GitHub package access. See [Container image](../packaging/README.md#container-image).
 
 See [Packaging](../packaging/README.md) for details, including the wheels and the container image.
 

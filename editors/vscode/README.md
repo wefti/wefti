@@ -1,7 +1,7 @@
 <!-- SPDX-License-Identifier: MIT OR Apache-2.0 -->
 # Wefti (CMake) for Visual Studio Code
 
-This extension adds CMake support from [wefti](https://github.com/wefti/wefti) to Visual Studio Code, Cursor, and Windsurf.
+This extension adds Wefti's CMake support to Visual Studio Code, Cursor, VSCodium, and Windsurf. [Wefti](https://github.com/wefti/wefti)
 
 - Syntax highlighting for `CMakeLists.txt`, `*.cmake`, and `*.cmake.in` files.
 - Hover with evaluated values and target usage provenance, go to definition, references, rename, symbols, diagnostics, lint autofix quick fixes, inactive `if()` branch dimming, and formatting from the `wefti-lsp` language server.
@@ -11,7 +11,7 @@ This extension adds CMake support from [wefti](https://github.com/wefti/wefti) t
 
 ## Install
 
-1. Install wefti. On Linux or macOS, run this command.
+1. Install Wefti. On Linux or macOS, run this command.
 
    ```sh
    curl -fsSL https://wefti.dev/install.sh | bash
@@ -23,18 +23,15 @@ This extension adds CMake support from [wefti](https://github.com/wefti/wefti) t
    irm https://wefti.dev/install.ps1 | iex
    ```
 
-2. Build the extension package from the `editors/vscode` directory of the repository.
+2. Download the VSIX from GitHub Releases. [v0.4.1 VSIX](https://github.com/wefti/wefti/releases/download/v0.4.1/wefti-0.4.1.vsix)
 
-   ```sh
-   npm install
-   npm run package
-   ```
-
-3. Install the package. In Cursor or Windsurf, replace `code` with the command of your editor.
+3. Install the package. For Cursor, VSCodium, or Windsurf, use `cursor`, `codium`, or `windsurf` in place of `code`.
 
    ```sh
    code --install-extension wefti-0.4.1.vsix
    ```
+
+Publishing to the Visual Studio Marketplace and Open VSX is pending for v0.4.1. The release also provides a SHA-256 file for the VSIX. [v0.4.1 VSIX checksum](https://github.com/wefti/wefti/releases/download/v0.4.1/wefti-0.4.1.vsix.sha256)
 
 The extension needs no configuration. It looks for `wefti-lsp` and `wefti` in this order.
 
@@ -73,7 +70,7 @@ The extension is the default CMake formatter. To format on save, add this to you
 "[cmake]": { "editor.formatOnSave": true }
 ```
 
-The [`.wefti.toml`](https://github.com/wefti/wefti/blob/main/docs/TOOLING.md) file of the project controls the format.
+The `[fmt]` table in `.wefti.toml` controls the format. [Project configuration](https://github.com/wefti/wefti/blob/v0.4.1/docs/TOOLING.md#project-configuration-in-weftitoml)
 
 ## Debug
 
@@ -117,7 +114,7 @@ When an entry has no `preset` and no `buildDirectory`, the extension uses the `w
 
 ## Settings
 
-| Setting | Default | Use |
+| Setting | Editor default | Use |
 | --- | --- | --- |
 | `wefti.lspPath` | empty | Path to `wefti-lsp`. |
 | `wefti.executablePath` | empty | Path to `wefti`. |
@@ -126,7 +123,7 @@ When an entry has no `preset` and no `buildDirectory`, the extension uses the `w
 | `wefti.dimInactiveBranches` | `true` | Dim `if()` branches that do not run. |
 | `wefti.syncCompileCommandsOnSave` | `true` | Refresh `compile_commands.json` on save. |
 
-The extension sends the last four settings to the language server when you set them. A setting that you set has priority over the [`[lsp]` table](https://github.com/wefti/wefti/blob/main/crates/wefti-lsp/README.md#settings) of `.wefti.toml`. When you do not set `wefti.dimInactiveBranches` or `wefti.syncCompileCommandsOnSave`, the `[lsp]` table applies, and then the server default. In an untrusted workspace, the extension always turns off `compile_commands.json` sync.
+The extension sends the last four settings to the language server when you set them. An explicit editor setting has priority over the `[lsp]` table in `.wefti.toml`. The language server uses its own default when neither has a value. In an untrusted workspace, the extension always turns off `compile_commands.json` sync. [Language server settings](https://github.com/wefti/wefti/blob/v0.4.1/crates/wefti-lsp/README.md#settings)
 
 ## Configure on every save
 
@@ -146,7 +143,7 @@ Every native configure keeps a receipt in the build directory. When a configure 
 wefti explain --why-rebuilt -B build
 ```
 
-The command reports what changed between the last two configures. The receipt holds digests of cache values and never the values.
+The command reports what changed between the last two configures. The receipt stores digests for cache values, selected environment values, and `-D` definitions.
 
 ## Commands
 
@@ -155,7 +152,7 @@ The command reports what changed between the last two configures. The receipt ho
 | `Wefti: Restart Language Server` | Stops the language server and starts it again. |
 | `Wefti: Select Configure Preset` | Lists the presets of `CMakePresets.json` and `CMakeUserPresets.json`. |
 | `Wefti: Explain Target` | Opens the explanation for the target at the cursor. |
-| `Wefti: Sync compile_commands.json` | Runs `wefti` configure with `CMAKE_EXPORT_COMPILE_COMMANDS=ON` in the build directory that the language server uses. |
+| `Wefti: Sync compile_commands.json` | Runs `wefti` configure with `CMAKE_EXPORT_COMPILE_COMMANDS=ON`. It uses `wefti.buildDirectory` if set. Otherwise, it asks the language server for the build directory. |
 
 The sync command and the debugger run the code of your project. They are not available in an untrusted workspace.
 
@@ -163,14 +160,18 @@ The extension shows no diagnostics for `.cmake.in` templates, because a template
 
 ## Develop
 
+Use Node.js 22.18 or later. Run these commands from `editors/vscode`.
+
 ```sh
-npm install
+npm ci
 npm run typecheck
-npm test          # needs Node 22.18 or later
+npm test
 npm run compile
 ```
 
 To try a change, open this directory in VS Code and run `code --extensionDevelopmentPath="$PWD"`.
+
+Run `npm run package -- --out wefti-0.4.1.vsix` to build the VSIX for a local install.
 
 ## Licence
 
