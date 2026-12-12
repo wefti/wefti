@@ -541,16 +541,25 @@ export function initTabsets(doc = typeof document !== "undefined" ? document : n
     if (!tabs.length) return;
     pick(tabs.find((tab) => tab.getAttribute("aria-selected") === "true") || tabs[0]);
     list.classList.add("tabs-ready");
-    const fromHash = () => {
-      if (typeof location === "undefined" || !location.hash) return;
+    function revealTab(hash) {
+      if (!hash) return;
       let id;
-      try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
+      try { id = decodeURIComponent(hash.slice(1)); } catch { return; }
       const target = panel(id);
       const hit = target && tabs.find((t) => panel(t.getAttribute("aria-controls"))?.contains(target));
-      if (hit) pick(hit);
-    };
+      if (!hit || hit.getAttribute("aria-selected") === "true") return;
+      pick(hit);
+      return target;
+    }
+    const fromHash = () => revealTab(doc.location.hash)?.scrollIntoView();
     fromHash();
-    if (typeof window !== "undefined") window.addEventListener("hashchange", fromHash);
+    doc.defaultView.addEventListener("hashchange", fromHash);
+    doc.addEventListener("click", (event) => {
+      if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.shiftKey || event.altKey) return;
+      const link = event.target.closest("a[href]");
+      if (link?.hash && link.origin === doc.location.origin && link.pathname === doc.location.pathname &&
+          link.search === doc.location.search) revealTab(link.hash);
+    });
   });
 }
 

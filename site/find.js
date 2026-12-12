@@ -52,9 +52,18 @@ function readEntries(doc) {
     add(url, label, true);
   };
 
+  const panels = new Set();
+  for (const tab of main.querySelectorAll("[data-tabset] [data-tab]")) {
+    const panel = doc.getElementById(tab.getAttribute("aria-controls"));
+    if (!panel) continue;
+    panels.add(panel);
+    addSection(panel.id, labelOf(tab));
+  }
   for (const heading of main.querySelectorAll(HEADINGS)) {
     const label = labelOf(heading);
-    if (label && !heading.closest('[hidden], [aria-hidden="true"]')) addSection(headingId(heading, label), label);
+    if (!label || heading.closest('[aria-hidden="true"]')) continue;
+    const hidden = heading.closest("[hidden]");
+    if (!hidden || panels.has(hidden)) addSection(headingId(heading, label), label);
   }
 
   const anchors = new Map();
