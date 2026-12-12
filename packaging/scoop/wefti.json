@@ -1,18 +1,18 @@
 {
-  "version": "0.4.0",
+  "version": "0.4.1",
   "description": "Faster drop-in CMake 4.5.1 replacement in Rust with ctest, cpack, a formatter, a linter, and a language server",
   "homepage": "https://wefti.dev/",
   "license": "MIT OR Apache-2.0",
   "architecture": {
     "64bit": {
-      "url": "https://github.com/wefti/wefti/releases/download/v0.4.0/wefti-0.4.0-x86_64-pc-windows-msvc.zip",
-      "hash": "85bba309a0e245ef070871ab3f1fca260c9db3adcc7fe119eaef7edfdd033c47",
-      "extract_dir": "wefti-0.4.0-x86_64-pc-windows-msvc"
+      "url": "https://github.com/wefti/wefti/releases/download/v0.4.1/wefti-0.4.1-x86_64-pc-windows-msvc.zip",
+      "hash": "8b78fedf384f1190bdce5fdc9abb29f5f6b9d2b3e241a31c5fceabfcbef4adf3",
+      "extract_dir": "wefti-0.4.1-x86_64-pc-windows-msvc"
     },
     "arm64": {
-      "url": "https://github.com/wefti/wefti/releases/download/v0.4.0/wefti-0.4.0-aarch64-pc-windows-msvc.zip",
-      "hash": "2352bf9da21ec5edfff32b4a93cd2033de2dc57543e4d0b134b886aa72252b86",
-      "extract_dir": "wefti-0.4.0-aarch64-pc-windows-msvc"
+      "url": "https://github.com/wefti/wefti/releases/download/v0.4.1/wefti-0.4.1-aarch64-pc-windows-msvc.zip",
+      "hash": "17a247e769e37dd5c1aa64ad4aa23f87362c7dd9272a2cd665b27444a113bd45",
+      "extract_dir": "wefti-0.4.1-aarch64-pc-windows-msvc"
     }
   },
   "bin": [
