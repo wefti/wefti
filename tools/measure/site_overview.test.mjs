@@ -56,3 +56,26 @@ test("Missing memory does not create a zero reading or remove time measurements"
   assert.equal(benchmarkSeries(null, "cold", "time"), null);
   assert.equal(benchmarkSeries(partial, "unknown", "time"), null);
 });
+
+test("The release strip matches the workspace and release builds", () => {
+  const workspace = read("../Cargo.toml").split("[workspace.package]")[1];
+  const version = workspace.match(/^version = "([^"]+)"/m)[1];
+  const targets = read("../.github/workflows/release.yml").match(/^\s+target: \S+$/gm);
+  const page = read("index.html");
+  assert.ok(page.includes(`id="release-title">v${version}</h2>`));
+  assert.ok(page.includes(`>${targets.length}</span> release builds`));
+});
+
+test("Feature links have documentation, command names and distinct icons", () => {
+  const page = read("index.html");
+  const icons = read("features.js");
+  const commands = read("../crates/wefti-cli/help/native_usage.txt");
+  const links = [...page.matchAll(/<a id="(feature-[a-z]+)" href="([^"]+)"><strong>[^<]+<\/strong> <code>wefti (\w+).*?<\/code><\/a>/g)];
+  assert.equal(new Set(links.map(link => link[1])).size, 6);
+  for (const [, id, url, command] of links) {
+    assert.ok(icons.includes(`"${id}":`));
+    assert.ok(commands.includes(`wefti ${command} `));
+    if (url.startsWith("./")) assert.ok(read(url).includes("<main"));
+    else assert.match(url, /^https:\/\/github\.com\/wefti\/wefti\/blob\/v[\d.]+\/docs\/\w+\.md#.+/);
+  }
+});

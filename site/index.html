@@ -34,6 +34,7 @@
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./home.css">
   <link rel="stylesheet" href="./overview.css">
+  <link rel="stylesheet" href="./features.css">
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -384,8 +385,8 @@
           <a class="docs-link" href="https://github.com/wefti/wefti/releases/tag/v0.4.1">Release notes <span aria-hidden="true">↗</span></a>
         </div>
         <div><strong><span data-count>4</span> tools</strong><span>cmake, ctest, cpack, ccmake</span></div>
-        <div><strong><span data-count>7</span> generators</strong><span>Ninja, Make, Xcode, Visual Studio</span></div>
-        <div><strong><span data-count>6</span> targets</strong><span>Linux, macOS, Windows</span></div>
+        <div><strong><span data-count>7</span> generators</strong><span>Ninja, Makefiles, Xcode, Visual Studio</span></div>
+        <div><strong><span data-count>6</span> release builds</strong><span>Linux, macOS, Windows</span></div>
       </div>
     </section>
 
@@ -400,7 +401,7 @@
           <div class="bench-switches" hidden>
             <div class="dial" role="group" aria-label="Configure scenario">
               <button type="button" data-bench-mode="cold" aria-pressed="false">Cold</button>
-              <button type="button" data-bench-mode="warmProbe" aria-pressed="true">Warm cache</button>
+              <button type="button" data-bench-mode="warmProbe" aria-pressed="true">Warm probe cache</button>
               <button type="button" data-bench-mode="incrementalLeaf" aria-pressed="false">Leaf edit</button>
             </div>
             <div class="dial" role="group" aria-label="Measurement">
@@ -414,7 +415,7 @@
             <div class="bench-scale" aria-hidden="true"></div>
             <div class="bench-projects" role="group" aria-label="Select a project"></div>
           </div>
-          <figcaption aria-live="polite" aria-atomic="true">
+          <figcaption>
             <div class="bench-project"></div>
             <p class="bench-kind"></p>
             <dl>
@@ -426,7 +427,7 @@
         <div id="home-load-error" class="load-error" hidden></div>
         <div class="stat-row speed-stats" data-reveal>
           <figure class="big-stat"><div class="bench-stat">37 / 40</div><figcaption class="big-cap">Workloads faster than CMake</figcaption></figure>
-          <figure class="big-stat"><div class="bench-stat">2.21x</div><figcaption class="big-cap">Warm cache, geometric mean of 5 projects</figcaption></figure>
+          <figure class="big-stat"><div class="bench-stat">2.21x</div><figcaption class="big-cap">Warm probe cache, geometric mean of 5 projects</figcaption></figure>
           <figure class="big-stat"><div class="bench-stat">138.17x</div><figcaption class="big-cap">No-op repeat configure (500 targets)</figcaption></figure>
         </div>
         <div class="card strip-card" id="speed-strip" data-reveal data-test="speed-strip" hidden></div>
@@ -643,6 +644,26 @@
         src/app/CMakeFiles/app.dir/main.cpp.o is dirty
         src/net/libnet_core.a is dirty</pre>
             </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="band" id="features" aria-labelledby="features-title">
+      <div class="container">
+        <div class="band-head-row" data-reveal>
+          <h2 class="band-title" id="features-title">Features</h2>
+          <a class="docs-link" href="https://github.com/wefti/wefti/blob/v0.4.1/docs/TOOLING.md">CLI guide <span aria-hidden="true">↗</span></a>
+        </div>
+        <div id="feature-map" data-reveal>
+          <div class="feature-graph" aria-hidden="true"></div>
+          <div class="feature-list">
+            <a id="feature-cache" href="./cmake-ci-cache.html"><strong>Build cache</strong> <code>wefti cache status</code></a>
+            <a id="feature-test" href="https://github.com/wefti/wefti/blob/v0.4.1/docs/TOOLING.md#run-tests-with-wefti-test"><strong>Test runner</strong> <code>wefti test</code></a>
+            <a id="feature-cpack" href="https://github.com/wefti/wefti/blob/v0.4.1/docs/FAQ.md#which-generators-languages-and-cmake-451-interfaces-are-supported"><strong>Packages</strong> <code>wefti cpack</code></a>
+            <a id="feature-lsp" href="./cmake-lsp.html"><strong>Language server</strong> <code>wefti lsp</code></a>
+            <a id="feature-audit" href="https://github.com/wefti/wefti/blob/v0.4.1/docs/TOOLING.md#dependency-inventory-and-audit"><strong>Dependency audit</strong> <code>wefti audit</code></a>
+            <a id="feature-verify" href="https://github.com/wefti/wefti/blob/v0.4.1/docs/TOOLING.md#side-by-side-parity-checks-with-wefti-verify"><strong>Project checks</strong> <code>wefti verify --help</code></a>
           </div>
         </div>
       </div>
@@ -913,15 +934,15 @@
       <div class="container">
         <div class="verify-cta" data-reveal>
           <div>
-            <h2 id="verify-cta-title">Install and verify</h2>
+            <h2 id="verify-cta-title">Install</h2>
             <div class="verify-cta-actions">
-              <a class="btn btn-soft" href="./install.html">Install</a>
+              <a class="btn btn-soft" href="./install.html">All methods</a>
               <a class="btn btn-quiet" href="https://github.com/wefti/wefti">GitHub<svg class="i" aria-hidden="true"><use href="#i-external"/></svg></a>
             </div>
           </div>
           <div class="verify-cta-term">
             <pre id="verify-cta-code"><span class="term-prompt">$ </span><span data-line>curl -fsSL https://wefti.dev/install.sh | bash</span>
-<span class="term-prompt">$ </span><span data-line>wefti verify -S . -B build-check</span></pre>
+<span class="term-prompt">$ </span><span data-line>"${PREFIX:-$HOME/.local}/bin/wefti" --version</span></pre>
             <button type="button" class="copy-btn" data-copy-target="verify-cta-code">
               <svg class="i copy-icon" aria-hidden="true"><use href="#i-copy"/></svg>
               <svg class="i check-icon" aria-hidden="true"><use href="#i-check"/></svg>

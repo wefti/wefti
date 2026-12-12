@@ -357,7 +357,7 @@ export const GIANT_SCENARIOS = Object.freeze({
 /* The chart toggle on the home and benchmark pages. Peak memory is a view, not a scenario, so the workload list stays time-only. */
 export const GIANT_VIEWS = Object.freeze({
   cold: { label: "Cold", metric: "time" },
-  warmProbe: { label: "Warm cache", metric: "time" },
+  warmProbe: { label: "Warm probe cache", metric: "time" },
   incrementalLeaf: { label: "Leaf edit", metric: "time" },
   peakRss: { label: "Memory", metric: "memory" }
 });
@@ -407,7 +407,7 @@ export function giantViewNote(giants, view) {
     const rows = giantMemoryRows(giants);
     const w = isMeasured(giants?.summary?.weftiMaxPeakRssMiB) ? giants.summary.weftiMaxPeakRssMiB : maxOf(rows.map((r) => r.weftiRss));
     const b = isMeasured(giants?.summary?.cmakeMaxPeakRssMiB) ? giants.summary.cmakeMaxPeakRssMiB : maxOf(rows.map((r) => r.baseRss));
-    return w !== null && b !== null ? `Largest peak <strong>${escapeHtml(formatMiBShort(w))}</strong> against ${escapeHtml(formatMiBShort(b))}` : "";
+    return w !== null && b !== null ? `Highest of 3 scenarios <strong>${escapeHtml(formatMiBShort(w))}</strong> against ${escapeHtml(formatMiBShort(b))}` : "";
   }
   const key = GIANT_SCENARIOS[view]?.summary;
   const g = isMeasured(giants?.summary?.[key]) ? giants.summary[key] : geomean(giantChartRows(giants, view).map((r) => r.speedup));

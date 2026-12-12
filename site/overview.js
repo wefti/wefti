@@ -56,18 +56,23 @@ export function initOverviewChart(doc, giants) {
     }, 3.1 - Math.min(4, index) * .22, .77);
     plot.append(button);
     button.addEventListener("pointerenter", event => {
-      if (event.pointerType === "mouse" && !plot.contains(doc.activeElement)) select(index);
+      if (event.pointerType === "mouse" && !plot.querySelector(":focus-visible")) preview(index);
     });
     return { button, bars };
   });
 
-  function select(index) {
-    selected = index;
+  function preview(index) {
     const view = series.get(scenario)[measure];
     const project = view.projects[index];
     chart.querySelector(".bench-project").textContent = project.label;
     chart.querySelector(".bench-kind").textContent = project.sub + " · " + view.title;
     chart.querySelectorAll("dd").forEach((el, i) => { el.textContent = project.values[i]; });
+    columns.forEach(({ button }, i) => button.classList.toggle("is-current", index === i));
+  }
+
+  function select(index) {
+    selected = index;
+    preview(index);
     columns.forEach(({ button }, i) => {
       button.setAttribute("aria-pressed", String(index === i));
       button.tabIndex = index === i ? 0 : -1;
@@ -102,6 +107,8 @@ export function initOverviewChart(doc, giants) {
   chart.hidden = false;
   switches.hidden = false;
   draw();
+  plot.addEventListener("pointerleave", () => preview(selected));
+  plot.addEventListener("focusin", () => preview(selected));
   initRovingGroup(plot, "button", button => select(columns.findIndex(c => c.button === button)));
   function enter() {
     entered = true;

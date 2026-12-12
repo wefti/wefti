@@ -4,6 +4,7 @@ import { copyWithFeedback, escapeHtml, formatMiB, formatNumber, initRovingGroup,
 import { GIANT_VIEWS, WORKLOAD_GROUP_LABELS, chartLegendHtml, footprintRows, footprintSvg, formatSpeed, giantChartRows, giantViewNote, giantViewRows, giantViewSvg, isMeasured, mountChart, noopChartRows, normalizeGiants, osStripsHtml, pairedBarsSvg, peerScenarioRows, peerScenarios, speedupBars, speedupStripSvg, statRow, statTile, workloadChartRows } from "./charts.js";
 import { countUpScan, createMotionController, prefersReducedMotion } from "./motion.js";
 import { initAssembly } from "./assembly.js";
+import { initFeatures } from "./features.js";
 import { initOverviewChart } from "./overview.js";
 import { initScenes } from "./scenes.js";
 import { initPipeline } from "./pipeline.js";
@@ -433,6 +434,7 @@ async function init() {
   const motion = createMotionController(document);
   initTerminal(document);
   initAssembly(document);
+  initFeatures(document);
   initScenes(document);
   const race = initRace(document, motion);
   initCompare(document);
@@ -504,4 +506,26 @@ async function init() {
   }
 }
 
-if (typeof document !== "undefined") init();
+// The benchmark data can move the linked section after the browser scrolls to it.
+function initialAnchor(doc) {
+  const hash = doc.location?.hash;
+  if (!hash) return;
+  const controller = new AbortController();
+  const cancel = () => controller.abort();
+  for (const event of ["wheel", "pointerdown", "keydown", "hashchange"]) {
+    doc.defaultView.addEventListener(event, cancel, { signal: controller.signal, passive: true });
+  }
+  return async () => {
+    await doc.fonts?.ready;
+    await new Promise(resolve => doc.defaultView.requestAnimationFrame(resolve));
+    const interrupted = controller.signal.aborted;
+    cancel();
+    if (interrupted || hash !== doc.location.hash) return;
+    doc.querySelector(":target")?.scrollIntoView({ behavior: "instant" });
+  };
+}
+
+if (typeof document !== "undefined") {
+  const restore = initialAnchor(document);
+  init().finally(restore);
+}

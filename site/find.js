@@ -70,7 +70,8 @@ function readEntries(doc) {
   for (const anchor of main.querySelectorAll(`a[id], a[name], ${REGIONS}`)) {
     if (anchor.querySelector(HEADINGS) || anchor.closest('[hidden], [aria-hidden="true"]')) continue;
     const id = anchor.id || anchor.name;
-    if (id) anchors.set(id, words(id));
+    const label = anchor.matches("a[href]") ? labelOf(anchor) : "";
+    if (id) anchors.set(id, label || words(id));
   }
   for (const link of main.querySelectorAll('a[href^="#"]')) {
     const hash = link.hash.slice(1);

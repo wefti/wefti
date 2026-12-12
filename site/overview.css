@@ -1,7 +1,7 @@
 #release { padding-block: clamp(36px, 4.5vw, 64px); }
 .release-line {
   display: grid;
-  grid-template-columns: .85fr 1.1fr 1.35fr 1fr;
+  grid-template-columns: .83fr 1.05fr 1.4fr 1.18fr;
   gap: 2vw;
   align-items: baseline;
 }
@@ -68,8 +68,8 @@
   color: var(--ink-2);
   cursor: pointer;
 }
-.bench-projects button[aria-pressed=true] { color: var(--accent); }
-.bench-projects button[aria-pressed=true]::after {
+.bench-projects button.is-current { color: var(--accent); }
+.bench-projects button.is-current::after {
   content: "";
   position: absolute;
   inset: auto 0 -10px;
@@ -88,7 +88,7 @@
   opacity: .8;
   transition: opacity .24s, background .24s;
 }
-.bench-projects [aria-pressed=true] .bench-pair {
+.bench-projects .is-current .bench-pair {
   opacity: 1;
   background: linear-gradient(transparent, color-mix(in srgb, var(--accent) 8%, transparent));
 }
@@ -170,6 +170,7 @@
   #release-title, .release-line strong { font-size: clamp(19px, 5vw, 24px); }
   .bench-switches { gap: 8px; }
   .bench-switches button { font-size: 11px; padding: 0 7px; }
+  .bench-switches { align-items: start; }
   .bench-controls p { font-size: 11px; }
   .bench-projects { padding-left: 0; }
   .bench-pair { margin-bottom: 12px; }
@@ -177,9 +178,8 @@
   .bench-scale { font-size: 10px; }
   .bench-scale span::after { width: 100%; }
   .bench-scale span { font-size: 0; }
-  .bench-scale span:is(:first-child,:last-child) { font-size: 10px; white-space: nowrap; gap: 6px; }
+  .bench-scale span:first-child { font-size: 10px; white-space: nowrap; gap: 6px; }
   .bench-scale span:first-child { translate: 0 -12px; }
-  .bench-scale span:last-child { font-size: 0; gap: 0; }
   #overview-chart figcaption { display: block; }
   .bench-project { font-size: 26px; }
   .bench-kind { font-size: 11px; }
@@ -191,4 +191,7 @@
   #speed .stat-row .big-stat { display: grid; grid-template-columns: 35% 1fr; gap: 14px; align-items: center; }
   #speed .bench-stat { font-size: clamp(23px, 6vw, 28px); }
   #speed .big-cap { font-size: 13px; }
+}
+@media (max-width: 385px) {
+  .bench-switches button { font-size: 10.5px; padding-inline: 6px; }
 }

@@ -111,7 +111,7 @@
 .feature-graph .fm-halo { fill: var(--fm-copper-soft); stroke: var(--fm-copper); stroke-width: 1; stroke-dasharray: 2 4; opacity: 0; transition: opacity var(--dur-3); }
 .feature-graph .fm-glyph { stroke: var(--ink-2); stroke-width: 1.3; transition: stroke var(--dur-3); }
 .feature-graph .fm-num { font: 500 11px var(--mono); letter-spacing: 0.04em; fill: var(--ink-3); stroke: none; transition: fill var(--dur-3); }
-.feature-graph .fm-hit { fill: transparent; stroke: none; pointer-events: all; cursor: pointer; }
+.feature-graph .fm-hit { fill: transparent; stroke: none; pointer-events: visiblePainted; cursor: pointer; }
 .feature-graph .fm-node-in { transition: opacity var(--dur-3); }
 .feature-graph .fm-pins { stroke: var(--ink-3); stroke-width: 1.2; }
 .feature-graph .fm-hub-frame { fill: var(--bg); stroke: var(--ink-3); stroke-width: 1.2; }
@@ -127,6 +127,7 @@
 .feature-graph .fm-link.is-active .fm-flow { stroke: var(--ink); stroke-width: 2.6; }
 
 @media (prefers-reduced-motion: no-preference) {
+  #feature-map.is-live:not(.is-in) .fm-node-in { visibility: hidden; }
   #feature-map.is-live:not(.is-in) .fm-wire { stroke-dashoffset: 100; }
   #feature-map.is-live:not(.is-in) :is(.fm-node-in, .fm-hub-in, .fm-dot, .fm-num) { opacity: 0; }
   #feature-map.is-in .fm-wire { animation: fm-draw 1.1s var(--ease-out) backwards; animation-delay: calc(240ms + var(--k, 0) * 90ms); }
@@ -139,7 +140,7 @@
   #feature-map[data-sleep] .fm-flow { animation-play-state: paused; }
 }
 @keyframes fm-draw { from { stroke-dashoffset: 100; } }
-@keyframes fm-pop { from { opacity: 0; transform: scale(0.7); } }
+@keyframes fm-pop { from { visibility: hidden; opacity: 0; transform: scale(0.7); } }
 @keyframes fm-fade { from { opacity: 0; } }
 @keyframes fm-flow { to { stroke-dashoffset: -100; } }
 
