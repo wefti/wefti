@@ -101,9 +101,11 @@
 .intro-links a:hover span, .docs-link:hover span { transform: translate(2px,-3px); }
 
 .assembly {
-  --surface: #29292b;
-  --edging: #aaa9a6;
-  --base: #1c1c1e;
+  --grain: url("./assets/satin.svg");
+  --surface: #3a3a3d;
+  --edge: #818184;
+  --edging: #d4d3d2;
+  --base: #2d2d30;
   --copper: var(--edging);
   --gap: 10.4cqw;
   --thickness: 4.8cqw;
@@ -113,9 +115,10 @@
   width: 100%;
 }
 :root[data-theme=light] .assembly {
-  --surface: #e5e3df;
-  --edging: #666562;
-  --base: #fff;
+  --surface: #cecdca;
+  --edge: #a8a8a5;
+  --edging: #545350;
+  --base: #f3f2ef;
 }
 .assembly-stage {
   position: relative;
@@ -173,22 +176,29 @@
 .plate-face, .wall {
   position: absolute;
   width: 100%;
-  border: 1px solid currentColor;
+  border: 1px solid var(--edge);
+  background-blend-mode: soft-light, normal;
   backface-visibility: hidden;
   transition: color .32s, background-color .32s, box-shadow .32s;
 }
 .plate-face {
   inset: 0;
   height: 100%;
-  background:
-    linear-gradient(135deg, #0a0a0a50, transparent 82%),
-    repeating-linear-gradient(135deg, transparent 0 4px, #a9a9aa3d 4px 5px),
-    var(--surface);
-  box-shadow: inset 0 0 0 1.3cqw var(--base), inset 0 0 0 calc(1.3cqw + 1px) currentColor;
+  background-image: var(--grain),
+    linear-gradient(127deg, #fff1, transparent 19%, #0004 48%, #fff1 76%, transparent);
+  background-color: var(--surface);
+  box-shadow: inset 0 0 0 .4cqw #fff2, inset 0 0 0 .65cqw #0002, inset 0 1.6cqw 3cqw #0002;
+}
+.slice > .plate-face::after {
+  content: "";
+  position: absolute;
+  inset: 1.25cqw;
+  border: 1px solid var(--edge);
+  pointer-events: none;
 }
 [data-board="0"] > .plate-face {
-  background: linear-gradient(135deg, #ffae5244, transparent 75%), var(--surface);
-  box-shadow: inset 0 0 0 1cqw var(--base), inset 0 0 0 calc(1cqw + 1px) currentColor;
+  background-image: var(--grain), linear-gradient(115deg, #ffdeaf24, transparent 47%, #15070229);
+  box-shadow: inset 0 0 0 .45cqw #ffffff29, inset 0 0 0 .66cqw #2d1a111c;
 }
 .traces { width: 100%; height: 100%; pointer-events: none; color: var(--copper); }
 .charge { stroke: #fff; stroke-width: 4; stroke-dasharray: 7 93; }
@@ -197,19 +207,22 @@
   --thickness: 2.1cqw;
   transform: translateZ(var(--thickness));
   color: #fff1db;
+  --edge: #ffd8ad;
 }
 .die .plate-face {
   display: grid;
   place-items: center;
-  background: linear-gradient(120deg, #ff813c, #ff5406 48%, #f43c00);
-  box-shadow: inset 0 0 0 1cqw #ffab5329, inset 0 0 0 calc(1cqw + 1px) #ffcf9855;
+  background-image: var(--grain), linear-gradient(116deg, #f49b61, #df7439 48%, #cf5c28 93%);
+  box-shadow: inset 0 .4cqw .5cqw #fff4, inset 0 -.4cqw .6cqw #72260038, inset 0 0 0 1cqw #ffc58122;
 }
 .die img { width: 80%; height: 80%; object-fit: contain; transform: rotate(-25deg); pointer-events: none; }
 .wall {
   top: calc(100% - .5px);
   height: calc(var(--thickness) + .5px);
   transform-origin: 0 0;
-  background: var(--base);
+  background-image: var(--grain), linear-gradient(105deg, transparent 35%, #ffffff12 52%, #0001 88%);
+  background-color: var(--base);
+  box-shadow: inset 0 1px #fff2, inset 0 -1px #0003;
 }
 .front {
   transform: rotateX(-90deg);
@@ -223,12 +236,13 @@
 .side {
   left: calc(100% - .5px);
   transform: rotateZ(-90deg) rotateX(-90deg);
-  background: linear-gradient(90deg, #0002, transparent), var(--surface);
+  background-color: var(--surface);
+  background-image: var(--grain), linear-gradient(100deg, #0001, #fff1 72%, #0001);
   display: flex;
   align-items: center;
 }
-.die .front { background: #ce3f03; }
-.die .side { background: #982d04; }
+.die .front { background-color: #b04f22; }
+.die .side { background-color: #943c1b; }
 .side i {
   margin-left: 8%;
   width: 42%;
@@ -249,17 +263,16 @@
 .assembly[data-step="1"] [data-board="1"],
 .assembly[data-step="2"] [data-board="2"],
 .assembly[data-step="3"] [data-board="3"] {
-  --surface: #e34900;
-  --base: var(--selected);
+  --surface: #d77138;
+  --base: #af4a1c;
+  --edge: #f4ad7a;
   color: #fff;
 }
 .assembly[data-step="0"] .slice[data-board="0"] > .plate-face {
-  --copper: #ffcfb6;
-  --surface: #f4550d;
-  --base: #ff732b;
-  color: #fff;
+  --copper: #ffe3c3;
+  --surface: #dd7840;
 }
-.slice:hover > .side { box-shadow: inset 0 0 0 9cqw #fd943e29; }
+.slice:hover > .side { box-shadow: inset 0 0 0 9cqw #ffe5cf20; }
 @media (prefers-reduced-motion: no-preference) {
   .assembly-model { animation: float-board 6s ease-in-out infinite; }
   .slice { animation: assemble .88s var(--ease-out) backwards; animation-delay: calc((3 - var(--index)) * 80ms); }
