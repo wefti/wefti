@@ -4,6 +4,7 @@ import { copyWithFeedback, escapeHtml, formatMiB, formatNumber, initRovingGroup,
 import { GIANT_VIEWS, WORKLOAD_GROUP_LABELS, chartLegendHtml, footprintRows, footprintSvg, formatSpeed, giantChartRows, giantViewNote, giantViewRows, giantViewSvg, isMeasured, mountChart, noopChartRows, normalizeGiants, osStripsHtml, pairedBarsSvg, peerScenarioRows, peerScenarios, speedupBars, speedupStripSvg, statRow, statTile, workloadChartRows } from "./charts.js";
 import { countUpScan, createMotionController, prefersReducedMotion } from "./motion.js";
 import { initAssembly } from "./assembly.js";
+import { initOverviewChart } from "./overview.js";
 import { initScenes } from "./scenes.js";
 import { initPipeline } from "./pipeline.js";
 
@@ -284,11 +285,9 @@ function renderStrip(doc, extra, giants) {
   const el = doc.getElementById("speed-strip");
   if (!el || typeof el.querySelector !== "function") return;
   const rows = workloadChartRows(extra, giants);
-  if (rows.length < 2) return;
-  const speeds = rows.map((r) => (isMeasured(r.speedup) && r.speedup > 0 ? r.speedup : r.baseMs / r.weftiMs));
-  const faster = speeds.filter((v) => v > 1).length;
+  if (!extra || rows.length < 2) return;
   const groups = Object.entries(WORKLOAD_GROUP_LABELS).filter(([id]) => rows.some((r) => r.group === id)).map(([id, label]) => ({ kind: `g-${id}`, label }));
-  el.innerHTML = `<div class="chart" data-chart-root data-test="speed-strip-chart"><div class="chart-head"><h3 class="strip-title">Faster in ${faster} of ${rows.length} workloads</h3><p class="chart-note">${escapeHtml(formatSpeed(Math.min(...speeds)))}x to <strong>${escapeHtml(formatSpeed(Math.max(...speeds)))}x</strong></p></div>${chartLegendHtml(groups)}<div class="chart-canvas" data-chart-canvas></div><div class="ch-tip" data-chart-tip hidden></div></div>`;
+  el.innerHTML = `<div class="chart" data-chart-root data-test="speed-strip-chart"><div class="chart-head"><h3 class="strip-title">CMake time ÷ Wefti time</h3>${chartLegendHtml(groups)}</div><div class="chart-canvas" data-chart-canvas></div><div class="ch-tip" data-chart-tip hidden></div></div>`;
   unhide(el);
   mountChart(el.querySelector("[data-chart-root]"), (w) => speedupStripSvg({ rows, width: w }), { reduced: prefersReducedMotion() });
 }
@@ -476,6 +475,7 @@ async function init() {
     renderSnapshot(gauges, data);
     countUpScan(gauges);
     const giants = normalizeGiants(data?.tracks?.benchmarksAndGates);
+    initOverviewChart(document, giants);
     renderSpeed(speed, data?.tracks?.benchmarksAndGates?.benchmarks, motion, giants);
     race.setData(data?.tracks?.benchmarksAndGates?.benchmarks || null, giants);
     renderFootprint(document, data);

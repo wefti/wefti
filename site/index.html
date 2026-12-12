@@ -33,6 +33,7 @@
   <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
   <link rel="stylesheet" href="./styles.css">
   <link rel="stylesheet" href="./home.css">
+  <link rel="stylesheet" href="./overview.css">
   <script type="application/ld+json">
     {
       "@context": "https://schema.org",
@@ -376,6 +377,127 @@
       </div>
     </noscript>
 
+    <section class="band" id="release" aria-labelledby="release-title">
+      <div class="container release-line" data-reveal>
+        <div>
+          <h2 id="release-title">v0.4.1</h2>
+          <a class="docs-link" href="https://github.com/wefti/wefti/releases/tag/v0.4.1">Release notes <span aria-hidden="true">↗</span></a>
+        </div>
+        <div><strong><span data-count>4</span> tools</strong><span>cmake, ctest, cpack, ccmake</span></div>
+        <div><strong><span data-count>7</span> generators</strong><span>Ninja, Make, Xcode, Visual Studio</span></div>
+        <div><strong><span data-count>6</span> targets</strong><span>Linux, macOS, Windows</span></div>
+      </div>
+    </section>
+
+    <section class="band" id="speed" aria-labelledby="speed-title">
+      <div class="container">
+        <div class="band-head-row" data-reveal>
+          <h2 class="band-title" id="speed-title">Benchmarks</h2>
+          <a class="docs-link" href="./benchmarks.html#raw">All 40 workloads <span aria-hidden="true">↗</span></a>
+        </div>
+        <div class="bench-controls" data-reveal>
+          <p>Wefti v0.4.0 <span>vs</span> CMake 4.5.1 <span>·</span> Apple M1</p>
+          <div class="bench-switches" hidden>
+            <div class="dial" role="group" aria-label="Configure scenario">
+              <button type="button" data-bench-mode="cold" aria-pressed="false">Cold</button>
+              <button type="button" data-bench-mode="warmProbe" aria-pressed="true">Warm cache</button>
+              <button type="button" data-bench-mode="incrementalLeaf" aria-pressed="false">Leaf edit</button>
+            </div>
+            <div class="dial" role="group" aria-label="Measurement">
+              <button type="button" data-bench-unit="time" aria-pressed="true">Time</button>
+              <button type="button" data-bench-unit="memory" aria-pressed="false">Memory</button>
+            </div>
+          </div>
+        </div>
+        <figure id="overview-chart" aria-label="Configure benchmarks" hidden>
+          <div class="bench-plot">
+            <div class="bench-scale" aria-hidden="true"></div>
+            <div class="bench-projects" role="group" aria-label="Select a project"></div>
+          </div>
+          <figcaption aria-live="polite" aria-atomic="true">
+            <div class="bench-project"></div>
+            <p class="bench-kind"></p>
+            <dl>
+              <div><dt>Wefti</dt><dd></dd></div>
+              <div><dt>CMake</dt><dd></dd></div>
+            </dl>
+          </figcaption>
+        </figure>
+        <div id="home-load-error" class="load-error" hidden></div>
+        <div class="stat-row speed-stats" data-reveal>
+          <figure class="big-stat"><div class="bench-stat">37 / 40</div><figcaption class="big-cap">Workloads faster than CMake</figcaption></figure>
+          <figure class="big-stat"><div class="bench-stat">2.21x</div><figcaption class="big-cap">Warm cache, geometric mean of 5 projects</figcaption></figure>
+          <figure class="big-stat"><div class="bench-stat">138.17x</div><figcaption class="big-cap">No-op repeat configure (500 targets)</figcaption></figure>
+        </div>
+        <div class="card strip-card" id="speed-strip" data-reveal data-test="speed-strip" hidden></div>
+        <details class="expand-results">
+          <summary>More comparisons</summary>
+          <figure class="race window" id="race-widget" data-animate data-reveal data-test="race-widget" aria-label="Configure comparison between CMake 4.5.1 and wefti on the same project." style="margin-top: 20px;">
+            <div class="window-bar">
+              <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+              <div class="seg" role="group" aria-label="Comparison modes" id="race-modes" data-test="race-modes">
+                <button type="button" aria-pressed="true" data-race-mode="warm" disabled><svg class="i" aria-hidden="true"><use href="#i-hash"/></svg>Synthetic warm probe</button>
+                <button type="button" aria-pressed="false" data-race-mode="leaf" disabled><svg class="i" aria-hidden="true"><use href="#i-journal"/></svg>Leaf edit (5 large repos)</button>
+                <button type="button" aria-pressed="false" data-race-mode="cold" disabled><svg class="i" aria-hidden="true"><use href="#i-target"/></svg>Synthetic 500 targets</button>
+              </div>
+              <button type="button" class="icon-btn" id="race-replay" aria-label="Replay comparison" data-test="race-replay">
+                <svg class="i" aria-hidden="true"><use href="#i-replay"/></svg>
+              </button>
+            </div>
+            <div class="race-lanes">
+              <div class="race-lane" data-test="race-lane-cmake">
+                <div class="race-lane-head">cmake 4.5.1</div>
+                <div class="race-lane-cmd" id="race-cmd-cmake" data-test="race-cmd-cmake"><span class="term-prompt">$ </span>cmake -S . -B build-2 -G Ninja</div>
+                <ol class="race-lines" id="race-lines-cmake">
+                  <li style="--line-idx:0">-- The CXX compiler identification is AppleClang</li>
+                  <li style="--line-idx:1">-- Configuring done</li>
+                  <li style="--line-idx:2">-- Generating done</li>
+                </ol>
+                <div class="race-bar-wrap" id="race-bar-cmake" data-test="race-bar-cmake" data-status="pass">
+                  <div class="bar-track"><div class="bar-fill is-cmake" style="--v:1"></div></div>
+                  <div class="race-bar-meta"><span class="dim">cmake 4.5.1</span><span class="dim" data-value>1.00x</span></div>
+                </div>
+              </div>
+              <div class="race-lane is-wefti" data-test="race-lane-wefti">
+                <div class="race-lane-head">wefti</div>
+                <div class="race-lane-cmd" id="race-cmd-wefti" data-test="race-cmd-wefti"><span class="term-prompt">$ </span>wefti -S . -B build-2 -G Ninja</div>
+                <ol class="race-lines" id="race-lines-wefti">
+                  <li style="--line-idx:0">-- The CXX compiler identification is AppleClang</li>
+                  <li style="--line-idx:1">-- Configuring done</li>
+                  <li style="--line-idx:2">-- Generating done</li>
+                </ol>
+                <div class="race-bar-wrap" id="race-bar-wefti" data-test="race-bar-wefti" data-status="pass">
+                  <div class="bar-track"><div class="bar-fill is-wefti" style="--v:0.1370"></div></div>
+                  <div class="race-bar-meta"><span class="muted">wefti</span><span data-value>7.30x faster (synthetic)</span></div>
+                </div>
+              </div>
+            </div>
+            <p class="race-foot" id="race-caption" data-test="race-caption">Synthetic project, fresh build tree, warm probe cache.</p>
+          </figure>
+          <div class="card speed-panel" id="speed-panel" data-animate data-reveal data-test="speed-chart">
+            <div class="speed-intro">
+              <p>Across five large C++ projects, the geometric means were 1.31x cold, 2.21x with a warm probe cache, and 2.24x after a leaf edit.</p>
+            </div>
+          </div>
+          <div class="peers" id="peers" data-reveal data-test="home-peers">
+            <h3 class="peers-title"><svg class="i" aria-hidden="true"><use href="#i-lanes"/></svg>Against other build tools</h3>
+            <div class="peer-panel card" id="peer-panel">
+              <ul class="peer-roster" aria-label="Build tools in the peer benchmark">
+                <li class="is-me" style="--k:0"><span class="peer-mark">W</span><span class="peer-name">Wefti</span><code>CMakeLists.txt</code></li>
+                <li style="--k:1"><span class="peer-mark">C</span><span class="peer-name">CMake 4.5.1</span><code>CMakeLists.txt</code></li>
+                <li style="--k:2"><span class="peer-mark">Mu</span><span class="peer-name">Muon</span><code>meson.build</code></li>
+                <li style="--k:3"><span class="peer-mark">Me</span><span class="peer-name">Meson</span><code>meson.build</code></li>
+                <li style="--k:4"><span class="peer-mark">X</span><span class="peer-name">Xmake</span><code>xmake.lua</code></li>
+                <li style="--k:5"><span class="peer-mark">P</span><span class="peer-name">Premake5</span><code>premake5.lua</code></li>
+              </ul>
+              <p class="peer-note"><svg class="i" aria-hidden="true"><use href="#i-terminal"/></svg><code>python3 tools/measure/bench_alternatives.py</code></p>
+            </div>
+          </div>
+          <p class="band-note">CMake time divided by Wefti time ranged from 0.97x to 138.17x across 40 workloads.</p>
+        </details>
+      </div>
+    </section>
+
     <section class="band" id="demos" aria-label="Demos">
       <div class="container">
         <div class="demo-tabs" data-tabset="examples" role="tablist" aria-label="Demos">
@@ -523,87 +645,6 @@
             </div>
           </div>
         </div>
-      </div>
-    </section>
-
-    <section class="band" id="speed" aria-labelledby="speed-title">
-      <div class="container">
-        <div class="band-head-row" data-reveal>
-          <h2 class="band-title" id="speed-title">Configure time</h2>
-          <a class="docs-link" href="./benchmarks.html">v0.4.0 benchmarks <span aria-hidden="true">↗</span></a>
-        </div>
-        <figure class="race window" id="race-widget" data-animate data-reveal data-test="race-widget" aria-label="Configure comparison between CMake 4.5.1 and wefti on the same project." style="margin-top: 20px;">
-          <div class="window-bar">
-            <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-            <div class="seg" role="group" aria-label="Comparison modes" id="race-modes" data-test="race-modes">
-              <button type="button" aria-pressed="true" data-race-mode="warm" disabled><svg class="i" aria-hidden="true"><use href="#i-hash"/></svg>Synthetic warm probe</button>
-              <button type="button" aria-pressed="false" data-race-mode="leaf" disabled><svg class="i" aria-hidden="true"><use href="#i-journal"/></svg>Leaf edit (5 large repos)</button>
-              <button type="button" aria-pressed="false" data-race-mode="cold" disabled><svg class="i" aria-hidden="true"><use href="#i-target"/></svg>Synthetic 500 targets</button>
-            </div>
-            <button type="button" class="icon-btn" id="race-replay" aria-label="Replay comparison" data-test="race-replay">
-              <svg class="i" aria-hidden="true"><use href="#i-replay"/></svg>
-            </button>
-          </div>
-          <div class="race-lanes">
-            <div class="race-lane" data-test="race-lane-cmake">
-              <div class="race-lane-head">cmake 4.5.1</div>
-              <div class="race-lane-cmd" id="race-cmd-cmake" data-test="race-cmd-cmake"><span class="term-prompt">$ </span>cmake -S . -B build-2 -G Ninja</div>
-              <ol class="race-lines" id="race-lines-cmake">
-                <li style="--line-idx:0">-- The CXX compiler identification is AppleClang</li>
-                <li style="--line-idx:1">-- Configuring done</li>
-                <li style="--line-idx:2">-- Generating done</li>
-              </ol>
-              <div class="race-bar-wrap" id="race-bar-cmake" data-test="race-bar-cmake" data-status="pass">
-                <div class="bar-track"><div class="bar-fill is-cmake" style="--v:1"></div></div>
-                <div class="race-bar-meta"><span class="dim">cmake 4.5.1</span><span class="dim" data-value>1.00x</span></div>
-              </div>
-            </div>
-            <div class="race-lane is-wefti" data-test="race-lane-wefti">
-              <div class="race-lane-head">wefti</div>
-              <div class="race-lane-cmd" id="race-cmd-wefti" data-test="race-cmd-wefti"><span class="term-prompt">$ </span>wefti -S . -B build-2 -G Ninja</div>
-              <ol class="race-lines" id="race-lines-wefti">
-                <li style="--line-idx:0">-- The CXX compiler identification is AppleClang</li>
-                <li style="--line-idx:1">-- Configuring done</li>
-                <li style="--line-idx:2">-- Generating done</li>
-              </ol>
-              <div class="race-bar-wrap" id="race-bar-wefti" data-test="race-bar-wefti" data-status="pass">
-                <div class="bar-track"><div class="bar-fill is-wefti" style="--v:0.1370"></div></div>
-                <div class="race-bar-meta"><span class="muted">wefti</span><span data-value>7.30x faster (synthetic)</span></div>
-              </div>
-            </div>
-          </div>
-          <p class="race-foot" id="race-caption" data-test="race-caption">Synthetic project, fresh build tree, warm probe cache.</p>
-        </figure>
-        <div id="home-load-error" class="load-error" hidden></div>
-        <details class="expand-results">
-          <summary>All workloads</summary>
-          <div class="stat-row speed-stats" data-reveal>
-            <figure class="big-stat"><svg class="i stat-icon" aria-hidden="true"><use href="#i-bolt"/></svg><div class="big-num">37 / 40</div><figcaption class="big-cap">Workloads faster than CMake</figcaption></figure>
-            <figure class="big-stat"><svg class="i stat-icon" aria-hidden="true"><use href="#i-target"/></svg><div class="big-num">2.21x</div><figcaption class="big-cap">Large C++ projects, warm cache</figcaption></figure>
-            <figure class="big-stat"><svg class="i stat-icon" aria-hidden="true"><use href="#i-skip"/></svg><div class="big-num">138.17x</div><figcaption class="big-cap">No-op repeat configure (500 targets)</figcaption></figure>
-          </div>
-          <div class="card speed-panel" id="speed-panel" data-animate data-reveal data-test="speed-chart">
-            <div class="speed-intro">
-              <p>Across five large C++ projects, the geometric means were 1.31x cold, 2.21x with a warm probe cache, and 2.24x after a leaf edit.</p>
-            </div>
-          </div>
-          <div class="card strip-card" id="speed-strip" data-reveal data-test="speed-strip" hidden></div>
-          <div class="peers" id="peers" data-reveal data-test="home-peers">
-            <h3 class="peers-title"><svg class="i" aria-hidden="true"><use href="#i-lanes"/></svg>Against other build tools</h3>
-            <div class="peer-panel card" id="peer-panel">
-              <ul class="peer-roster" aria-label="Build tools in the peer benchmark">
-                <li class="is-me" style="--k:0"><span class="peer-mark">W</span><span class="peer-name">Wefti</span><code>CMakeLists.txt</code></li>
-                <li style="--k:1"><span class="peer-mark">C</span><span class="peer-name">CMake 4.5.1</span><code>CMakeLists.txt</code></li>
-                <li style="--k:2"><span class="peer-mark">Mu</span><span class="peer-name">Muon</span><code>meson.build</code></li>
-                <li style="--k:3"><span class="peer-mark">Me</span><span class="peer-name">Meson</span><code>meson.build</code></li>
-                <li style="--k:4"><span class="peer-mark">X</span><span class="peer-name">Xmake</span><code>xmake.lua</code></li>
-                <li style="--k:5"><span class="peer-mark">P</span><span class="peer-name">Premake5</span><code>premake5.lua</code></li>
-              </ul>
-              <p class="peer-note"><svg class="i" aria-hidden="true"><use href="#i-terminal"/></svg><code>python3 tools/measure/bench_alternatives.py</code></p>
-            </div>
-          </div>
-          <p class="band-note">CMake time divided by Wefti time ranged from 0.97x to 138.17x across 40 workloads.</p>
-        </details>
       </div>
     </section>
 
@@ -872,7 +913,7 @@
       <div class="container">
         <div class="verify-cta" data-reveal>
           <div>
-            <h2 id="verify-cta-title">Check your project</h2>
+            <h2 id="verify-cta-title">Install and verify</h2>
             <div class="verify-cta-actions">
               <a class="btn btn-soft" href="./install.html">Install</a>
               <a class="btn btn-quiet" href="https://github.com/wefti/wefti">GitHub<svg class="i" aria-hidden="true"><use href="#i-external"/></svg></a>
