@@ -6,8 +6,8 @@
   <title>Faster CMake in GitHub Actions with setup-wefti, a Probe Cache, vcpkg, and Conan</title>
   <meta name="description" content="Use the setup-wefti action to install Wefti on Linux, macOS, and Windows runners and keep the compiler probe cache between runs for a faster CMake configure.">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
-  <meta name="theme-color" content="#0a0b0e" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#090909" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
   <link rel="canonical" href="https://wefti.dev/cmake-github-actions.html">
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://wefti.dev/llms.txt">
   <link rel="alternate" type="text/plain" title="LLMs full reference" href="https://wefti.dev/llms-full.txt">
@@ -43,7 +43,7 @@
           "headline": "Faster CMake in GitHub Actions with setup-wefti, a Probe Cache, vcpkg, and Conan",
           "description": "Use the setup-wefti action to install Wefti on Linux, macOS, and Windows runners and keep the compiler probe cache between runs for a faster CMake configure.",
           "datePublished": "2026-12-01",
-          "dateModified": "2026-12-04",
+          "dateModified": "2026-12-12",
           "inLanguage": "en",
           "mainEntityOfPage": {
             "@type": "WebPage",
@@ -205,26 +205,30 @@
       <a class="brand" href="./" aria-label="Wefti home">
         <img class="mark-dark" src="./assets/wefti-mark-dark.svg" alt="" width="22" height="22">
         <img class="mark-light" src="./assets/wefti-mark-light.svg" alt="" width="22" height="22">
-        <span>Wefti</span>
       </a>
-      <nav class="nav" aria-label="Primary">
-        <a class="opt-bench" href="./benchmarks.html">Benchmarks</a>
+      <nav class="nav" id="navigation" aria-label="Primary">
+        <a href="./">Overview</a>
         <a href="./playground.html">Playground</a>
+        <a href="./benchmarks.html">Benchmarks</a>
         <a href="./dashboard.html">Compatibility</a>
         <a href="./install.html">Install</a>
+        <a href="https://github.com/wefti/wefti">GitHub</a>
       </nav>
       <div class="topbar-actions">
-        <a class="icon-btn" href="https://github.com/wefti/wefti" aria-label="GitHub"><svg class="i i-fill" aria-hidden="true"><use href="#i-github"/></svg></a>
-        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
-          <span class="theme-knob" aria-hidden="true"></span>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
           <svg class="i theme-moon" aria-hidden="true"><use href="#i-moon"/></svg>
           <svg class="i theme-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+        </button>
+        <button id="open-finder" type="button" aria-label="Search pages" hidden>⌘K</button>
+        <button class="icon-btn" id="menu-toggle" type="button" aria-label="Navigation" aria-expanded="false" aria-controls="navigation" hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true" class="i"><path d="M2 7h16"/><path d="M2 13h16"/></svg>
         </button>
       </div>
     </div>
   </header>
 
   <main id="main-content" class="container guide">
+    <div class="article-body">
     <nav class="guide-crumb" aria-label="Breadcrumb">
       <a href="./">Overview</a>
       <span aria-hidden="true">/</span>
@@ -238,7 +242,7 @@
     <noscript>
       <div class="noscript-banner">Read this guide and the rest of the documentation in <a href="./llms.txt">llms.txt</a>.</div>
     </noscript>
-    <section class="guide-section">
+    <section class="guide-section" id="a-workflow-with-setup-wefti">
       <h2>A workflow with setup-wefti</h2>
       <p>The installer checks the SHA-256 digest of the release archive. The workflow below configures with the native command, and it builds and tests with the usual commands.</p>
 <pre class="guide-code"><code>steps:
@@ -268,7 +272,7 @@
     </div>
       <p>The action needs a runner that supports Node.js 24 and has <code>tar</code>. Your workflow supplies the compiler and any build tool that your configure step needs.</p>
     </section>
-    <section class="guide-section">
+    <section class="guide-section" id="how-the-cache-works-across-runs-and-systems">
       <h2>How the cache works across runs and systems</h2>
       <p>A probe is a small compiler check such as <code>try_compile</code>, <code>check_include_file</code>, or <code>check_symbol_exists</code>. The remote cache can also hold configure results such as compiler identification and recorded platform checks. A later configure reuses an entry only when its recorded inputs still match.</p>
       <p>Wefti restores a cache pack at configure time. If the configure succeeds and writes new entries, Wefti saves a pack when the write policy allows it. By default, GitHub limits access to the repository and ref scope. The action disables the GitHub Actions cache backend on <code>pull_request_target</code> and <code>workflow_run</code>.</p>
@@ -280,7 +284,7 @@
       </ul>
       <p>The action sets <code>WEFTI_PROBE_CACHE=on</code> so a <code>cmake</code> configure can reuse probes in compatibility mode. Native <code>wefti</code> also uses incremental replay and the Ninja generation skip. To disable the GitHub Actions cache backend, set <code>cache: "false"</code>.</p>
     </section>
-    <section class="guide-section">
+    <section class="guide-section" id="vcpkg-and-conan-in-the-same-workflow">
       <h2>vcpkg and Conan in the same workflow</h2>
       <p>Replay and the probe cache work with toolchain files, so vcpkg and Conan setups keep their speed. The GitHub-hosted images set <code>VCPKG_INSTALLATION_ROOT</code>.</p>
 <pre class="guide-code"><code>jobs:
@@ -349,7 +353,7 @@
       </div>
     </section>
 
-    <section class="guide-section related-guides" aria-label="Related guides">
+    <section class="guide-section related-guides" aria-label="Related guides" id="related-guides">
       <h2>Related guides</h2>
       <div class="guide-links">
         <a class="guide-link" href="./cmake-ci-cache.html"><span>CI cache guide</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
@@ -358,6 +362,7 @@
         <a class="guide-link" href="./benchmarks.html"><span>Benchmarks</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
       </div>
     </section>
+    </div>
   </main>
 
   <footer class="footer">

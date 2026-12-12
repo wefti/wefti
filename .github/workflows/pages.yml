@@ -9,6 +9,7 @@ name: Deploy GitHub Pages
       - 'scripts/install.*'
       - 'scripts/submit-indexnow.py'
       - 'tools/measure/test_site_seo.py'
+      - 'tools/measure/site_motion.test.mjs'
       - '.github/workflows/pages.yml'
   schedule:
     - cron: '30 6 * * *'
@@ -40,6 +41,7 @@ jobs:
           for f in site/*.js site/wasm/wefti_wasm.js; do
             node --check --input-type=module < "$f"
           done
+          node --test tools/measure/site_motion.test.mjs
           test -s site/wasm/wefti_wasm.wasm
           python3 - <<'PY'
           import json

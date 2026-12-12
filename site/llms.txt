@@ -2,9 +2,11 @@
 
 > Wefti is an independent Rust implementation of CMake 4.5.1. It reads existing CMakeLists.txt files and presets. It includes cmake, ctest, cpack, and ccmake commands.
 
+[Wefti v0.4.1](https://github.com/wefti/wefti/releases/tag/v0.4.1) adds animated progress for native builds and tests. It corrects generator selection, CTest output and package staging.
+
 Wefti [v0.4.0](https://github.com/wefti/wefti/releases/tag/v0.4.0) passed all 27,953 RunCMake cases on macOS, Linux, and Windows. The v0.3.1 release passed 27,952 cases. In the sealed holdout, 72 of 77 eligible repositories passed strict configure comparison.
 
-On an Apple M1, Wefti ran faster than CMake 4.5.1 in 37 of 40 matched workloads. For five large C++ projects, the geometric mean speedups were 1.31x cold, 2.21x with a warm probe cache, and 2.24x after a leaf edit.
+On an Apple M1, Wefti v0.4.0 ran faster than CMake 4.5.1 in 37 of 40 matched workloads. For five large C++ projects, the geometric mean speedups were 1.31x cold, 2.21x with a warm probe cache, and 2.24x after a leaf edit.
 
 ## Start here
 

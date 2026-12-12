@@ -6,8 +6,8 @@
   <title>Python C++ Extension Builds with Wefti, scikit-build-core, pybind11, nanobind, and Cython</title>
   <meta name="description" content="Use Wefti as the CMake behind Python extensions. Install the wefti and wefti-cmake wheels, debug pybind11 and nanobind find_package, and share a probe cache.">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
-  <meta name="theme-color" content="#0a0b0e" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#090909" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
   <link rel="canonical" href="https://wefti.dev/python-scikit-build-cmake.html">
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://wefti.dev/llms.txt">
   <link rel="alternate" type="text/plain" title="LLMs full reference" href="https://wefti.dev/llms-full.txt">
@@ -43,7 +43,7 @@
           "headline": "Python C++ Extension Builds with Wefti, scikit-build-core, pybind11, nanobind, and Cython",
           "description": "Use Wefti as the CMake behind Python extensions. Install the wefti and wefti-cmake wheels, debug pybind11 and nanobind find_package, and share a probe cache.",
           "datePublished": "2026-12-01",
-          "dateModified": "2026-12-04",
+          "dateModified": "2026-12-12",
           "inLanguage": "en",
           "mainEntityOfPage": {
             "@type": "WebPage",
@@ -205,26 +205,30 @@
       <a class="brand" href="./" aria-label="Wefti home">
         <img class="mark-dark" src="./assets/wefti-mark-dark.svg" alt="" width="22" height="22">
         <img class="mark-light" src="./assets/wefti-mark-light.svg" alt="" width="22" height="22">
-        <span>Wefti</span>
       </a>
-      <nav class="nav" aria-label="Primary">
-        <a class="opt-bench" href="./benchmarks.html">Benchmarks</a>
+      <nav class="nav" id="navigation" aria-label="Primary">
+        <a href="./">Overview</a>
         <a href="./playground.html">Playground</a>
+        <a href="./benchmarks.html">Benchmarks</a>
         <a href="./dashboard.html">Compatibility</a>
         <a href="./install.html">Install</a>
+        <a href="https://github.com/wefti/wefti">GitHub</a>
       </nav>
       <div class="topbar-actions">
-        <a class="icon-btn" href="https://github.com/wefti/wefti" aria-label="GitHub"><svg class="i i-fill" aria-hidden="true"><use href="#i-github"/></svg></a>
-        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
-          <span class="theme-knob" aria-hidden="true"></span>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
           <svg class="i theme-moon" aria-hidden="true"><use href="#i-moon"/></svg>
           <svg class="i theme-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+        </button>
+        <button id="open-finder" type="button" aria-label="Search pages" hidden>⌘K</button>
+        <button class="icon-btn" id="menu-toggle" type="button" aria-label="Navigation" aria-expanded="false" aria-controls="navigation" hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true" class="i"><path d="M2 7h16"/><path d="M2 13h16"/></svg>
         </button>
       </div>
     </div>
   </header>
 
   <main id="main-content" class="container guide">
+    <div class="article-body">
     <nav class="guide-crumb" aria-label="Breadcrumb">
       <a href="./">Overview</a>
       <span aria-hidden="true">/</span>
@@ -238,7 +242,7 @@
     <noscript>
       <div class="noscript-banner">Read this guide and the rest of the documentation in <a href="./llms.txt">llms.txt</a>.</div>
     </noscript>
-    <section class="guide-section">
+    <section class="guide-section" id="how-wefti-fits-a-python-build">
       <h2>How Wefti fits a Python build</h2>
       <p>scikit-build-core, pybind11, nanobind, and Cython extensions all end in a CMake project. A wheel build runs <code>cmake</code> to configure and build that project. If the <code>cmake</code> that it finds is Wefti, the configure step follows CMake 4.5.1 rules. In v0.4.0, Wefti matched CMake 4.5.1 in all 27,953 / 27,953 upstream RunCMake cases.</p>
       <p>Compatibility mode uses the probe cache when you set <code>WEFTI_PROBE_CACHE=on</code>. <code>WEFTI_ORACLE_MODE=1</code> keeps the cache off. Configure replay and partial Ninja generation apply when you configure with the native <code>wefti</code> command.</p>
@@ -255,12 +259,12 @@
     </div>
       <p><code>uv pip install wefti-cmake</code> installs from PyPI. Use <code>--find-links dist/wheels</code> to use locally built wheels. Install <code>wefti-cmake</code> only in environments where <code>cmake</code> should run Wefti.</p>
     </section>
-    <section class="guide-section">
+    <section class="guide-section" id="share-the-probe-cache-between-virtualenvs">
       <h2>Share the probe cache between virtualenvs</h2>
       <p>The probe cache lives in a user-level cache directory, not inside a virtualenv or a build tree. Every virtualenv and every new build directory that uses the native <code>wefti</code> command reads the same verified results. A new environment then skips compiler checks that already ran with the same compiler.</p>
       <p>Entries hold only when the compiler bytes and path match. Use <code>wefti cache status</code> to inspect the cache and <code>WEFTI_PROBE_CACHE_DIR</code> to move it. In CI, move the cache between runners with <code>wefti cache export</code> and <code>wefti cache import --sha256</code>.</p>
     </section>
-    <section class="guide-section">
+    <section class="guide-section" id="debug-pybind11-and-nanobind-with-wefti-explain">
       <h2>Debug pybind11 and nanobind with wefti explain</h2>
       <p>A failing <code>find_package(pybind11 CONFIG)</code> or <code>find_package(nanobind CONFIG)</code> is a common reason for a broken extension build. <code>wefti explain</code> shows how each package was found, or why a config file was rejected.</p>
 <pre class="guide-code"><code>wefti explain --find pybind11 -B build
@@ -310,7 +314,7 @@ wefti unused -B build</code></pre>
       </div>
     </section>
 
-    <section class="guide-section related-guides" aria-label="Related guides">
+    <section class="guide-section related-guides" aria-label="Related guides" id="related-guides">
       <h2>Related guides</h2>
       <div class="guide-links">
         <a class="guide-link" href="./install.html"><span>Install Wefti</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
@@ -319,6 +323,7 @@ wefti unused -B build</code></pre>
         <a class="guide-link" href="./cmake-github-actions.html"><span>GitHub Actions</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
       </div>
     </section>
+    </div>
   </main>
 
   <footer class="footer">

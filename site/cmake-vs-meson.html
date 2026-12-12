@@ -6,8 +6,8 @@
   <title>CMake vs Meson and Muon in 2026, and How to Get Speed Without Rewriting CMakeLists.txt</title>
   <meta name="description" content="Compare CMake and Meson on rewrite cost, packages, and tools. See how Wefti runs your existing CMakeLists.txt natively in Rust, with vcpkg and Conan intact.">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
-  <meta name="theme-color" content="#0a0b0e" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#090909" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
   <link rel="canonical" href="https://wefti.dev/cmake-vs-meson.html">
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://wefti.dev/llms.txt">
   <link rel="alternate" type="text/plain" title="LLMs full reference" href="https://wefti.dev/llms-full.txt">
@@ -43,7 +43,7 @@
           "headline": "CMake vs Meson and Muon in 2026, and How to Get Speed Without Rewriting CMakeLists.txt",
           "description": "Compare CMake and Meson on rewrite cost, packages, and tools. See how Wefti runs your existing CMakeLists.txt natively in Rust, with vcpkg and Conan intact.",
           "datePublished": "2026-12-01",
-          "dateModified": "2026-12-04",
+          "dateModified": "2026-12-12",
           "inLanguage": "en",
           "mainEntityOfPage": {
             "@type": "WebPage",
@@ -211,26 +211,30 @@
       <a class="brand" href="./" aria-label="Wefti home">
         <img class="mark-dark" src="./assets/wefti-mark-dark.svg" alt="" width="22" height="22">
         <img class="mark-light" src="./assets/wefti-mark-light.svg" alt="" width="22" height="22">
-        <span>Wefti</span>
       </a>
-      <nav class="nav" aria-label="Primary">
-        <a class="opt-bench" href="./benchmarks.html">Benchmarks</a>
+      <nav class="nav" id="navigation" aria-label="Primary">
+        <a href="./">Overview</a>
         <a href="./playground.html">Playground</a>
+        <a href="./benchmarks.html">Benchmarks</a>
         <a href="./dashboard.html">Compatibility</a>
         <a href="./install.html">Install</a>
+        <a href="https://github.com/wefti/wefti">GitHub</a>
       </nav>
       <div class="topbar-actions">
-        <a class="icon-btn" href="https://github.com/wefti/wefti" aria-label="GitHub"><svg class="i i-fill" aria-hidden="true"><use href="#i-github"/></svg></a>
-        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
-          <span class="theme-knob" aria-hidden="true"></span>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
           <svg class="i theme-moon" aria-hidden="true"><use href="#i-moon"/></svg>
           <svg class="i theme-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+        </button>
+        <button id="open-finder" type="button" aria-label="Search pages" hidden>⌘K</button>
+        <button class="icon-btn" id="menu-toggle" type="button" aria-label="Navigation" aria-expanded="false" aria-controls="navigation" hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true" class="i"><path d="M2 7h16"/><path d="M2 13h16"/></svg>
         </button>
       </div>
     </div>
   </header>
 
   <main id="main-content" class="container guide">
+    <div class="article-body">
     <nav class="guide-crumb" aria-label="Breadcrumb">
       <a href="./">Overview</a>
       <span aria-hidden="true">/</span>
@@ -244,7 +248,7 @@
     <noscript>
       <div class="noscript-banner">Read this guide and the rest of the documentation in <a href="./llms.txt">llms.txt</a>.</div>
     </noscript>
-    <section class="guide-section">
+    <section class="guide-section" id="why-teams-look-at-meson">
       <h2>Why teams look at Meson</h2>
       <p>Meson has a small build language and writes Ninja files, and many teams find its files easy to read. The cost arrives when a project already uses CMake. A move needs a new <code>meson.build</code> file for each directory, new dependency lookups, and new answers for every preset, toolchain file, and IDE setup that the team uses today.</p>
       <p>Muon is a separate implementation of Meson written in C. It reads the same <code>meson.build</code> files, so a move to Muon needs the same rewrite.</p>
@@ -267,7 +271,7 @@
         <p><a href="./benchmarks.html#peer-results">The peer benchmark</a> includes Meson setup times. The Meson column comes from <a href="https://mesonbuild.com/Dependencies.html">Meson dependencies</a> and <a href="https://docs.conan.io/2/reference/tools/meson/mesontoolchain.html">Conan for Meson</a>.</p>
       </details>
     </section>
-    <section class="guide-section">
+    <section class="guide-section" id="what-wefti-keeps-and-what-it-adds">
       <h2>What Wefti keeps and what it adds</h2>
       <p>Wefti is a native Rust engine for CMake 4.5.1. Your build files do not change, so a switch is easy to undo.</p>
       <ul>
@@ -294,7 +298,7 @@ wefti -S . -B build -G Ninja
 cmake --build build
 wefti -S . -B build2 -G Ninja</code></pre>
     </section>
-    <section class="guide-section">
+    <section class="guide-section" id="when-meson-is-the-better-choice">
       <h2>When Meson is the better choice</h2>
       <dl class="guide-choices">
         <dt>Wefti</dt><dd>You want to keep CMake files, presets, vcpkg, and Conan, and you want a faster configure with more tools.</dd>
@@ -333,7 +337,7 @@ wefti -S . -B build2 -G Ninja</code></pre>
       </div>
     </section>
 
-    <section class="guide-section related-guides" aria-label="Related guides">
+    <section class="guide-section related-guides" aria-label="Related guides" id="related-guides">
       <h2>Related guides</h2>
       <div class="guide-links">
         <a class="guide-link" href="./best-cmake-alternative.html"><span>Best CMake alternative</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
@@ -342,6 +346,7 @@ wefti -S . -B build2 -G Ninja</code></pre>
         <a class="guide-link" href="./faster-cmake.html"><span>Faster CMake configure</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
       </div>
     </section>
+    </div>
   </main>
 
   <footer class="footer">

@@ -6,8 +6,8 @@
   <title>CMake vs Muon and Premake, and the Fastest C++ Configure Without a Rewrite</title>
   <meta name="description" content="Compare CMake, Muon, and Premake5 on rewrite cost and configure speed. See how Wefti v0.4.0 compares on cold, warm, and incremental configure runs.">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
-  <meta name="theme-color" content="#0a0b0e" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#090909" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
   <link rel="canonical" href="https://wefti.dev/cmake-vs-muon.html">
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://wefti.dev/llms.txt">
   <link rel="alternate" type="text/plain" title="LLMs full reference" href="https://wefti.dev/llms-full.txt">
@@ -43,7 +43,7 @@
           "headline": "CMake vs Muon and Premake, and the Fastest C++ Configure Without a Rewrite",
           "description": "Compare CMake, Muon, and Premake5 on rewrite cost and configure speed. See how Wefti v0.4.0 compares on cold, warm, and incremental configure runs.",
           "datePublished": "2026-12-01",
-          "dateModified": "2026-12-04",
+          "dateModified": "2026-12-12",
           "inLanguage": "en",
           "mainEntityOfPage": {
             "@type": "WebPage",
@@ -172,26 +172,30 @@
       <a class="brand" href="./" aria-label="Wefti home">
         <img class="mark-dark" src="./assets/wefti-mark-dark.svg" alt="" width="22" height="22">
         <img class="mark-light" src="./assets/wefti-mark-light.svg" alt="" width="22" height="22">
-        <span>Wefti</span>
       </a>
-      <nav class="nav" aria-label="Primary">
-        <a class="opt-bench" href="./benchmarks.html">Benchmarks</a>
+      <nav class="nav" id="navigation" aria-label="Primary">
+        <a href="./">Overview</a>
         <a href="./playground.html">Playground</a>
+        <a href="./benchmarks.html">Benchmarks</a>
         <a href="./dashboard.html">Compatibility</a>
         <a href="./install.html">Install</a>
+        <a href="https://github.com/wefti/wefti">GitHub</a>
       </nav>
       <div class="topbar-actions">
-        <a class="icon-btn" href="https://github.com/wefti/wefti" aria-label="GitHub"><svg class="i i-fill" aria-hidden="true"><use href="#i-github"/></svg></a>
-        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
-          <span class="theme-knob" aria-hidden="true"></span>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
           <svg class="i theme-moon" aria-hidden="true"><use href="#i-moon"/></svg>
           <svg class="i theme-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+        </button>
+        <button id="open-finder" type="button" aria-label="Search pages" hidden>⌘K</button>
+        <button class="icon-btn" id="menu-toggle" type="button" aria-label="Navigation" aria-expanded="false" aria-controls="navigation" hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true" class="i"><path d="M2 7h16"/><path d="M2 13h16"/></svg>
         </button>
       </div>
     </div>
   </header>
 
   <main id="main-content" class="container guide">
+    <div class="article-body">
     <nav class="guide-crumb" aria-label="Breadcrumb">
       <a href="./">Overview</a>
       <span aria-hidden="true">/</span>
@@ -205,7 +209,7 @@
       <div class="noscript-banner">Read this guide and the rest of the documentation in <a href="./llms.txt">llms.txt</a>.</div>
     </noscript>
 
-    <section class="guide-section">
+    <section class="guide-section" id="why-muon-and-premake-come-up">
       <h2>Why Muon and Premake come up</h2>
       <p>Muon is a C implementation of Meson. It reads the same <code>meson.build</code> files, so it needs the same rewrite as Meson. Premake5 describes a project in Lua, writes Makefiles and IDE projects, and leaves package management to you. Each tool is small and quick to start, and each asks you to replace the build files that CMake reads today.</p>
       <div class="guide-table-wrap" tabindex="0" role="region" aria-label="Staying on CMake or moving to Muon or Premake5">
@@ -227,7 +231,7 @@
       </details>
     </section>
 
-    <section class="guide-section">
+    <section class="guide-section" id="configure-times-for-100-and-500-targets">
       <h2>Configure times for 100 and 500 targets</h2>
       <p>Wefti had a lower median than CMake in all six comparisons. Muon, a C implementation of the Meson language, had lower cold, warm, and leaf edit medians than Wefti at both target counts. Premake5 generates files without probing the compiler.</p>
       <p>The benchmark used five runs for each tool and target count. Cold runs started with an empty build directory and empty tool caches. Warm runs started with an empty build directory and kept the tool caches. The leaf edit changed a compiler definition in one directory. The memory column gives the highest resident memory use of a single process during cold configure.</p>
@@ -260,7 +264,7 @@
       <p>Run it with your own install of each tool. The <a href="./benchmarks.html#peer-results">peer benchmark</a> gives the full results.</p>
     </section>
 
-    <section class="guide-section">
+    <section class="guide-section" id="which-tool-should-i-pick">
       <h2>Which tool should I pick?</h2>
       <dl class="guide-choices">
         <dt>Wefti</dt><dd>Keep your CMake files, presets, and packages. Use <code>wefti build</code> to run the generated Ninja rules with the built-in executor. The names <code>cmake</code>, <code>ctest</code>, <code>cpack</code>, and <code>ccmake</code> use CMake 4.5.1 compatibility mode.</dd>
@@ -300,7 +304,7 @@
       </div>
     </section>
 
-    <section class="guide-section related-guides" aria-label="Related guides">
+    <section class="guide-section related-guides" aria-label="Related guides" id="related-guides">
       <h2>Related guides</h2>
       <div class="guide-links">
         <a class="guide-link" href="./cmake-vs-meson.html"><span>CMake vs Meson</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
@@ -309,6 +313,7 @@
         <a class="guide-link" href="./benchmarks.html"><span>Benchmarks</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
       </div>
     </section>
+    </div>
   </main>
 
   <footer class="footer">

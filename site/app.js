@@ -1,5 +1,7 @@
 /* wefti shared site helpers. Plain ES module, importable in Node. MIT OR Apache-2.0. */
 
+import { initFeedback, spring } from "./physics.js";
+import { initFinder } from "./find.js";
 import { countUpScan } from "./motion.js";
 
 const STATUSES = ["pass", "partial", "fail", "pending"];
@@ -164,8 +166,12 @@ export function initThemeToggle(doc = document) {
       try { localStorage.setItem("wefti-theme", root.dataset.theme); } catch (_) {}
       sync();
     };
-    if (typeof doc.startViewTransition === "function" && !reducedMotion()) doc.startViewTransition(flip);
-    else flip();
+    if (typeof doc.startViewTransition !== "function" || reducedMotion()) return flip();
+    const rect = btn.getBoundingClientRect();
+    root.style.setProperty("--theme-x", rect.left + rect.width / 2 + "px");
+    root.style.setProperty("--theme-y", rect.top + rect.height / 2 + "px");
+    root.classList.add("changing-theme");
+    doc.startViewTransition(flip).finished.finally(() => root.classList.remove("changing-theme"));
   });
 }
 
@@ -280,14 +286,25 @@ export function initSegPill(group) {
   pill.className = "seg-pill";
   pill.setAttribute("aria-hidden", "true");
   group.prepend(pill);
+  const motion = spring([0, 0, 0, 0], ([left, top, right, height]) => {
+    pill.style.width = Math.max(0, right - left) + "px";
+    pill.style.height = height + "px";
+    pill.style.transform = "translate(" + left + "px," + top + "px)";
+  }, 4.8, .68);
+  let previous;
   const place = () => {
     if (pill.parentNode !== group) group.prepend(pill);
     const active = Array.from(group.querySelectorAll("button")).find((b) => ACTIVE_ATTRS.some((a) => b.getAttribute(a) === "true"));
-    if (!active || !active.offsetWidth) { pill.style.opacity = "0"; return; }
+    if (!active || !active.offsetWidth) { pill.style.opacity = "0"; previous = null; return; }
     pill.style.opacity = "1";
-    pill.style.width = `${active.offsetWidth}px`;
-    pill.style.height = `${active.offsetHeight}px`;
-    pill.style.transform = `translate(${active.offsetLeft}px, ${active.offsetTop}px)`;
+    const left = active.offsetLeft;
+    const box = [left, active.offsetTop, left + active.offsetWidth, active.offsetHeight];
+    if (previous && previous !== active) {
+      motion.move(box, [-130, 0, 130, 0]);
+    } else {
+      motion.snap(box);
+    }
+    previous = active;
   };
   place();
   requestAnimationFrame(() => { place(); group.classList.add("pill-ready"); });
@@ -299,7 +316,7 @@ export function initSegPill(group) {
 }
 
 export function initSegPills(doc = document) {
-  doc.querySelectorAll(".seg, .pane-tabs").forEach(initSegPill);
+  doc.querySelectorAll(".seg, .pane-tabs, .dial, #install-tabs").forEach(initSegPill);
 }
 
 function execCopyFallback(text) {
@@ -524,7 +541,93 @@ export function initTabsets(doc = typeof document !== "undefined" ? document : n
   });
 }
 
+function initGuide(doc) {
+  const guide = doc.querySelector("main.guide");
+  if (!guide) return;
+  const sections = [...guide.querySelectorAll(".guide-section[id]")];
+  const nav = doc.createElement("nav");
+  nav.className = "contents";
+  nav.setAttribute("aria-label", "On this page");
+  const title = doc.createElement("strong");
+  title.textContent = "On this page";
+  nav.append(title);
+  const links = [];
+  for (const section of sections) {
+    const heading = section.querySelector("h2");
+    if (!heading) continue;
+    const link = doc.createElement("a");
+    link.href = "#" + section.id;
+    link.textContent = heading.textContent.trim();
+    link.hidden = section.hidden;
+    if (section.hidden) {
+      new MutationObserver(() => {
+        link.hidden = section.hidden;
+        update();
+      }).observe(section, { attributeFilter: ["hidden"] });
+    }
+    heading.setAttribute("data-reveal", "");
+    nav.append(link);
+    links.push({ link, section });
+  }
+  if (links.length < 2) return;
+  guide.prepend(nav);
+  let active, queued = false;
+  function update() {
+    queued = false;
+    const bottom = window.innerHeight + window.scrollY >= doc.documentElement.scrollHeight - 4;
+    const threshold = Math.min(window.innerHeight * .35, 280);
+    let next;
+    for (const { link, section } of links) {
+      if (!section.hidden && (bottom || section.getBoundingClientRect().top <= threshold)) next = link;
+    }
+    if (active !== next) {
+      active?.removeAttribute("aria-current");
+      next?.setAttribute("aria-current", "location");
+      active = next;
+    }
+  }
+  update();
+  const schedule = () => {
+    if (!queued) requestAnimationFrame(update);
+    queued = true;
+  };
+  window.addEventListener("scroll", schedule, { passive: true });
+  window.addEventListener("resize", schedule);
+}
+
+
+function initNavigation(doc) {
+  const menu = doc.getElementById("menu-toggle");
+  const nav = doc.getElementById("navigation");
+  if (!menu || !nav) return;
+  menu.hidden = false;
+  const isOpen = () => menu.getAttribute("aria-expanded") === "true";
+  const close = () => menu.setAttribute("aria-expanded", "false");
+  menu.addEventListener("click", () => {
+    if (isOpen()) return close();
+    menu.setAttribute("aria-expanded", "true");
+    nav.querySelector("a")?.focus();
+  });
+  doc.addEventListener("keydown", (event) => {
+    if (isOpen() && event.key === "Escape") {
+      close();
+      menu.focus();
+    }
+  });
+  const outside = (event) => {
+    if (isOpen() && !menu.contains(event.target) && !nav.contains(event.target)) close();
+  };
+  doc.addEventListener("pointerdown", outside);
+  doc.addEventListener("focusin", outside);
+  nav.addEventListener("click", close);
+  window.matchMedia("(max-width: 840px)").addEventListener("change", close);
+}
+
 if (typeof document !== "undefined") {
+  initFeedback(document);
+  initNavigation(document);
+  initGuide(document);
+  initFinder(document);
   initThemeToggle(document);
   initTopbarScroll(document);
   initReveal(document);

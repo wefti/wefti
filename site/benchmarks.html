@@ -6,8 +6,8 @@
   <title>Wefti vs CMake 4.5.1 Benchmarks: Configure, Tool, and Large C++ Project Speedups</title>
   <meta name="description" content="Wefti v0.4.0 was faster than CMake 4.5.1 in 37 of 40 matched workloads. See configure times, memory use, and results for peer build tools.">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
-  <meta name="theme-color" content="#0a0b0e" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#090909" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
   <link rel="canonical" href="https://wefti.dev/benchmarks.html">
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://wefti.dev/llms.txt">
   <link rel="alternate" type="text/plain" title="LLMs full reference" href="https://wefti.dev/llms-full.txt">
@@ -43,7 +43,7 @@
           "headline": "Wefti vs CMake 4.5.1 Benchmarks: Configure, Tool, and Large C++ Project Speedups",
           "description": "Wefti v0.4.0 was faster than CMake 4.5.1 in 37 of 40 matched workloads. See configure times, memory use, and results for peer build tools.",
           "datePublished": "2026-11-29",
-          "dateModified": "2026-12-04",
+          "dateModified": "2026-12-12",
           "inLanguage": "en",
           "mainEntityOfPage": {
             "@type": "WebPage",
@@ -105,7 +105,7 @@
           "description": "Median wall time, speedup, and peak resident memory for 40 matched configure, script, and command workloads on Apple M1. The peer benchmark uses generated Ninja projects with 100 and 500 targets. It reports Wefti, CMake, Meson, Muon, XMake, and Premake5. The harness supports GN, which was unavailable on the test machine.",
           "url": "https://wefti.dev/benchmarks.html",
           "datePublished": "2026-12-04",
-          "dateModified": "2026-12-04",
+          "dateModified": "2026-12-12",
           "version": "0.4.0",
           "keywords": ["CMake 4.5.1", "Wefti", "configure time", "build system benchmark", "Ninja", "Meson", "Muon", "Xmake", "Premake5", "GN"],
           "measurementTechnique": "Median wall time in milliseconds and peak resident memory in MiB on Apple M1 with 16 GiB of memory. Large C++ projects used three runs per tool and scenario. Both tools read the same CMake input for the 40 matched workloads. The separate peer tests generated Ninja build files for 100 and 500 targets.",
@@ -141,7 +141,7 @@
         {
           "@type": "FAQPage",
           "@id": "https://wefti.dev/benchmarks.html#faq",
-          "dateModified": "2026-12-04",
+          "dateModified": "2026-12-12",
           "mainEntity": [
             {
               "@type": "Question",
@@ -276,26 +276,30 @@
       <a class="brand" href="./" aria-label="Wefti home">
         <img class="mark-dark" src="./assets/wefti-mark-dark.svg" alt="" width="22" height="22">
         <img class="mark-light" src="./assets/wefti-mark-light.svg" alt="" width="22" height="22">
-        <span>Wefti</span>
       </a>
-      <nav class="nav" aria-label="Primary">
-        <a class="opt-bench" href="./benchmarks.html" aria-current="page">Benchmarks</a>
+      <nav class="nav" id="navigation" aria-label="Primary">
+        <a href="./">Overview</a>
         <a href="./playground.html">Playground</a>
+        <a href="./benchmarks.html" aria-current="page">Benchmarks</a>
         <a href="./dashboard.html">Compatibility</a>
         <a href="./install.html">Install</a>
+        <a href="https://github.com/wefti/wefti">GitHub</a>
       </nav>
       <div class="topbar-actions">
-        <a class="icon-btn" href="https://github.com/wefti/wefti" aria-label="GitHub"><svg class="i i-fill" aria-hidden="true"><use href="#i-github"/></svg></a>
-        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
-          <span class="theme-knob" aria-hidden="true"></span>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
           <svg class="i theme-moon" aria-hidden="true"><use href="#i-moon"/></svg>
           <svg class="i theme-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+        </button>
+        <button id="open-finder" type="button" aria-label="Search pages" hidden>⌘K</button>
+        <button class="icon-btn" id="menu-toggle" type="button" aria-label="Navigation" aria-expanded="false" aria-controls="navigation" hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true" class="i"><path d="M2 7h16"/><path d="M2 13h16"/></svg>
         </button>
       </div>
     </div>
   </header>
 
   <main id="main-content" class="container guide">
+    <div class="article-body">
     <nav class="guide-crumb" aria-label="Breadcrumb">
       <a href="./">Overview</a>
       <span aria-hidden="true">/</span>
@@ -521,7 +525,7 @@ scripts/reproduce-scorecard.sh --lane bench-eval --lane bench-configure --lane b
       </div>
     </section>
 
-    <section class="guide-section related-guides" aria-label="Related guides">
+    <section class="guide-section related-guides" aria-label="Related guides" id="related-guides">
       <h2>Related guides</h2>
       <div class="guide-links">
         <a class="guide-link" href="./faster-cmake.html"><span>Faster configure</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
@@ -530,6 +534,7 @@ scripts/reproduce-scorecard.sh --lane bench-eval --lane bench-configure --lane b
         <a class="guide-link" href="./migrate-from-cmake.html"><span>Migrate</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
       </div>
     </section>
+    </div>
   </main>
 
   <footer class="footer">

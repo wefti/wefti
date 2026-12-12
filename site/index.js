@@ -3,6 +3,8 @@
 import { copyWithFeedback, escapeHtml, formatMiB, formatNumber, initRovingGroup, initSegPill, isPreFreezeGate, loadBenchmarkData, loadLatestData, normalizeStatus, revealScan, statusHtml } from "./app.js";
 import { GIANT_VIEWS, WORKLOAD_GROUP_LABELS, chartLegendHtml, footprintRows, footprintSvg, formatSpeed, giantChartRows, giantViewNote, giantViewRows, giantViewSvg, isMeasured, mountChart, noopChartRows, normalizeGiants, osStripsHtml, pairedBarsSvg, peerScenarioRows, peerScenarios, speedupBars, speedupStripSvg, statRow, statTile, workloadChartRows } from "./charts.js";
 import { countUpScan, createMotionController, prefersReducedMotion } from "./motion.js";
+import { initAssembly } from "./assembly.js";
+import { initScenes } from "./scenes.js";
 import { initPipeline } from "./pipeline.js";
 
 const RACE_MODES = {
@@ -431,6 +433,8 @@ function initFaq(doc) {
 async function init() {
   const motion = createMotionController(document);
   initTerminal(document);
+  initAssembly(document);
+  initScenes(document);
   const race = initRace(document, motion);
   initCompare(document);
   initFaq(document);

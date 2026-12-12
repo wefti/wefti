@@ -6,8 +6,8 @@
   <title>Wefti as a drop-in CMake replacement</title>
   <meta name="description" content="Wefti reads existing CMakeLists.txt files and presets. Check the CMake 4.5.1 compatibility results and verify your project before you switch.">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
-  <meta name="theme-color" content="#0a0b0e" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#090909" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
   <link rel="canonical" href="https://wefti.dev/cmake-replacement.html">
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://wefti.dev/llms.txt">
   <link rel="alternate" type="text/plain" title="LLMs full reference" href="https://wefti.dev/llms-full.txt">
@@ -43,7 +43,7 @@
           "headline": "Wefti as a drop-in CMake replacement",
           "description": "Wefti reads existing CMakeLists.txt files and presets. Check the CMake 4.5.1 compatibility results and verify your project before you switch.",
           "datePublished": "2026-11-29",
-          "dateModified": "2026-12-04",
+          "dateModified": "2026-12-12",
           "inLanguage": "en",
           "mainEntityOfPage": {
             "@type": "WebPage",
@@ -172,26 +172,30 @@
       <a class="brand" href="./" aria-label="Wefti home">
         <img class="mark-dark" src="./assets/wefti-mark-dark.svg" alt="" width="22" height="22">
         <img class="mark-light" src="./assets/wefti-mark-light.svg" alt="" width="22" height="22">
-        <span>Wefti</span>
       </a>
-      <nav class="nav" aria-label="Primary">
-        <a class="opt-bench" href="./benchmarks.html">Benchmarks</a>
+      <nav class="nav" id="navigation" aria-label="Primary">
+        <a href="./">Overview</a>
         <a href="./playground.html">Playground</a>
+        <a href="./benchmarks.html">Benchmarks</a>
         <a href="./dashboard.html">Compatibility</a>
         <a href="./install.html">Install</a>
+        <a href="https://github.com/wefti/wefti">GitHub</a>
       </nav>
       <div class="topbar-actions">
-        <a class="icon-btn" href="https://github.com/wefti/wefti" aria-label="GitHub"><svg class="i i-fill" aria-hidden="true"><use href="#i-github"/></svg></a>
-        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
-          <span class="theme-knob" aria-hidden="true"></span>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
           <svg class="i theme-moon" aria-hidden="true"><use href="#i-moon"/></svg>
           <svg class="i theme-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+        </button>
+        <button id="open-finder" type="button" aria-label="Search pages" hidden>⌘K</button>
+        <button class="icon-btn" id="menu-toggle" type="button" aria-label="Navigation" aria-expanded="false" aria-controls="navigation" hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true" class="i"><path d="M2 7h16"/><path d="M2 13h16"/></svg>
         </button>
       </div>
     </div>
   </header>
 
   <main id="main-content" class="container guide">
+    <div class="article-body">
     <nav class="guide-crumb" aria-label="Breadcrumb">
       <a href="./">Overview</a>
       <span aria-hidden="true">/</span>
@@ -205,7 +209,7 @@
     <noscript>
       <div class="noscript-banner">Read this guide and the rest of the documentation in <a href="./llms.txt">llms.txt</a>.</div>
     </noscript>
-    <section class="guide-section">
+    <section class="guide-section" id="verified-compatibility-with-cmake-4-5-1">
       <h2>Verified compatibility with CMake 4.5.1</h2>
       <p>The table shows the v0.4.0 results. RunCMake recorded zero failures on all three operating systems. Use <code>wefti verify</code> to compare your project with CMake 4.5.1. The <a href="./dashboard.html">compatibility report</a> explains the test scope and links to the frozen data.</p>
       <p>Start with the <a href="./migrate-from-cmake.html">migration procedure</a> to compare two build directories. To compare configuration time, use the <a href="./faster-cmake.html">configure measurement procedure</a>.</p>
@@ -226,7 +230,7 @@
       <p class="guide-callout">In v0.4.0, 76 of 78 eligible repositories in the sealed set configured successfully (97.44%). Strict L1 parity compares configure results and outputs with CMake. The strict pass rate rose from 68.92% in v0.3.1 to 93.51% in v0.4.0 (72 of 77 eligible repositories). The v0.4.0 holdout recorded zero find-module failures. Verify your own project before changing the build in production. Use upstream CMake if your workflow requires <code>cmake-gui</code> or an omitted generator.</p>
     </section>
 
-    <section class="guide-section">
+    <section class="guide-section" id="switch-tools-without-rewriting-your-project">
       <h2>Switch tools without rewriting your project</h2>
       <p>The standalone v0.4.0 binary for macOS arm64 is 17.50 MiB (18,352,560 bytes). It is 0.89 MiB smaller than the v0.3.1 binary (18.39 MiB). The measured install size was 25.74 MiB for Wefti and 250.62 MiB for CMake. The measurement method is in the <a href="./benchmarks.html#peer-results">peer benchmark</a>.</p>
       <p>The workspace has 43 Rust crates. Of these, 42 forbid <code>unsafe</code>. The sole exception is the audited Windows interface for process handling in <code>crates/wefti-winproc/src/ffi.rs</code>. See <a href="https://github.com/wefti/wefti/blob/main/docs/ADR.md#adr-056-windows-process-ffi-for-direct-build-instrumentation-wefti-winproc">ADR-056</a>.</p>
@@ -276,7 +280,7 @@ ctest --test-dir build-wefti</code></pre>
       </div>
     </section>
 
-    <section class="guide-section related-guides" aria-label="Related guides">
+    <section class="guide-section related-guides" aria-label="Related guides" id="related-guides">
       <h2>Related guides</h2>
       <div class="guide-cards">
         <a class="card guide-card" href="./migrate-from-cmake.html"><h3>Migrate from CMake</h3><p>Switch without a rewrite of CMakeLists.txt.</p></a>
@@ -285,6 +289,7 @@ ctest --test-dir build-wefti</code></pre>
         <a class="card guide-card" href="./debug-cmake.html"><h3>Debug CMake</h3><p>Trace flags, graph targets, compare build trees, and set breakpoints.</p></a>
       </div>
     </section>
+    </div>
   </main>
 
   <footer class="footer">

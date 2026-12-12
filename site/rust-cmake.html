@@ -6,8 +6,8 @@
   <title>Rust and CMake | Wefti, cmake-rs, and Corrosion</title>
   <meta name="description" content="Call CMake from Cargo with cmake-rs, build Rust from CMake with Corrosion, or replace the CMake executable with Wefti, a Rust implementation.">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
-  <meta name="theme-color" content="#0a0b0e" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#090909" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
   <link rel="canonical" href="https://wefti.dev/rust-cmake.html">
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://wefti.dev/llms.txt">
   <link rel="alternate" type="text/plain" title="LLMs full reference" href="https://wefti.dev/llms-full.txt">
@@ -43,7 +43,7 @@
           "headline": "Rust and CMake | Wefti, cmake-rs, and Corrosion",
           "description": "Call CMake from Cargo with cmake-rs, build Rust from CMake with Corrosion, or replace the CMake executable with Wefti, a Rust implementation.",
           "datePublished": "2026-12-01",
-          "dateModified": "2026-12-04",
+          "dateModified": "2026-12-12",
           "inLanguage": "en",
           "mainEntityOfPage": {
             "@type": "WebPage",
@@ -172,26 +172,30 @@
       <a class="brand" href="./" aria-label="Wefti home">
         <img class="mark-dark" src="./assets/wefti-mark-dark.svg" alt="" width="22" height="22">
         <img class="mark-light" src="./assets/wefti-mark-light.svg" alt="" width="22" height="22">
-        <span>Wefti</span>
       </a>
-      <nav class="nav" aria-label="Primary">
-        <a class="opt-bench" href="./benchmarks.html">Benchmarks</a>
+      <nav class="nav" id="navigation" aria-label="Primary">
+        <a href="./">Overview</a>
         <a href="./playground.html">Playground</a>
+        <a href="./benchmarks.html">Benchmarks</a>
         <a href="./dashboard.html">Compatibility</a>
         <a href="./install.html">Install</a>
+        <a href="https://github.com/wefti/wefti">GitHub</a>
       </nav>
       <div class="topbar-actions">
-        <a class="icon-btn" href="https://github.com/wefti/wefti" aria-label="GitHub"><svg class="i i-fill" aria-hidden="true"><use href="#i-github"/></svg></a>
-        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
-          <span class="theme-knob" aria-hidden="true"></span>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
           <svg class="i theme-moon" aria-hidden="true"><use href="#i-moon"/></svg>
           <svg class="i theme-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+        </button>
+        <button id="open-finder" type="button" aria-label="Search pages" hidden>⌘K</button>
+        <button class="icon-btn" id="menu-toggle" type="button" aria-label="Navigation" aria-expanded="false" aria-controls="navigation" hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true" class="i"><path d="M2 7h16"/><path d="M2 13h16"/></svg>
         </button>
       </div>
     </div>
   </header>
 
   <main id="main-content" class="container guide">
+    <div class="article-body">
     <nav class="guide-crumb" aria-label="Breadcrumb">
       <a href="./">Overview</a>
       <span aria-hidden="true">/</span>
@@ -222,7 +226,7 @@
       <p>Follow the <a href="./cmake-replacement.html">replacement guide</a> if you want to keep your CMake inputs. Check the <a href="./dashboard.html">compatibility report</a> before you switch.</p>
     </section>
 
-    <section class="guide-section">
+    <section class="guide-section" id="what-a-native-rust-cmake-is">
       <h2>What a native Rust CMake is</h2>
       <p>Wefti is a new implementation of CMake 4.5.1. It is not a wrapper and it is not a set of bindings. It has its own lexer, parser, evaluator, generator expression engine, and generators for Ninja, Makefiles, Xcode, and Visual Studio. The project contains no copied or translated CMake C++ source, and the engine never starts an upstream <code>cmake</code> at run time.</p>
       <p>The bundled CMake 4.5.1 modules and templates are written in the CMake language, so the Rust evaluator runs them as they are. They keep their BSD-3-Clause license and notices. The engine and tools use MIT OR Apache-2.0.</p>
@@ -247,20 +251,20 @@
       </details>
     </section>
 
-    <section class="guide-section">
+    <section class="guide-section" id="where-memory-safety-stops">
       <h2>Where memory safety stops</h2>
       <p>Workspace lints forbid unsafe code in 42 of 43 Rust crates. ADR-056 permits unsafe code in one audited file, <code>crates/wefti-winproc/src/ffi.rs</code>, for the Windows process interface. The license scan checks this restriction. Engine lints also reject <code>unwrap</code>, <code>expect</code>, and <code>panic</code>. The engine limits recursion, expansion, and file size for inputs.</p>
       <p>Some dependencies, such as <code>rustix</code> and <code>memchr</code>, use unsafe Rust. The native program also links the <code>zstd</code> and <code>liblzma</code> C libraries for archive support.</p>
       <p>In v0.4.0, the seeded fuzz tests ran 14,000,000 inputs across 14 formats and found 0 failures.</p>
     </section>
 
-    <section class="guide-section">
+    <section class="guide-section" id="one-program-several-names">
       <h2>One program, several names</h2>
       <p>The program looks at the name you call it by. Called as <code>cmake</code>, <code>ctest</code>, <code>cpack</code>, or <code>ccmake</code>, it behaves like CMake 4.5.1. Called as <code>wefti</code>, it adds the probe cache, replay, and tools such as <code>wefti explain</code> and <code>wefti lint --fix</code>. The install script takes <code>--alias-cmake</code> to link the CMake names to the one program, and <code>wefti-lsp</code> is a link to it too.</p>
       <p>The standalone v0.4.0 executable for macOS arm64 is 17.50 MiB (18,352,560 bytes). It is 0.89 MiB smaller than the 18.39 MiB executable in v0.3.1. It includes the CMake 4.5.1 data (ADR-063). Run <code>wefti build</code> to build with the built-in Ninja 1.13.2 executor.</p>
     </section>
 
-    <section class="guide-section">
+    <section class="guide-section" id="check-a-rust-cmake-on-your-project">
       <h2>Check a Rust CMake on your project</h2>
       <p>Run these steps on a copy of your project. Your files stay unchanged, so you can go back to CMake at any time.</p>
       <ol class="guide-steps">
@@ -274,12 +278,12 @@ wefti -S . -B build -G Ninja
 wefti build build</code></pre>
     </section>
 
-    <section class="guide-section">
+    <section class="guide-section" id="use-the-engine-from-rust-or-the-browser">
       <h2>Use the engine from Rust or the browser</h2>
       <p>The <code>wefti-api</code> crate gives a Rust program configure and <code>explain</code> as a Git dependency. With <code>default-features = false</code>, it compiles to <code>wasm32-unknown-unknown</code> and <code>wasm32-wasip1</code> with no C dependencies. The <a href="./playground.html">browser playground</a> runs that build on an in-memory host. It uploads no files and compiles no code.</p>
     </section>
 
-    <section class="guide-section">
+    <section class="guide-section" id="when-to-keep-upstream-cmake">
       <h2>When to keep upstream CMake</h2>
       <p>Wefti v0.4.0 passed 27,953 of 27,953 targeted RunCMake cases (100.00%) across 1,099 of 1,099 suites, with zero failures. On macOS, it passed 9,706 of 9,706 cases across 371 of 371 suites. On Linux, it passed 9,373 of 9,373 cases across 362 of 362 suites. On Windows, it passed 8,874 of 8,874 cases across 366 of 366 suites.</p>
       <p>The sealed blind holdout included 240 repositories. Of the 77 eligible repositories, 72 (93.51%) matched CMake under the strict L1 configure checks. Configure succeeded for 76 of 78 eligible repositories (97.44%). There were zero find-module failures.</p>
@@ -316,7 +320,7 @@ wefti build build</code></pre>
       </div>
     </section>
 
-    <section class="guide-section related-guides" aria-label="Related guides">
+    <section class="guide-section related-guides" aria-label="Related guides" id="related-guides">
       <h2>Related guides</h2>
       <div class="guide-links">
         <a class="guide-link" href="./best-cmake-alternative.html"><span>Best CMake alternative</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
@@ -325,6 +329,7 @@ wefti build build</code></pre>
         <a class="guide-link" href="./install.html"><span>Install Wefti</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
       </div>
     </section>
+    </div>
   </main>
 
   <footer class="footer">

@@ -1,0 +1,67 @@
+.topbar {
+  position: sticky;
+  top: 0;
+  z-index: 50;
+  background: var(--glass);
+  backdrop-filter: blur(20px);
+  transition: box-shadow .25s;
+}
+.topbar.is-scrolled { box-shadow: 0 1px 0 var(--line); }
+.topbar-inner {
+  height: var(--topbar-h);
+  max-width: var(--max-w);
+  margin: auto;
+  display: flex;
+  align-items: center;
+  gap: clamp(18px, 2.5vw, 36px);
+  padding: 0 var(--gutter);
+}
+.topbar .brand { margin-right: auto; }
+.topbar .brand img { width: 34px; height: 34px; margin-left: -5px; transition: transform .42s var(--ease-out); }
+.topbar .brand:hover img { transform: scale(1.06); }
+.topbar-actions, .nav { display: flex; align-items: center; }
+.topbar-actions { gap: 10px; }
+.nav { gap: clamp(18px, 2.3vw, 34px); }
+.nav a {
+  color: var(--ink-2);
+  font: 400 13px/1 var(--mono);
+  padding: 14px 0;
+  text-decoration: none;
+  transition: color .22s, transform .22s var(--ease-out);
+}
+.nav a:last-child { margin-left: 12px; }
+.nav a:hover, .nav a[aria-current] { color: var(--ink); }
+.nav a:hover { transform: translateY(-2px); }
+#theme-toggle .i { width: 18px; height: 18px; transition: transform .5s var(--ease-out); }
+#theme-toggle:hover .i { transform: rotate(35deg); }
+:root[data-theme=light] .theme-sun, :root[data-theme=dark] .theme-moon,
+:root:not(.js) #theme-toggle, #menu-toggle { display: none; }
+@media (max-width: 840px) {
+  .topbar-inner { gap: 8px; }
+  #menu-toggle { display: inline-flex; }
+  #menu-toggle path { transform-origin: center; transition: transform .24s var(--ease-out); }
+  #menu-toggle[aria-expanded=true] path:first-child { transform: rotate(45deg) translateY(3px); }
+  #menu-toggle[aria-expanded=true] path:last-child { transform: rotate(-45deg) translateY(-3px); }
+  .nav { order: 1; gap: 18px; overflow-x: auto; }
+  .topbar-inner:has(#menu-toggle[hidden]) { flex-wrap: wrap; height: auto; padding-top: 8px; }
+  .topbar-inner:has(#menu-toggle[hidden]) .nav { flex-basis: 100%; }
+  .topbar-inner:has(#menu-toggle:not([hidden])) .nav {
+    display: none;
+    position: absolute;
+    left: 0;
+    top: 100%;
+    width: 100%;
+    padding: 12px var(--gutter) 22px;
+    border-bottom: 1px solid var(--line);
+    background: var(--bg);
+    max-height: calc(100dvh - var(--topbar-h));
+    box-shadow: 0 18px 24px -20px #0005;
+  }
+  .topbar-inner:has(#menu-toggle[aria-expanded=true]) .nav { display: block; animation: reveal-child .3s var(--ease-out); }
+  .nav a { display: block; font-size: 15px; min-width: max-content; }
+  .nav a:last-child { margin: 0; }
+}
+@media (max-width: 480px) {
+  .topbar-actions { gap: 5px; }
+  .topbar .brand img { width: 30px; height: 30px; }
+}

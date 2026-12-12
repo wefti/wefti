@@ -6,8 +6,8 @@
   <title>Why Is CMake Configure So Slow? Find the Cause and Speed It Up with Wefti</title>
   <meta name="description" content="Find why CMake configure is slow, why try_compile repeats, and why a build reran. Use wefti --profile, explain, unused, graph, and diff-config to fix it.">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
-  <meta name="theme-color" content="#0a0b0e" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#090909" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
   <link rel="canonical" href="https://wefti.dev/cmake-slow-configure.html">
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://wefti.dev/llms.txt">
   <link rel="alternate" type="text/plain" title="LLMs full reference" href="https://wefti.dev/llms-full.txt">
@@ -43,7 +43,7 @@
           "headline": "Why Is CMake Configure So Slow? Find the Cause and Speed It Up with Wefti",
           "description": "Find why CMake configure is slow, why try_compile repeats, and why a build reran. Use wefti --profile, explain, unused, graph, and diff-config to fix it.",
           "datePublished": "2026-12-01",
-          "dateModified": "2026-12-04",
+          "dateModified": "2026-12-12",
           "inLanguage": "en",
           "mainEntityOfPage": {
             "@type": "WebPage",
@@ -211,26 +211,30 @@
       <a class="brand" href="./" aria-label="Wefti home">
         <img class="mark-dark" src="./assets/wefti-mark-dark.svg" alt="" width="22" height="22">
         <img class="mark-light" src="./assets/wefti-mark-light.svg" alt="" width="22" height="22">
-        <span>Wefti</span>
       </a>
-      <nav class="nav" aria-label="Primary">
-        <a class="opt-bench" href="./benchmarks.html">Benchmarks</a>
+      <nav class="nav" id="navigation" aria-label="Primary">
+        <a href="./">Overview</a>
         <a href="./playground.html">Playground</a>
+        <a href="./benchmarks.html">Benchmarks</a>
         <a href="./dashboard.html">Compatibility</a>
         <a href="./install.html">Install</a>
+        <a href="https://github.com/wefti/wefti">GitHub</a>
       </nav>
       <div class="topbar-actions">
-        <a class="icon-btn" href="https://github.com/wefti/wefti" aria-label="GitHub"><svg class="i i-fill" aria-hidden="true"><use href="#i-github"/></svg></a>
-        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
-          <span class="theme-knob" aria-hidden="true"></span>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
           <svg class="i theme-moon" aria-hidden="true"><use href="#i-moon"/></svg>
           <svg class="i theme-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+        </button>
+        <button id="open-finder" type="button" aria-label="Search pages" hidden>⌘K</button>
+        <button class="icon-btn" id="menu-toggle" type="button" aria-label="Navigation" aria-expanded="false" aria-controls="navigation" hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true" class="i"><path d="M2 7h16"/><path d="M2 13h16"/></svg>
         </button>
       </div>
     </div>
   </header>
 
   <main id="main-content" class="container guide">
+    <div class="article-body">
     <nav class="guide-crumb" aria-label="Breadcrumb">
       <a href="./">Overview</a>
       <span aria-hidden="true">/</span>
@@ -244,7 +248,7 @@
     <noscript>
       <div class="noscript-banner">Read this guide and the rest of the documentation in <a href="./llms.txt">llms.txt</a>.</div>
     </noscript>
-    <section class="guide-section">
+    <section class="guide-section" id="the-common-causes">
       <h2>The common causes</h2>
       <ul>
         <li>Compiler probes such as <code>try_compile</code>, <code>check_include_file</code>, and <code>check_symbol_exists</code> run again in every new build tree, even with the same compiler.</li>
@@ -256,7 +260,7 @@
       <p>Wefti runs independent literal compile probes in parallel. It saves eligible results and reuses them in later build trees after it checks the recorded inputs. It uses the compact binary journal at <code>CMakeFiles/wefti/configure.v1.bin</code> to replay unchanged directories when their inputs still match.</p>
       <p>Wefti skips Ninja generation when all recorded generation inputs match. For eligible single-configuration Ninja builds, partial generation (F2) and the Ninja fragment cache (F3) are on by default in native mode. Wefti updates the affected parts of the manifest when its checks pass. If the partial generation checks fail, Wefti runs full generation.</p>
     </section>
-    <section class="guide-section">
+    <section class="guide-section" id="speed-on-llvm-qt-opencv-duckdb-and-protobuf">
       <h2>Speed on LLVM, Qt, OpenCV, DuckDB, and Protobuf</h2>
       <p>These are the v0.4.0 results against CMake 4.5.1 on an Apple M1. Each phase used three runs. Each project speedup is the CMake median time divided by the Wefti median time.</p>
       <div class="guide-table-wrap" tabindex="0" role="region" aria-label="Wefti speedup over CMake 4.5.1 on five large projects">
@@ -294,7 +298,7 @@ wefti doctor -B build</code></pre>
       <p>Use <code>wefti cache remote</code> to check the remote cache connection. Use <code>wefti cache pull</code> to restore and verify a pack. Use <code>wefti cache push</code> to upload eligible probe and configure entries. See the <a href="./cmake-ci-cache.html">CI cache guide</a> for setup.</p>
       <p><code>--profile</code> writes <code>trace.json</code>, <code>stacks.folded</code>, and an interactive <code>flamegraph.html</code> into <code>&lt;build&gt;/wefti-profile</code>. Profile runs turn off incremental replay, so they measure a full configure.</p>
     </section>
-    <section class="guide-section">
+    <section class="guide-section" id="why-did-cmake-rebuild">
       <h2>Why did CMake rebuild?</h2>
       <p>After configure, run <code>wefti build build</code> to compile and link with the built-in Ninja 1.13.2 executor.</p>
       <p>Ninja prints the reason for each rebuild when you run <code>ninja -d explain</code>. If the reason is a changed command line, <code>wefti diff-config</code> shows which flag, definition, or include directory changed between two build trees. It reads the CMake File API replies, <code>CMakeCache.txt</code>, and <code>compile_commands.json</code>, and it never runs <code>cmake</code>.</p>
@@ -334,7 +338,7 @@ wefti graph -B build --target zlib --reverse</code></pre>
       </div>
     </section>
 
-    <section class="guide-section related-guides" aria-label="Related guides">
+    <section class="guide-section related-guides" aria-label="Related guides" id="related-guides">
       <h2>Related guides</h2>
       <div class="guide-links">
         <a class="guide-link" href="./faster-cmake.html"><span>Faster CMake configure</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
@@ -343,6 +347,7 @@ wefti graph -B build --target zlib --reverse</code></pre>
         <a class="guide-link" href="./cmake-ci-cache.html"><span>CI cache guide</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
       </div>
     </section>
+    </div>
   </main>
 
   <footer class="footer">

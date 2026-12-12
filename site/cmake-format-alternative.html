@@ -6,8 +6,8 @@
   <title>cmake-format, cmakelang, and gersemi Alternative in Rust with wefti fmt and wefti lint --fix</title>
   <meta name="description" content="Format and lint CMakeLists.txt with one Rust program. wefti fmt, 12 lint rules with --fix, pre-commit hooks, and editor formatting need no Python.">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
-  <meta name="theme-color" content="#0a0b0e" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#090909" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
   <link rel="canonical" href="https://wefti.dev/cmake-format-alternative.html">
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://wefti.dev/llms.txt">
   <link rel="alternate" type="text/plain" title="LLMs full reference" href="https://wefti.dev/llms-full.txt">
@@ -43,7 +43,7 @@
           "headline": "cmake-format, cmakelang, and gersemi Alternative in Rust with wefti fmt and wefti lint --fix",
           "description": "Format and lint CMakeLists.txt with one Rust program. wefti fmt, 12 lint rules with --fix, pre-commit hooks, and editor formatting need no Python.",
           "datePublished": "2026-12-01",
-          "dateModified": "2026-12-04",
+          "dateModified": "2026-12-12",
           "inLanguage": "en",
           "mainEntityOfPage": {
             "@type": "WebPage",
@@ -211,26 +211,30 @@
       <a class="brand" href="./" aria-label="Wefti home">
         <img class="mark-dark" src="./assets/wefti-mark-dark.svg" alt="" width="22" height="22">
         <img class="mark-light" src="./assets/wefti-mark-light.svg" alt="" width="22" height="22">
-        <span>Wefti</span>
       </a>
-      <nav class="nav" aria-label="Primary">
-        <a class="opt-bench" href="./benchmarks.html">Benchmarks</a>
+      <nav class="nav" id="navigation" aria-label="Primary">
+        <a href="./">Overview</a>
         <a href="./playground.html">Playground</a>
+        <a href="./benchmarks.html">Benchmarks</a>
         <a href="./dashboard.html">Compatibility</a>
         <a href="./install.html">Install</a>
+        <a href="https://github.com/wefti/wefti">GitHub</a>
       </nav>
       <div class="topbar-actions">
-        <a class="icon-btn" href="https://github.com/wefti/wefti" aria-label="GitHub"><svg class="i i-fill" aria-hidden="true"><use href="#i-github"/></svg></a>
-        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
-          <span class="theme-knob" aria-hidden="true"></span>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
           <svg class="i theme-moon" aria-hidden="true"><use href="#i-moon"/></svg>
           <svg class="i theme-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+        </button>
+        <button id="open-finder" type="button" aria-label="Search pages" hidden>⌘K</button>
+        <button class="icon-btn" id="menu-toggle" type="button" aria-label="Navigation" aria-expanded="false" aria-controls="navigation" hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true" class="i"><path d="M2 7h16"/><path d="M2 13h16"/></svg>
         </button>
       </div>
     </div>
   </header>
 
   <main id="main-content" class="container guide">
+    <div class="article-body">
     <nav class="guide-crumb" aria-label="Breadcrumb">
       <a href="./">Overview</a>
       <span aria-hidden="true">/</span>
@@ -244,7 +248,7 @@
     <noscript>
       <div class="noscript-banner">Read this guide and the rest of the documentation in <a href="./llms.txt">llms.txt</a>.</div>
     </noscript>
-    <section class="guide-section">
+    <section class="guide-section" id="what-wefti-fmt-does">
       <h2>What wefti fmt does</h2>
       <p><code>wefti fmt</code> changes only whitespace and, if you ask, the letter case of command names. Before it writes a file, a second check confirms that the syntax tree, the protected text, and the comment positions did not change. It refuses to overwrite a symbolic link that you name directly.</p>
 <pre class="guide-code"><code>wefti fmt                         # format the project in place
@@ -264,7 +268,7 @@ end_of_line = &quot;lf&quot;      # &quot;preserve&quot; (default), &quot;lf&quo
 disable = [&quot;directory-options&quot;]</code></pre>
       <p>The file search skips <code>.git</code>, <code>CMakeFiles</code>, nested build trees, symbolic links, and the <code>exclude</code> patterns. cmake-format and gersemi use their own configuration files, so write the settings again in <code>.wefti.toml</code> when you move.</p>
     </section>
-    <section class="guide-section">
+    <section class="guide-section" id="what-wefti-lint-fix-checks">
       <h2>What wefti lint --fix checks</h2>
       <p><code>wefti lint</code> checks <code>CMakeLists.txt</code> and <code>*.cmake</code> files against 12 static rules. A safe fix keeps the configure behavior. An unsafe fix can change it, so Wefti applies it only with <code>--unsafe-fixes</code>. The fix changes only the bytes of the finding, so your comments and layout stay.</p>
       <div class="guide-table-wrap" tabindex="0" role="region" aria-label="The 12 wefti lint rules">
@@ -319,7 +323,7 @@ wefti modernize --apply</code></pre>
       - id: wefti-lint</code></pre>
       <p>The hooks run the <code>wefti</code> that is on your <code>PATH</code>. <code>wefti-fmt</code> fails when a file needs formatting and changes nothing. Use <code>wefti-fmt-fix</code> instead when you want the hook to format the files. <code>wefti-lint</code> passes on warnings unless you add <code>args: [--deny-warnings]</code>.</p>
     </section>
-    <section class="guide-section">
+    <section class="guide-section" id="format-in-your-editor">
       <h2>Format in your editor</h2>
       <p><code>wefti-lsp</code> formats with the same engine as <code>wefti fmt</code>, so the editor and the command line agree.</p>
       <div class="guide-table-wrap" tabindex="0" role="region" aria-label="Editor formatting with Wefti">
@@ -366,7 +370,7 @@ wefti modernize --apply</code></pre>
       </div>
     </section>
 
-    <section class="guide-section related-guides" aria-label="Related guides">
+    <section class="guide-section related-guides" aria-label="Related guides" id="related-guides">
       <h2>Related guides</h2>
       <div class="guide-links">
         <a class="guide-link" href="./cmake-linter-formatter.html"><span>CMake linter and formatter</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
@@ -375,6 +379,7 @@ wefti modernize --apply</code></pre>
         <a class="guide-link" href="./install.html"><span>Install Wefti</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
       </div>
     </section>
+    </div>
   </main>
 
   <footer class="footer">

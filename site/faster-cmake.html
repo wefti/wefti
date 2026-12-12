@@ -6,8 +6,8 @@
   <title>Speed up CMake configure with Wefti</title>
   <meta name="description" content="Measure cold configure, warm compiler probes, and incremental configure with Wefti. Compare the v0.4.0 results against CMake 4.5.1.">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
-  <meta name="theme-color" content="#0a0b0e" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#090909" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
   <link rel="canonical" href="https://wefti.dev/faster-cmake.html">
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://wefti.dev/llms.txt">
   <link rel="alternate" type="text/plain" title="LLMs full reference" href="https://wefti.dev/llms-full.txt">
@@ -43,7 +43,7 @@
           "headline": "Speed up CMake configure with Wefti",
           "description": "Measure cold configure, warm compiler probes, and incremental configure with Wefti. Compare the v0.4.0 results against CMake 4.5.1.",
           "datePublished": "2026-11-29",
-          "dateModified": "2026-12-04",
+          "dateModified": "2026-12-12",
           "inLanguage": "en",
           "mainEntityOfPage": {
             "@type": "WebPage",
@@ -199,26 +199,30 @@
       <a class="brand" href="./" aria-label="Wefti home">
         <img class="mark-dark" src="./assets/wefti-mark-dark.svg" alt="" width="22" height="22">
         <img class="mark-light" src="./assets/wefti-mark-light.svg" alt="" width="22" height="22">
-        <span>Wefti</span>
       </a>
-      <nav class="nav" aria-label="Primary">
-        <a class="opt-bench" href="./benchmarks.html">Benchmarks</a>
+      <nav class="nav" id="navigation" aria-label="Primary">
+        <a href="./">Overview</a>
         <a href="./playground.html">Playground</a>
+        <a href="./benchmarks.html">Benchmarks</a>
         <a href="./dashboard.html">Compatibility</a>
         <a href="./install.html">Install</a>
+        <a href="https://github.com/wefti/wefti">GitHub</a>
       </nav>
       <div class="topbar-actions">
-        <a class="icon-btn" href="https://github.com/wefti/wefti" aria-label="GitHub"><svg class="i i-fill" aria-hidden="true"><use href="#i-github"/></svg></a>
-        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
-          <span class="theme-knob" aria-hidden="true"></span>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
           <svg class="i theme-moon" aria-hidden="true"><use href="#i-moon"/></svg>
           <svg class="i theme-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+        </button>
+        <button id="open-finder" type="button" aria-label="Search pages" hidden>⌘K</button>
+        <button class="icon-btn" id="menu-toggle" type="button" aria-label="Navigation" aria-expanded="false" aria-controls="navigation" hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true" class="i"><path d="M2 7h16"/><path d="M2 13h16"/></svg>
         </button>
       </div>
     </div>
   </header>
 
   <main id="main-content" class="container guide">
+    <div class="article-body">
     <nav class="guide-crumb" aria-label="Breadcrumb">
       <a href="./">Overview</a>
       <span aria-hidden="true">/</span>
@@ -282,7 +286,7 @@
       <p>In the peer benchmark, each tool reconfigured five times after an edit to a compile definition. The median for 100 targets was 62.1 ms with Wefti and 159.2 ms with CMake. For 500 targets, it was 219.6 ms with Wefti, 565.6 ms with CMake, and 210.8 ms with Muon. In the 500-target cold runs, peak RSS was 66.7 MiB for Wefti and 82.3 MiB for CMake.</p>
     </section>
 
-    <section class="guide-section">
+    <section class="guide-section" id="measure-configure-on-your-project">
       <h2>Measure configure on your project</h2>
       <p>Use a new build directory for each cold run. On the same machine, run both tools with the same generator and toolchain.</p>
       <pre class="guide-code"><code>cmake -S . -B build-cmake-check -G Ninja
@@ -357,7 +361,7 @@ wefti -S . -B build -G Ninja</code></pre>
       </div>
     </section>
 
-    <section class="guide-section related-guides" aria-label="Related guides">
+    <section class="guide-section related-guides" aria-label="Related guides" id="related-guides">
       <h2>Related guides</h2>
       <div class="guide-cards">
         <a class="card guide-card" href="./cmake-ci-cache.html"><h3>Cache configure in CI</h3><p>Move the probe cache between runners and lock FetchContent.</p></a>
@@ -366,6 +370,7 @@ wefti -S . -B build -G Ninja</code></pre>
         <a class="card guide-card" href="./debug-cmake.html"><h3>Debug CMake</h3><p>Trace flags, graph targets, compare build trees, and set breakpoints.</p></a>
       </div>
     </section>
+    </div>
   </main>
 
   <footer class="footer">

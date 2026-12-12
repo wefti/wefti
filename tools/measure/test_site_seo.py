@@ -4,6 +4,7 @@
 from __future__ import annotations
 
 from datetime import date, datetime
+import base64
 import hashlib
 from html import unescape
 from html.parser import HTMLParser
@@ -1399,6 +1400,34 @@ class SiteSeoTests(unittest.TestCase):
             raw = (SITE_DIR / name).read_text(encoding="utf-8")
             self.assertIn("WEFTI_PROBE_CACHE=on", raw, name)
         self.assertIn("ADR-067", (SITE_DIR / "llms-full.txt").read_text(encoding="utf-8"))
+
+    def test_terminal_previews_have_complete_frames(self) -> None:
+        raw, _ = parse_page("index.html")
+        self.assertEqual(re.findall(r'data-scene="([^"]+)"', raw), ["cat", "cabin", "train"])
+        themes = json.loads((SITE_DIR / "data/scenes.json").read_text(encoding="utf-8"))
+        self.assertEqual(len(themes), 2)
+        for colors, scenes in themes:
+            self.assertEqual(len(scenes), 3)
+            self.assertLessEqual(len(colors), 32)
+            for color in colors:
+                self.assertRegex(color, r"^#[0-9a-f]{6}$")
+            frames = set()
+            for scene in scenes:
+                cells = [0] * (52 * 10)
+                self.assertEqual(len(scene), 74)
+                for i, encoded in enumerate(scene):
+                    delta = base64.b64decode(encoded, validate=True)
+                    for cell, high, low in struct.iter_unpack(">HBH", delta):
+                        value = high << 16 | low
+                        self.assertLess(value >> 10, 18 + 256)
+                        self.assertLess(value & 31, len(colors))
+                        self.assertLess(value >> 5 & 31, len(colors))
+                        self.assertLess(cell, len(cells))
+                        cells[cell] = value
+                    if i in (0, 36, 72, 73):
+                        self.assertTrue(any(cells))
+                        frames.add(tuple(cells))
+            self.assertEqual(len(frames), 12, "The scenes and their two endings must differ")
 
     def test_home_page_stays_free_of_seo_clutter(self) -> None:
         raw, page = parse_page("index.html")

@@ -6,8 +6,8 @@
   <title>CMake vs Xmake, Premake, GN, and Muon, a Lightweight C++ Build System Comparison</title>
   <meta name="description" content="Compare Xmake, Premake5, GN, Muon, CMake, and Wefti on build files, rewrite cost, tool coverage, and install size for small and large C++ projects.">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
-  <meta name="theme-color" content="#0a0b0e" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#f8f7f4" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#090909" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
   <link rel="canonical" href="https://wefti.dev/cmake-vs-xmake.html">
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://wefti.dev/llms.txt">
   <link rel="alternate" type="text/plain" title="LLMs full reference" href="https://wefti.dev/llms-full.txt">
@@ -43,7 +43,7 @@
           "headline": "CMake vs Xmake, Premake, GN, and Muon, a Lightweight C++ Build System Comparison",
           "description": "Compare Xmake, Premake5, GN, Muon, CMake, and Wefti on build files, rewrite cost, tool coverage, and install size for small and large C++ projects.",
           "datePublished": "2026-12-01",
-          "dateModified": "2026-12-04",
+          "dateModified": "2026-12-12",
           "inLanguage": "en",
           "mainEntityOfPage": {
             "@type": "WebPage",
@@ -172,26 +172,30 @@
       <a class="brand" href="./" aria-label="Wefti home">
         <img class="mark-dark" src="./assets/wefti-mark-dark.svg" alt="" width="22" height="22">
         <img class="mark-light" src="./assets/wefti-mark-light.svg" alt="" width="22" height="22">
-        <span>Wefti</span>
       </a>
-      <nav class="nav" aria-label="Primary">
-        <a class="opt-bench" href="./benchmarks.html">Benchmarks</a>
+      <nav class="nav" id="navigation" aria-label="Primary">
+        <a href="./">Overview</a>
         <a href="./playground.html">Playground</a>
+        <a href="./benchmarks.html">Benchmarks</a>
         <a href="./dashboard.html">Compatibility</a>
         <a href="./install.html">Install</a>
+        <a href="https://github.com/wefti/wefti">GitHub</a>
       </nav>
       <div class="topbar-actions">
-        <a class="icon-btn" href="https://github.com/wefti/wefti" aria-label="GitHub"><svg class="i i-fill" aria-hidden="true"><use href="#i-github"/></svg></a>
-        <button id="theme-toggle" class="theme-toggle" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
-          <span class="theme-knob" aria-hidden="true"></span>
+        <button id="theme-toggle" class="icon-btn" type="button" aria-label="Switch to light theme" data-test="theme-toggle">
           <svg class="i theme-moon" aria-hidden="true"><use href="#i-moon"/></svg>
           <svg class="i theme-sun" aria-hidden="true"><use href="#i-sun"/></svg>
+        </button>
+        <button id="open-finder" type="button" aria-label="Search pages" hidden>⌘K</button>
+        <button class="icon-btn" id="menu-toggle" type="button" aria-label="Navigation" aria-expanded="false" aria-controls="navigation" hidden>
+          <svg viewBox="0 0 20 20" aria-hidden="true" class="i"><path d="M2 7h16"/><path d="M2 13h16"/></svg>
         </button>
       </div>
     </div>
   </header>
 
   <main id="main-content" class="container guide">
+    <div class="article-body">
     <nav class="guide-crumb" aria-label="Breadcrumb">
       <a href="./">Overview</a>
       <span aria-hidden="true">/</span>
@@ -204,7 +208,7 @@
     <noscript>
       <div class="noscript-banner">Read this guide and the rest of the documentation in <a href="./llms.txt">llms.txt</a>.</div>
     </noscript>
-    <section class="guide-section">
+    <section class="guide-section" id="how-the-tools-differ">
       <h2>How the tools differ</h2>
       <p>Each tool trades something. Xmake and Premake use Lua scripts. GN is the meta-build system of Chromium and writes Ninja files. Muon reads <code>meson.build</code> files and is written in C. CMake and Wefti read <code>CMakeLists.txt</code> and cover the widest set of packages and generators.</p>
       <div class="guide-table-wrap" tabindex="0" role="region" aria-label="Lightweight C and C++ build tools">
@@ -226,13 +230,13 @@
         <p>See the <a href="https://xmake.io/">Xmake site</a>, <a href="https://premake.github.io/">Premake</a>, <a href="https://gn.googlesource.com/gn/">GN</a>, and <a href="https://muon.build/">Muon</a>. The Wefti and CMake columns come from the <a href="./cmake-vs-wefti.html">build tool comparison</a>. The <a href="./benchmarks.html#peer-results">peer benchmark</a> includes Xmake, Premake5, and Muon. GN was unavailable on the test machine.</p>
       </details>
     </section>
-    <section class="guide-section">
+    <section class="guide-section" id="what-one-program-means-for-wefti">
       <h2>What one program means for Wefti</h2>
       <p>The Wefti binary selects its mode from the name you use to run it. The names <code>cmake</code>, <code>ctest</code>, <code>cpack</code>, and <code>ccmake</code> use CMake 4.5.1 compatibility mode. Use <code>wefti build</code> to run Ninja rules with the built-in executor. See the <a href="./better-cmake.html#workflow">native workflow tools</a>.</p>
       <p>The standalone v0.4.0 binary on macOS arm64 is 17.50 MiB (18,352,560 bytes). It contains the CMake 4.5.1 data and unpacks it on first use if the install has no data directory. In the peer benchmark, Wefti used 25.74 MiB of disk space when installed. The CMake package used 250.62 MiB.</p>
       <p>A lighter tool can still be the right pick. Premake5 and GN have a small setup for a closed project. Xmake has its own package repository. None of them reads <code>CMakeLists.txt</code>, so a move from CMake means writing new build files and finding new answers for your packages and tests.</p>
     </section>
-    <section class="guide-section">
+    <section class="guide-section" id="which-small-cmake-alternative-should-i-pick">
       <h2>Which small CMake alternative should I pick?</h2>
       <dl class="guide-choices">
         <dt>Wefti</dt><dd>Keep your CMake files and packages, and get a faster configure plus <code>ctest</code>, <code>cpack</code>, a linter, a formatter, and a language server.</dd>
@@ -274,7 +278,7 @@
       </div>
     </section>
 
-    <section class="guide-section related-guides" aria-label="Related guides">
+    <section class="guide-section related-guides" aria-label="Related guides" id="related-guides">
       <h2>Related guides</h2>
       <div class="guide-links">
         <a class="guide-link" href="./cmake-vs-wefti.html"><span>Compare build tools</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
@@ -283,6 +287,7 @@
         <a class="guide-link" href="./install.html"><span>Install Wefti</span><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path d="M4 10h12M11 5l5 5-5 5"/></svg></a>
       </div>
     </section>
+    </div>
   </main>
 
   <footer class="footer">

@@ -4,7 +4,7 @@
   align-items: center;
   justify-content: center;
   gap: 8px;
-  min-height: 36px;
+  min-height: 32px;
   padding: 0 9px;
   border: 1px solid var(--line);
   border-radius: 6px;
@@ -154,28 +154,6 @@ html:has(.finder[open]) { overflow: hidden; }
   .finder-shortcut, .finder-keys { display: none; }
   #open-finder:not([hidden]) { width: 44px; }
   #open-finder:not([hidden]), .finder-close, .finder-results a { min-height: 44px; }
-}
-
-@media (max-width: 520px) {
-  :root:has(.topbar #open-finder:not([hidden])) {
-    --topbar-h: 94px;
-    scroll-padding-top: 110px;
-  }
-
-  .topbar-inner:has(#open-finder:not([hidden])) {
-    height: 100%;
-    flex-wrap: wrap;
-    align-content: space-between;
-    gap: 0 8px;
-    padding: 4px 12px 0;
-  }
-
-  .topbar-inner:has(#open-finder:not([hidden])) > .nav {
-    order: 1;
-    flex-basis: 100%;
-    justify-content: center;
-    height: 40px;
-  }
 }
 
 @media (prefers-reduced-motion: no-preference) {

@@ -4,6 +4,12 @@
 
 The canonical website is https://wefti.dev/ and the GitHub repository is https://github.com/wefti/wefti. The browser playground lives at https://wefti.dev/playground.html, the compatibility report lives at https://wefti.dev/dashboard.html with its machine-readable dataset at https://wefti.dev/data/latest.json, and the concise index lives at https://wefti.dev/llms.txt.
 
+## Wefti v0.4.1
+
+The [release](https://github.com/wefti/wefti/releases/tag/v0.4.1) corrects generator selection after cache edits, CTest output handling, and package staging. The [playground](https://wefti.dev/playground.html) runs the v0.4.1 WebAssembly module.
+
+The native commands `wefti build` and `wefti test` can show a kitten, a cabin, or a steam train. Set `WEFTI_PROGRESS` to `cat`, `cabin`, or `train`. Use `--no-motion` to disable animation for one run. [Preview the scenes](https://wefti.dev/#terminal).
+
 ## Verified v0.4.0 benchmark and parity summary
 
 [Frozen compatibility results](https://raw.githubusercontent.com/wefti/wefti/f98ed6c08e8137b35d5572f39bdce8915c55cd62/site/data/latest.json) and [frozen timing data](https://raw.githubusercontent.com/wefti/wefti/f98ed6c08e8137b35d5572f39bdce8915c55cd62/site/data/benchmarks-0.4.0.json).
