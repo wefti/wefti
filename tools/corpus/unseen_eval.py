@@ -11,7 +11,13 @@ A schema 2 manifest (holdout v2) fixes the protocol: L1 and L2 with Ninja. It
 also separates an oracle timeout from an oracle failure, names each oracle
 failure with a fixed label, counts each public category, and records the tool
 environment. Run --shard K/M on several machines, then combine the shard
-reports with --merge. A merge accepts only shards of one binary and commit.
+reports with --merge. A merge accepts only shards of one binary, commit, and
+manifest.
+
+A schema 2 report records manifest_sha256, the SHA-256 digest of the manifest
+bytes that the run read. --commitment compares this digest and the protocol,
+schema, pool, and environment fields of the manifest with the public commitment
+of unseen_qualify.py. A difference stops the run before it evaluates a project.
 
 Each report records binary_sha256, the digest of the staged binary that the run
 executes, and release_commit from --release-commit or GITHUB_SHA. The release
@@ -84,6 +90,10 @@ SAMPLE_CHARS = 160
 SAMPLE_STDERR_CHARS = 300
 _MISSING = object()
 IDENTITY_KEYS = ("release_commit", "binary_sha256")
+SHA256_DIGEST = re.compile(r"[0-9a-f]{64}")
+# The suite of a qualification commitment, and its manifest digest field for each manifest suite.
+COMMITMENT_SUITE = "holdout-v2"
+COMMITMENT_DIGESTS = {"dev-v2": "dev_manifest_sha256", "holdout-v2": "sealed_manifest_sha256"}
 
 
 def cache_entries(build):
@@ -701,6 +711,11 @@ class Manifest:
     protocol: str | None = None
     pool_sha256: str | None = None
     environment_sha256: str | None = None
+    manifest_sha256: str | None = None
+
+
+def is_digest(value):
+    return isinstance(value, str) and SHA256_DIGEST.fullmatch(value) is not None
 
 
 def check_v2_project(project):
@@ -715,8 +730,9 @@ def check_v2_project(project):
 
 
 def load_manifest(path):
-    with path.open("rb") as file:
-        data = tomllib.load(file)
+    """Parse a manifest. For schema 2, record the SHA-256 digest of the bytes that this function parsed."""
+    content = path.read_bytes()
+    data = tomllib.loads(content.decode("utf-8"))
     schema_version, projects = data.get("schema_version", 1), data["project"]
     names = set()
     for project in projects:
@@ -731,9 +747,28 @@ def load_manifest(path):
         return Manifest(projects)
     digests = [data.get(key) for key in ("pool_sha256", "environment_sha256")]
     if (schema_version != 2 or data.get("suite") not in SUITES_V2 or data.get("protocol") != PROTOCOL_V2
-            or not all(isinstance(digest, str) and re.fullmatch(r"[0-9a-f]{64}", digest) for digest in digests)):
+            or not all(map(is_digest, digests))):
         raise ValueError("The manifest has an unsupported schema, suite, protocol, or digest.")
-    return Manifest(projects, 2, data["suite"], data["protocol"], *digests)
+    return Manifest(projects, 2, data["suite"], data["protocol"], *digests, sha256(content).hexdigest())
+
+
+def check_commitment(manifest, path):
+    """Stop unless the public commitment of unseen_qualify.py records this schema 2 manifest.
+
+    Name only the fields that differ. The commitment and the manifest header hold no project data.
+    """
+    if manifest.schema_version != 2:
+        raise ValueError("--commitment requires a schema 2 manifest.")
+    commitment = json.loads(path.read_text(encoding="utf-8"))
+    if not isinstance(commitment, dict) or commitment.get("suite") != COMMITMENT_SUITE:
+        raise ValueError(f"The commitment is not a {COMMITMENT_SUITE} commitment of unseen_qualify.py.")
+    expected = {"schema_version": manifest.schema_version, "protocol": manifest.protocol,
+                "pool_sha256": manifest.pool_sha256, "environment_sha256": manifest.environment_sha256,
+                COMMITMENT_DIGESTS[manifest.suite]: manifest.manifest_sha256}
+    different = [key for key, value in expected.items()
+                 if type(commitment.get(key)) is not type(value) or commitment.get(key) != value]
+    if different:
+        raise ValueError(f"The manifest does not match the commitment: {', '.join(different)}.")
 
 
 def select_projects(args, manifest=None):
@@ -804,7 +839,8 @@ def build_report(rows, level, manifest, environment=None, shard_index=(1, 1), de
     report = dict(identity or {})
     if manifest.schema_version >= 2:
         report.update(schema_version=2, suite=manifest.suite, protocol=manifest.protocol,
-                      pool_sha256=manifest.pool_sha256, environment=environment)
+                      pool_sha256=manifest.pool_sha256, manifest_sha256=manifest.manifest_sha256,
+                      environment=environment)
         if shard_index[1] > 1:
             report["shard"] = "{}/{}".format(*shard_index)
     for split, results in rows.items():
@@ -823,11 +859,13 @@ def merge_reports(paths):
     """
     reports = [json.loads(path.read_text(encoding="utf-8")) for path in paths]
     first = reports[0]
-    same = ("schema_version", "suite", "protocol", "pool_sha256", "environment")
+    same = ("schema_version", "suite", "protocol", "pool_sha256", "manifest_sha256", "environment")
     if any(report.get("schema_version") != 2 or "shard" not in report for report in reports):
         raise ValueError("--merge reads only schema 2 shard reports.")
     if any([report.get(key) for key in same] != [first.get(key) for key in same] for report in reports):
         raise ValueError("The shard reports come from different manifests or tool environments.")
+    if not is_digest(first.get("manifest_sha256")):
+        raise ValueError("The shard reports must record the same valid manifest_sha256.")
     if not first.get("binary_sha256") or any(
             [report.get(key) for key in IDENTITY_KEYS] != [first.get(key) for key in IDENTITY_KEYS]
             for report in reports):
@@ -843,7 +881,8 @@ def merge_reports(paths):
         parts = [report[split] for report in reports if split in report]
         if parts:
             rows[split] = [row for part in parts for row in part.get("projects") or part["records"]]
-    manifest = Manifest([], 2, first["suite"], first["protocol"], first["pool_sha256"])
+    manifest = Manifest([], 2, first["suite"], first["protocol"], first["pool_sha256"],
+                        manifest_sha256=first["manifest_sha256"])
     return manifest, rows, first["environment"], {key: first[key] for key in IDENTITY_KEYS if key in first}
 
 
@@ -903,6 +942,8 @@ def parse_args(argv=None):
     parser.add_argument("--shard", type=shard, default=(1, 1))
     parser.add_argument("--merge", type=Path, nargs="+", metavar="REPORT",
                         help="Combine the JSON reports of all shards of one schema 2 run. Run nothing.")
+    parser.add_argument("--commitment", type=Path, metavar="JSON",
+                        help="Require that this unseen_qualify.py commitment records the schema 2 manifest.")
     parser.add_argument("--stage", type=Path)
     parser.add_argument("--oracle", type=Path)
     parser.add_argument("--level", choices=LEVELS, default="L1")
@@ -923,6 +964,8 @@ def parse_args(argv=None):
     args = parser.parse_args(argv)
     if not args.merge and (args.stage is None or args.oracle is None):
         parser.error("Specify --stage and --oracle, or --merge.")
+    if args.merge and args.commitment:
+        parser.error("Use --commitment to evaluate a manifest, not with --merge.")
     if args.clone_timeout is None:
         args.clone_timeout = max(args.timeout or TIMEOUT, 240)
     if ((args.timeout is not None and args.timeout <= 0) or args.clone_timeout <= 0
@@ -986,6 +1029,8 @@ def main(argv=None):
             level = "L2"
         else:
             manifest = load_manifest(args.manifest)
+            if args.commitment:
+                check_commitment(manifest, args.commitment)
             rows, environment, identity = evaluate_manifest(args, manifest)
             level = args.level
         report = build_report(rows, level, manifest, environment,

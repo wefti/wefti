@@ -787,6 +787,84 @@ class UnseenEvalSchema2Test(unittest.TestCase):
         self.assertEqual(seen, [unseen_eval.TIMEOUT_V2, unseen_eval.TIMEOUT])
         self.assertIn(f"--timeout {unseen_eval.TIMEOUT_V2}", str(error.exception))
 
+    def _commitment(self, manifest: Path, **changes) -> Path:
+        """Write the commitment that unseen_qualify.py writes for this manifest, with changes."""
+        digest = hashlib.sha256(manifest.read_bytes()).hexdigest()
+        commitment = {"suite": "holdout-v2", "schema_version": 2, "protocol": unseen_eval.PROTOCOL_V2,
+                      "pool_sha256": "a" * 64, "classifier_sha256": "c" * 64, "environment_sha256": "e" * 64,
+                      "dev_manifest_sha256": digest, "sealed_manifest_sha256": digest, **changes}
+        path = self.root / "commitment.json"
+        _write_json(path, {key: value for key, value in commitment.items() if value is not None})
+        return path
+
+    def test_report_records_the_digest_of_the_manifest_bytes(self) -> None:
+        digest = hashlib.sha256(self.manifest.read_bytes()).hexdigest()
+        self.assertEqual(unseen_eval.load_manifest(self.manifest).manifest_sha256, digest)
+        report, _ = self._run("full", "--split", "holdout")
+        self.assertEqual(report["manifest_sha256"], digest)
+        self.manifest.write_text("# Only a comment changes.\n" + self.manifest.read_text(encoding="utf-8"),
+                                 encoding="utf-8")
+        self.assertNotEqual(unseen_eval.load_manifest(self.manifest).manifest_sha256, digest)
+
+    def test_schema_1_manifest_and_report_have_no_manifest_digest(self) -> None:
+        path = self.root / "v1.toml"
+        path.write_text("\n".join(["[[project]]", *(f"{key} = {json.dumps(value)}" for key, value in
+                                                    _v2_project(1, "dev").items() if key in
+                                                    ("name", "url", "commit", "split"))]) + "\n", encoding="utf-8")
+        manifest = unseen_eval.load_manifest(path)
+        self.assertEqual((manifest.schema_version, manifest.manifest_sha256), (1, None))
+        report = unseen_eval.build_report({"dev": []}, "L1", manifest)
+        self.assertNotIn("manifest_sha256", report)
+
+    def test_matching_commitment_lets_the_run_continue(self) -> None:
+        dev = _write_v2_manifest(self.root / "dev.toml", [_v2_project(1, "dev")], suite="dev-v2")
+        for manifest in (self.manifest, dev):
+            with self.subTest(suite=manifest.name):
+                commitment = self._commitment(manifest)
+                report, _ = self._main(manifest.stem, "--manifest", str(manifest), "--stage", "s", "--oracle", "o",
+                                       "--level", "L2", "--split", "all", "--commitment", str(commitment))
+                self.assertEqual(report["manifest_sha256"], hashlib.sha256(manifest.read_bytes()).hexdigest())
+
+    def test_commitment_mismatch_stops_before_any_project_runs(self) -> None:
+        v1 = self.root / "v1.toml"
+        v1.write_text('[[project]]\nname = "sealed-org/repo1"\nurl = "https://github.com/sealed-org/repo1"\n'
+                      f'commit = "{1:040x}"\nsplit = "holdout"\n', encoding="utf-8")
+        cases = (
+            ({"sealed_manifest_sha256": "f" * 64}, self.manifest, "sealed_manifest_sha256"),
+            ({"sealed_manifest_sha256": None}, self.manifest, "sealed_manifest_sha256"),
+            ({"protocol": "unseen-v3:L1+L2:Ninja"}, self.manifest, "protocol"),
+            ({"schema_version": 3}, self.manifest, "schema_version"),
+            ({"schema_version": 2.0}, self.manifest, "schema_version"),
+            ({"pool_sha256": "b" * 64}, self.manifest, "pool_sha256"),
+            ({"environment_sha256": "d" * 64}, self.manifest, "environment_sha256"),
+            ({"suite": "dev-v2"}, self.manifest, "not a holdout-v2 commitment"),
+            ({}, v1, "requires a schema 2 manifest"),
+        )
+        for changes, manifest, message in cases:
+            with self.subTest(changes=changes, manifest=manifest.name):
+                commitment = self._commitment(self.manifest, **changes)
+                setup, evaluate = mock.Mock(), mock.Mock()
+                out_json = self.root / "stopped.json"
+                with redirect_stderr(io.StringIO()) as error, redirect_stdout(io.StringIO()) as output, \
+                        self.assertRaises(SystemExit) as exit_code, \
+                        mock.patch.object(unseen_eval, "setup_paths", setup), \
+                        mock.patch.object(unseen_eval, "evaluate", evaluate):
+                    unseen_eval.main(["--out-json", str(out_json), "--out-md", str(self.root / "stopped.md"),
+                                      "--manifest", str(manifest), "--stage", "s", "--oracle", "o",
+                                      "--level", "L2", "--split", "all", "--commitment", str(commitment)])
+                self.assertNotEqual(exit_code.exception.code, 0)
+                self.assertIn(message, error.getvalue())
+                self.assertNotIn("sealed-org", error.getvalue() + output.getvalue())
+                setup.assert_not_called()
+                evaluate.assert_not_called()
+                self.assertFalse(out_json.exists())
+
+    def test_commitment_is_not_an_option_of_merge(self) -> None:
+        with redirect_stderr(io.StringIO()) as error, self.assertRaises(SystemExit):
+            unseen_eval.parse_args(["--merge", "a.json", "--commitment", "c.json",
+                                    "--out-json", "r.json", "--out-md", "r.md"])
+        self.assertIn("--commitment", error.getvalue())
+
     def test_shard_reports_merge_into_the_unsharded_report(self) -> None:
         whole, _ = self._run("whole", "--split", "all")
         paths = []
@@ -835,8 +913,10 @@ class UnseenEvalSchema2Test(unittest.TestCase):
         merged, _ = self._main("merged", "--merge", *map(str, paths))
         self.assertEqual((merged["release_commit"], merged["binary_sha256"]), (commit, self.digest))
         second = json.loads(paths[1].read_text(encoding="utf-8"))
+        self.assertEqual(merged["manifest_sha256"], hashlib.sha256(self.manifest.read_bytes()).hexdigest())
         changes = (("binary_sha256", "f" * 64), ("release_commit", "d" * 40), ("release_commit", None),
-                   ("environment", {**second["environment"], "matches_manifest": False}))
+                   ("environment", {**second["environment"], "matches_manifest": False}),
+                   ("manifest_sha256", "f" * 64), ("manifest_sha256", None))
         for key, value in changes:
             with self.subTest(key=key, value=value):
                 other = {**second, key: value} if value is not None else {
@@ -851,6 +931,15 @@ class UnseenEvalSchema2Test(unittest.TestCase):
         with self.assertRaises(ValueError) as error:
             unseen_eval.merge_reports([self.root / "old0.json", self.root / "old1.json"])
         self.assertIn("binary_sha256", str(error.exception))
+        for value in (None, "F" * 64, "abc"):
+            for index, path in enumerate(paths):
+                report = json.loads(path.read_text(encoding="utf-8"))
+                report["manifest_sha256"] = value
+                (self.root / f"old{index}.json").write_text(
+                    json.dumps({key: item for key, item in report.items() if item is not None}), encoding="utf-8")
+            with self.subTest(manifest_sha256=value), self.assertRaises(ValueError) as error:
+                unseen_eval.merge_reports([self.root / "old0.json", self.root / "old1.json"])
+            self.assertIn("manifest_sha256", str(error.exception))
 
     def test_merge_rejects_missing_or_mixed_shards(self) -> None:
         paths = []
