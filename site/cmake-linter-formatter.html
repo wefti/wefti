@@ -433,8 +433,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Install wefti
         run: |
-          curl -fsSLO https://raw.githubusercontent.com/wefti/wefti/v0.4.0/scripts/install.sh
-          bash install.sh --version 0.4.0
+          curl -fsSLO https://raw.githubusercontent.com/wefti/wefti/v0.4.1/scripts/install.sh
+          bash install.sh --version 0.4.1
           echo &quot;$HOME/.local/bin&quot; &gt;&gt; &quot;$GITHUB_PATH&quot;
       - name: Lint listfiles
         run: wefti lint --deny-warnings --sarif &gt; wefti-lint.sarif

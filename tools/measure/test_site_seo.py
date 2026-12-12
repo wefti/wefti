@@ -558,7 +558,9 @@ class SiteSeoTests(unittest.TestCase):
         guides = [e for e in all_entries if e not in entries]
         self.assertEqual(all_entries[0], entries[0])
         releases = [entry.findtext("atom:id", namespaces=ATOM_NS) for entry in entries]
-        self.assertEqual(releases[0], f"{release_prefix}v{scorecard['weftiVersion'].removeprefix('v')}")
+        facts = json.loads((SITE_DIR / "data/facts.json").read_text(encoding="utf-8"))
+        self.assertEqual(releases[0], facts["currentRelease"]["releaseUrl"])
+        self.assertIn(f"{release_prefix}v{scorecard['weftiVersion'].removeprefix('v')}", releases)
         guide_ids = [entry.findtext("atom:id", namespaces=ATOM_NS) for entry in guides]
         guide_urls = [entry.find("atom:link[@rel='alternate']", ATOM_NS).get("href") for entry in guides]
         self.assertCountEqual(guide_urls, [f"{SITE_ORIGIN}{name}" for name in GUIDE_PAGES])
@@ -1051,7 +1053,7 @@ class SiteSeoTests(unittest.TestCase):
         self.assertEqual(app.get("name"), "wefti")
         self.assertEqual(app.get("applicationCategory"), "DeveloperApplication")
         self.assertEqual(app.get("operatingSystem"), "macOS, Linux, Windows")
-        version = json.loads((SITE_DIR / "data/facts.json").read_text())["project"]["version"]
+        version = json.loads((SITE_DIR / "data/facts.json").read_text())["currentRelease"]["version"]
         self.assertEqual(app.get("softwareVersion"), version)
         self.assertEqual(
             app.get("license"),
@@ -1333,7 +1335,7 @@ class SiteSeoTests(unittest.TestCase):
         parser.feed(markup)
         actual = {row[0]: row[1].lower() for row in parser.rows}
         expected = {}
-        version = facts["project"]["version"]
+        version = facts["currentRelease"]["version"]
         for entry in facts["availability"]["channels"]:
             expected[entry["channel"]] = entry["status"]
             self.assertIn(entry["verificationUrl"], page.main_links)
@@ -1346,6 +1348,24 @@ class SiteSeoTests(unittest.TestCase):
         for name in ("VS Code Marketplace", "Open VSX", "Zed extension directory", "crates.io"):
             self.assertEqual(actual[name], "planned")
         self.assertNotIn("winget install Wefti.Wefti", page.main_text)
+
+    def test_install_pointers_use_the_current_release(self) -> None:
+        facts = json.loads((SITE_DIR / "data/facts.json").read_text())
+        current, measured = facts["currentRelease"]["version"], facts["project"]["version"]
+        self.assertGreaterEqual(tuple(map(int, current.split("."))), tuple(map(int, measured.split("."))))
+        self.assertEqual(facts["currentRelease"]["releaseUrl"], f"{REPO_URL}/releases/tag/v{current}")
+        pointer = re.compile(
+            r"setup-wefti@v(\d+\.\d+\.\d+)|rev:? v(\d+\.\d+\.\d+)|ghcr\.io/wefti/wefti:(\d+\.\d+\.\d+)"
+            r"|install\.(?:sh|ps1)['\"]? .*?-(?:-version|Version) (\d+\.\d+\.\d+)"
+            r"|wefti/wefti/v(\d+\.\d+\.\d+)/scripts/|--install-extension wefti-(\d+\.\d+\.\d+)\.vsix"
+            r"|git clone --branch v(\d+\.\d+\.\d+)"
+        )
+        self.assertEqual(set(re.findall(r"\d+\.\d+\.\d+", json.dumps(facts["install"]))), {current})
+        for name in [*EXPECTED_PAGES, "llms-full.txt", "data/facts.json"]:
+            text = (SITE_DIR / name).read_text(encoding="utf-8")
+            found = [v for match in pointer.finditer(text) for v in match.groups() if v]
+            with self.subTest(file=name):
+                self.assertEqual({v for v in found if v != current}, set(), name)
 
     def test_404_uses_the_site_base_on_nested_paths(self) -> None:
         raw, page = parse_page("404.html")

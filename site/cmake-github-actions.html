@@ -87,7 +87,7 @@
             {
               "@type": "HowToStep",
               "name": "Add the action",
-              "text": "Use wefti/wefti/actions/setup-wefti@v0.4.0 after checkout. The default drop-in: true also installs cmake, ctest, cpack, and ccmake aliases.",
+              "text": "Use wefti/wefti/actions/setup-wefti@v0.4.1 after checkout. The default drop-in: true also installs cmake, ctest, cpack, and ccmake aliases.",
               "url": "https://wefti.dev/cmake-github-actions.html#add-action"
             },
             {
@@ -176,7 +176,7 @@
               "name": "Which version tag do I use for the action?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Use wefti/wefti/actions/setup-wefti@v0.4.0 for GitHub Actions and rev v0.4.0 for pre-commit."
+                "text": "Use wefti/wefti/actions/setup-wefti@v0.4.1 for GitHub Actions and rev v0.4.1 for pre-commit."
               }
             }
           ]
@@ -233,7 +233,7 @@
     <header class="guide-head">
       <h1>Faster CMake in GitHub Actions</h1>
       <p>GitHub Actions runners can reuse verified compiler probes and configure results from earlier runs.</p>
-      <div class="direct-answer" role="region" aria-label="Direct answer"><p>Add <code>wefti/wefti/actions/setup-wefti@v0.4.0</code> and configure with <code>wefti -S . -B build</code>. The Node.js 24 action installs a verified Wefti release on Linux, macOS, or Windows. It enables GitHub Actions Cache v2 for later steps by default.</p></div>
+      <div class="direct-answer" role="region" aria-label="Direct answer"><p>Add <code>wefti/wefti/actions/setup-wefti@v0.4.1</code> and configure with <code>wefti -S . -B build</code>. The Node.js 24 action installs a verified Wefti release on Linux, macOS, or Windows. It enables GitHub Actions Cache v2 for later steps by default.</p></div>
     </header>
     <noscript>
       <div class="noscript-banner">Read this guide and the rest of the documentation in <a href="./llms.txt">llms.txt</a>.</div>
@@ -243,9 +243,9 @@
       <p>The installer checks the SHA-256 digest of the release archive. The workflow below configures with the native command, and it builds and tests with the usual commands.</p>
 <pre class="guide-code"><code>steps:
   - uses: actions/checkout@v6
-  - uses: wefti/wefti/actions/setup-wefti@v0.4.0
+  - uses: wefti/wefti/actions/setup-wefti@v0.4.1
     with:
-      version: v0.4.0
+      version: v0.4.1
       cache-key-suffix: ${{ hashFiles(&#x27;**/CMakeLists.txt&#x27;, &#x27;cmake/**&#x27;) }}
   - run: wefti -S . -B build -G Ninja
   - run: cmake --build build
@@ -255,7 +255,7 @@
         <caption>setup-wefti inputs</caption>
         <thead><tr><th scope="col">Input</th><th scope="col">Default</th><th scope="col">What it does</th></tr></thead>
         <tbody>
-        <tr><th scope="row">version</th><td>latest</td><td>Installs the latest release or an exact release such as <code>v0.4.0</code>.</td></tr>
+        <tr><th scope="row">version</th><td>latest</td><td>Installs the latest release or an exact release such as <code>v0.4.1</code>.</td></tr>
         <tr><th scope="row">sha256</th><td>empty</td><td>Supplies the checksum for the runner archive. The action uses the published checksum by default.</td></tr>
         <tr><th scope="row">drop-in</th><td>true</td><td>Also installs <code>cmake</code>, <code>ctest</code>, <code>cpack</code>, and <code>ccmake</code> as aliases for Wefti.</td></tr>
         <tr><th scope="row">cache</th><td>true</td><td>Sets <code>WEFTI_CACHE_DIR</code> and <code>WEFTI_PROBE_CACHE=on</code> and enables GitHub Actions Cache v2 for later steps.</td></tr>
@@ -291,9 +291,9 @@
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
-      - uses: wefti/wefti/actions/setup-wefti@v0.4.0
+      - uses: wefti/wefti/actions/setup-wefti@v0.4.1
         with:
-          version: v0.4.0
+          version: v0.4.1
           cache-key-suffix: ${{ hashFiles(&#x27;**/CMakeLists.txt&#x27;, &#x27;vcpkg.json&#x27;) }}
       - name: Configure with vcpkg
         shell: bash
@@ -312,7 +312,7 @@
       <h2>Move an existing workflow to setup-wefti</h2>
       <p>These steps replace a CMake install step and keep the rest of the workflow.</p>
       <ol class="guide-steps">
-        <li id="add-action"><strong>Add the action.</strong> Use <code>wefti/wefti/actions/setup-wefti@v0.4.0</code> after checkout. The default <code>drop-in: true</code> also installs <code>cmake</code>, <code>ctest</code>, <code>cpack</code>, and <code>ccmake</code> aliases.</li>
+        <li id="add-action"><strong>Add the action.</strong> Use <code>wefti/wefti/actions/setup-wefti@v0.4.1</code> after checkout. The default <code>drop-in: true</code> also installs <code>cmake</code>, <code>ctest</code>, <code>cpack</code>, and <code>ccmake</code> aliases.</li>
         <li id="configure-native"><strong>Configure with wefti.</strong> Call <code>wefti -S . -B build</code>. Wefti restores remote cache entries during configure and checks that their inputs match.</li>
         <li id="keep-commands"><strong>Keep your build and test lines.</strong> Leave <code>cmake --build</code> and <code>ctest</code> as they are. The aliases run in compatibility mode and use the probe cache when <code>WEFTI_PROBE_CACHE=on</code> is set.</li>
         <li id="set-suffix"><strong>Set an optional cache scope.</strong> Use <code>cache-key-suffix</code> to keep separate caches. For example, use a hash of your CMake files to select a new scope when those files change.</li>
@@ -344,7 +344,7 @@
       </details>
       <details class="faq-item">
         <summary>Which version tag do I use for the action?</summary>
-        <div class="faq-answer"><div class="faq-inner"><p>Use <code>wefti/wefti/actions/setup-wefti@v0.4.0</code> for GitHub Actions and <code>rev v0.4.0</code> for pre-commit.</p></div></div>
+        <div class="faq-answer"><div class="faq-inner"><p>Use <code>wefti/wefti/actions/setup-wefti@v0.4.1</code> for GitHub Actions and <code>rev v0.4.1</code> for pre-commit.</p></div></div>
       </details>
       </div>
     </section>

@@ -71,7 +71,7 @@ Check the binary version and environment.
 ```sh
 wefti --version
 # cmake version 4.5.1
-# wefti 0.4.0
+# wefti 0.4.1
 wefti doctor
 ```
 
@@ -113,7 +113,7 @@ You can also try `wefti` in the [browser playground](https://wefti.dev/playgroun
 
 ## Status
 
-`wefti` is at version `0.4.0`. The table shows verification results from release commit <!-- METRIC:release_commit -->`a9c2289f20dd`<!-- /METRIC --> on <!-- METRIC:release_date -->`2026-12-04`<!-- /METRIC -->. The script `tools/measure/stamp_metrics.py` updates the table from the verification receipts for each release (recording each CI binary's `tested_binary_sha256` alongside the local macOS arm64 release binary). No value is estimated. The [compatibility report](https://wefti.dev/dashboard.html) publishes the same dataset along with per-project giant benchmark timings and memory figures.
+`wefti` is at version `0.4.1`. The table shows the v0.4.0 verification results from release commit <!-- METRIC:release_commit -->`a9c2289f20dd`<!-- /METRIC --> on <!-- METRIC:release_date -->`2026-12-04`<!-- /METRIC -->. The script `tools/measure/stamp_metrics.py` updates the table from the verification receipts for each release (recording each CI binary's `tested_binary_sha256` alongside the local macOS arm64 release binary). No value is estimated. The [compatibility report](https://wefti.dev/dashboard.html) publishes the same dataset along with per-project giant benchmark timings and memory figures.
 
 | Check | Result |
 | --- | --- |
@@ -191,17 +191,17 @@ From version 0.3.0, prebuilt [GitHub Releases](https://github.com/wefti/wefti/re
 - **Linux and macOS.** `scripts/install.sh` checks SHA-256 sums and installs `bin/wefti`, `bin/wefti-lsp`, `bin/wefti-verify`, `share/cmake-4.5`, completions for Bash, Zsh, Fish, and PowerShell, and the `wefti(1)` and `ccmake(1)` man pages into `$HOME/.local` (or `$PREFIX`). Pass `--alias-cmake` to also symlink `cmake`, `ctest`, `cpack`, and `ccmake` to `wefti`, `--version <v>` to pin a release, `--from-source` to build locally, `--archive <path>` for a local tarball, `--prefix <dir>` to select the installation root, `--force` to replace existing aliases and unmarked `share/cmake-4.5` data, `--wire-shell` to set up your shell, or `--uninstall` to remove installed files. The script needs `bash`, `python3`, and `curl`.
 - **Windows.** `scripts/install.ps1` installs `bin\wefti.exe`, `bin\wefti-lsp.exe`, `bin\wefti-verify.exe`, `bin\wefti-shim.exe`, and `share\cmake-4.5` into `%LOCALAPPDATA%\wefti` (or `-Prefix <dir>`). Download the script to pass `-AliasCmake`, `-Version`, `-Archive`, `-Force`, or `-Uninstall`. If you extract the `.zip` archive manually, keep `bin` next to `share\cmake-4.5`.
 - **Short URLs.** `https://wefti.dev/install.sh` and `https://wefti.dev/install.ps1` serve the two scripts. The older `raw.githubusercontent.com` URLs still work.
-- **Package managers.** Run `brew install wefti/tap/wefti`. For Scoop, run `scoop bucket add wefti https://github.com/wefti/scoop-bucket`, then `scoop install wefti/wefti`. The release workflow builds these manifests from the release checksums. The WinGet package is pending review in [winget-pkgs#495618](https://github.com/microsoft/winget-pkgs/pull/495618), so `winget install Wefti.Wefti` does not work yet. See the [package manager guide](packaging/README.md).
+- **Package managers.** Run `brew install wefti/tap/wefti`. For Scoop, run `scoop bucket add wefti https://github.com/wefti/scoop-bucket`, then `scoop install wefti/wefti`. The release workflow builds these manifests from the release checksums. The first WinGet submission in [winget-pkgs#495618](https://github.com/microsoft/winget-pkgs/pull/495618) is for v0.3.1. Use the Windows installer for v0.4.1. See the [package manager guide](packaging/README.md).
 - **Python.** `pip install wefti` installs `wefti` and `wefti-lsp` with the CMake data. `pip install wefti-cmake` adds `cmake`, `ctest`, `cpack`, and `ccmake`, so a `scikit-build-core` build runs Wefti.
-- **GitHub Actions and pre-commit.** `uses: wefti/wefti/actions/setup-wefti@v0.4.0` installs Wefti and enables GitHub Actions Cache v2. The `wefti-fmt`, `wefti-fmt-fix`, and `wefti-lint` hooks check CMake files in each commit. [Editor guide](editors/README.md#pre-commit)
-- **Container.** `docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:0.4.0 -S /work -B /work/build` configures a project in a container for `linux/amd64` or `linux/arm64`.
+- **GitHub Actions and pre-commit.** `uses: wefti/wefti/actions/setup-wefti@v0.4.1` installs Wefti and enables GitHub Actions Cache v2. The `wefti-fmt`, `wefti-fmt-fix`, and `wefti-lint` hooks check CMake files in each commit. [Editor guide](editors/README.md#pre-commit)
+- **Container.** Access to the image is restricted. `docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:0.4.1 -S /work -B /work/build` configures a project in a container for `linux/amd64` or `linux/arm64`.
 - **Nix.** Run `nix profile install github:wefti/wefti` to build from the root `flake.nix`. Use `github:wefti/wefti#wefti-dropin` to also install `cmake`, `ctest`, `cpack`, and `ccmake`.
-- **`cargo-binstall`.** Run `cargo binstall --git https://github.com/wefti/wefti wefti-cli`. Wefti 0.4.0 release binaries embed `share/cmake-4.5`. On first run, Wefti unpacks the data into its cache directory. If you build from source without `--features wefti-cli/embedded-data`, set `WEFTI_VENDORED_DATA_ROOT` to the data directory if Wefti cannot find it.
+- **`cargo-binstall`.** Run `cargo binstall --git https://github.com/wefti/wefti wefti-cli`. Release binaries since Wefti 0.4.0 embed `share/cmake-4.5`. On first run, Wefti unpacks the data into its cache directory. If you build from source without `--features wefti-cli/embedded-data`, set `WEFTI_VENDORED_DATA_ROOT` to the data directory if Wefti cannot find it.
 - **Provenance check.** Verify release archive provenance with `gh attestation verify wefti-<version>-<target>.tar.gz --repo wefti/wefti`.
 - **Build from source.** Requires the Rust toolchain in [rust-toolchain.toml](rust-toolchain.toml) (Rust 1.99.1) and Python 3. Run `scripts/install.sh --from-source` to install into `~/.local`, or `source env/env.sh && WEFTI_STAGE_PROFILE=release scripts/stage.sh` to populate `target/stage/`.
 - **Upgrade and uninstall.** Run `wefti self-update` to upgrade. It checks the SHA-256 digest, tests the new binary, keeps the old files if a step fails, and prints the right command when a package manager owns the copy. You can also re-run the installer with your existing options. To use `cmake` without replacing a CMake install, run `wefti shim enable` and put the directory it prints first on `PATH`. Uninstalling leaves the local probe and FetchContent cache intact (`~/Library/Caches/wefti`, `$XDG_CACHE_HOME/wefti` or `~/.cache/wefti`, or `%LOCALAPPDATA%\wefti\cache`).
 
-To install the VS Code extension from the release package, run `code --install-extension wefti-0.4.0.vsix`. For editor setup, see the [editor guide](editors/README.md) and the [language server guide](crates/wefti-lsp/README.md). For command-line setup and reference, see [shell completions](completions/README.md), [wefti(1)](docs/man/wefti.1), and [ccmake(1)](docs/man/ccmake.1).
+To install the VS Code extension from the release package, run `code --install-extension wefti-0.4.1.vsix`. For editor setup, see the [editor guide](editors/README.md) and the [language server guide](crates/wefti-lsp/README.md). For command-line setup and reference, see [shell completions](completions/README.md), [wefti(1)](docs/man/wefti.1), and [ccmake(1)](docs/man/ccmake.1).
 
 ## Modes and troubleshooting
 
@@ -232,7 +232,7 @@ Set `WEFTI_ORACLE_MODE=1` to force compatibility mode when invoking `wefti`. A `
 - **Omitted legacy generators.** Supported generators are `Ninja`, `Ninja Multi-Config`, `Unix Makefiles`, `NMake Makefiles`, `Xcode`, `Visual Studio 17 2022`, and `Visual Studio 18 2026`. Legacy extra generators (CodeBlocks, CodeLite, Eclipse CDT4, Kate, Sublime Text 2), the `MSYS`, `MinGW`, `Borland`, and `Watcom` Makefiles, `Green Hills MULTI`, `FASTBuild`, and Visual Studio 14 to 16 are omitted.
 - **GPU and Swift CI coverage.** CUDA, HIP, and Swift target lowering and build-graph generation are implemented, while standard GitHub Actions runners lack GPU hardware and full Swift or HIP toolchains.
 - **Reproducible archives.** `cmake -E tar` and CPack archive generators record uid 0 and gid 0 so archive bytes stay deterministic across machines.
-- **`--version` line 2.** Line 1 prints `<tool> version 4.5.1`. Line 2 identifies the Wefti release as `wefti 0.4.0`.
+- **`--version` line 2.** Line 1 prints `<tool> version 4.5.1`. Line 2 identifies the Wefti release as `wefti 0.4.1`.
 - **In-process `try_compile`.** Probes execute through `wefti-build` instead of Ninja, Make, MSBuild, or xcodebuild so probes stay fast and traceable under `JournalHost`. MSBuild-only and Xcode-only attributes (`CMAKE_GENERATOR_TOOLSET`, `CMAKE_XCODE_ATTRIBUTE_*`) do not apply to probes.
 - **`CMAKE_STRIP` install guard.** `cmake --install --strip` writes a strip rule only when `CMAKE_STRIP` is not a CMake false value (`OFF`, `NOTFOUND`, `strip-NOTFOUND`).
 - **Windows ZIP aliases.** Extracting the Windows ZIP archive places `cmake.exe`, `ctest.exe`, `cpack.exe`, and `ccmake.exe` in `bin`, whereas `install.sh` and `install.ps1` create aliases only with `--alias-cmake` or `-AliasCmake`.

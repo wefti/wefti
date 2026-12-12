@@ -1,6 +1,6 @@
 # wefti technical reference
 
-> Technical reference for `wefti` (Wefti, pronounced WEF-tee, `/ˈwɛfti/`) 0.4.0, an independent Rust implementation of CMake 4.5.1. The benchmark and compatibility figures below come from the release receipts.
+> Technical reference for `wefti` (Wefti, pronounced WEF-tee, `/ˈwɛfti/`) 0.4.1, an independent Rust implementation of CMake 4.5.1. The benchmark and compatibility figures below come from the v0.4.0 release receipts.
 
 The canonical website is https://wefti.dev/ and the GitHub repository is https://github.com/wefti/wefti. The browser playground lives at https://wefti.dev/playground.html, the compatibility report lives at https://wefti.dev/dashboard.html with its machine-readable dataset at https://wefti.dev/data/latest.json, and the concise index lives at https://wefti.dev/llms.txt.
 
@@ -158,7 +158,7 @@ Use [cmake-rs](https://github.com/rust-lang/cmake-rs) to call CMake from Cargo. 
 | Sublime Text | Editor | LSP package client with the `source.cmake` selector |
 | CLion | Editor | LSP4IJ plugin |
 | pre-commit | Integration | Hooks `wefti-fmt`, `wefti-fmt-fix`, and `wefti-lint`, from version 0.3.1 |
-| GitHub Actions | Integration | `wefti/wefti/actions/setup-wefti@v0.4.0` with GitHub Actions Cache v2 |
+| GitHub Actions | Integration | `wefti/wefti/actions/setup-wefti@v0.4.1` with GitHub Actions Cache v2 |
 | scikit-build-core | Integration | Runs the `cmake` that it finds. The `wefti-cmake` wheel provides that name |
 | vcpkg | Integration | Toolchain file, replay and probe cache keep working |
 | Conan | Integration | `conan_toolchain.cmake` toolchain file |
@@ -322,19 +322,19 @@ All OS access flows through `Arc<dyn wefti_host::Host>` (`NativeHost` using `rus
 - Use `wefti cache remote` to check the remote cache connection, `wefti cache pull` to restore a verified cache pack, and `wefti cache push` to upload eligible cache entries.
 - The `wefti-lsp` v3 language server adds evaluated inline hints, code lenses, and definition lookup for imported targets, FetchContent sources, and bundled modules. Code lenses are actions that an editor shows above a declaration.
 
-See the [native command guide](https://github.com/wefti/wefti/blob/v0.4.0/docs/TOOLING.md) for examples.
+See the [native command guide](https://github.com/wefti/wefti/blob/v0.4.1/docs/TOOLING.md) for examples.
 
 ## Install channels and command examples
 
-Check [channel availability](https://wefti.dev/install.html#channel-status) for verification links. The [VSIX](https://github.com/wefti/wefti/releases/download/v0.4.0/wefti-0.4.0.vsix) is available as a release file. The VS Code Marketplace, Open VSX, and Zed catalog listings are planned.
+Check [channel availability](https://wefti.dev/install.html#channel-status) for verification links. The [VSIX](https://github.com/wefti/wefti/releases/download/v0.4.1/wefti-0.4.1.vsix) is available as a release file. The VS Code Marketplace, Open VSX, and Zed catalog listings are planned.
 
 - Show why configure ran or reused its result with `wefti explain --why-rebuilt -B build`.
 - Configure again when CMake inputs change with `wefti watch -B build --build --test`.
 - Run `wefti shim enable` and put the directory it prints first on `PATH` to use the CMake aliases.
 - Update an existing install with `wefti self-update`.
 - Install the Python wheels with `pip install wefti` and `pip install wefti-cmake`.
-- Use `wefti/wefti/actions/setup-wefti@v0.4.0` in GitHub Actions. Use `rev: v0.4.0` for the hooks in `.pre-commit-hooks.yaml`.
-- Run the container with `docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:0.4.0 -S . -B build`.
+- Use `wefti/wefti/actions/setup-wefti@v0.4.1` in GitHub Actions. Use `rev: v0.4.1` for the hooks in `.pre-commit-hooks.yaml`.
+- If you have access to the image, run `docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:0.4.1 -S . -B build`.
 
 ## 7. Installation, aliasing, upgrade, and uninstall
 
@@ -343,9 +343,9 @@ From version 0.3.0, prebuilt releases target `aarch64-apple-darwin`, `x86_64-app
 - **Linux and macOS.** `curl -fsSL https://raw.githubusercontent.com/wefti/wefti/main/scripts/install.sh | bash` installs `wefti`, `wefti-lsp`, `wefti-verify`, `share/cmake-4.5`, completions, and `wefti(1)` plus `ccmake(1)` into `~/.local` with SHA-256 verification. Pass `--alias-cmake` to symlink `cmake`, `ctest`, `cpack`, and `ccmake`, or `--uninstall` to remove installed files. Verify build provenance with `gh attestation verify wefti-<version>-<target>.tar.gz --repo wefti/wefti`.
 - **Windows.** `irm https://raw.githubusercontent.com/wefti/wefti/main/scripts/install.ps1 | iex` installs `wefti.exe`, `wefti-lsp.exe`, `wefti-verify.exe`, and `share\cmake-4.5` into `%LOCALAPPDATA%\wefti`. Download `install.ps1` to pass `-AliasCmake`, `-Prefix`, `-Version`, `-Archive`, `-Force`, or `-Uninstall`.
 
-- **Package managers.** `brew install wefti/tap/wefti`, `scoop bucket add wefti https://github.com/wefti/scoop-bucket` then `scoop install wefti/wefti`. The WinGet catalog submission is pending.
+- **Package managers.** `brew install wefti/tap/wefti`, `scoop bucket add wefti https://github.com/wefti/scoop-bucket` then `scoop install wefti/wefti`. The first WinGet submission is for v0.3.1. Use the Windows installer for v0.4.1.
 - **Nix.** `nix profile install github:wefti/wefti`, or `nix profile install github:wefti/wefti#wefti-dropin` to also get `cmake`, `ctest`, `cpack`, and `ccmake`.
-- **cargo-binstall.** Run `cargo binstall --git https://github.com/wefti/wefti wefti-cli`. Wefti v0.4.0 release binaries embed `share/cmake-4.5`. On first run, Wefti unpacks the data into its cache directory. If you build from source without `--features wefti-cli/embedded-data`, set `WEFTI_VENDORED_DATA_ROOT` to the data directory if Wefti cannot find it.
+- **cargo-binstall.** Run `cargo binstall --git https://github.com/wefti/wefti wefti-cli`. Release binaries since Wefti v0.4.0 embed `share/cmake-4.5`. On first run, Wefti unpacks the data into its cache directory. If you build from source without `--features wefti-cli/embedded-data`, set `WEFTI_VENDORED_DATA_ROOT` to the data directory if Wefti cannot find it.
 
 ## 8. Intentional differences, limits, and troubleshooting
 
@@ -431,7 +431,7 @@ The browser playground runs configure, generation, diagnostics, and explain in W
 
 ### How do I install Wefti?
 
-Use the release script, `brew install wefti/tap/wefti`, Scoop, Nix, or cargo-binstall. The WinGet catalog submission is pending. Details: [Install](https://wefti.dev/install.html).
+Use the release script, `brew install wefti/tap/wefti`, Scoop, Nix, or cargo-binstall. The first WinGet submission is for v0.3.1. Use the Windows installer for v0.4.1. Details: [Install](https://wefti.dev/install.html).
 
 ### When should I not use Wefti?
 
@@ -451,7 +451,7 @@ Pick Wefti if you have `CMakeLists.txt`. Pick Xmake for a new Lua-based project 
 
 ### Is there a pre-commit hook for CMake formatting and linting?
 
-Yes. The hooks `wefti-fmt`, `wefti-fmt-fix`, and `wefti-lint` use rev v0.4.0. They run the `wefti` that is on your `PATH`. Details, [cmake-format alternative](https://wefti.dev/cmake-format-alternative.html).
+Yes. The hooks `wefti-fmt`, `wefti-fmt-fix`, and `wefti-lint` use rev v0.4.1. They run the `wefti` that is on your `PATH`. Details, [cmake-format alternative](https://wefti.dev/cmake-format-alternative.html).
 
 ### Which CMake language server completes find_package and CMakePresets.json?
 
@@ -459,7 +459,7 @@ Yes. The hooks `wefti-fmt`, `wefti-fmt-fix`, and `wefti-lint` use rev v0.4.0. Th
 
 ### How do I cache try_compile in GitHub Actions?
 
-Use `setup-wefti@v0.4.0` and configure with `wefti`. The action enables GitHub Actions Cache v2 for the Wefti cache. Details, [GitHub Actions](https://wefti.dev/cmake-github-actions.html).
+Use `setup-wefti@v0.4.1` and configure with `wefti`. The action enables GitHub Actions Cache v2 for the Wefti cache. Details, [GitHub Actions](https://wefti.dev/cmake-github-actions.html).
 
 ### Can I use Wefti with scikit-build-core and uv?
 

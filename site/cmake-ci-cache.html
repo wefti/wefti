@@ -142,7 +142,7 @@
               "name": "How do I cache CMake configure results in GitHub Actions?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Add wefti/wefti/actions/setup-wefti@v0.4.0 and configure with wefti -S . -B build. Wefti uses GitHub Actions Cache v2 to share verified probes and configure results between runners. Run wefti cache status after configure to see what was restored."
+                "text": "Add wefti/wefti/actions/setup-wefti@v0.4.1 and configure with wefti -S . -B build. Wefti uses GitHub Actions Cache v2 to share verified probes and configure results between runners. Run wefti cache status after configure to see what was restored."
               }
             },
             {
@@ -296,9 +296,9 @@ wefti -S . -B build -G Ninja</code></pre>
       <p>The Node.js 24 setup action enables GitHub Actions Cache v2 for later steps. Wefti restores a cache pack during configure and saves a pack after a successful configure that writes new entries, if the write policy allows it.</p>
 <pre class="guide-code"><code>steps:
   - uses: actions/checkout@v6
-  - uses: wefti/wefti/actions/setup-wefti@v0.4.0
+  - uses: wefti/wefti/actions/setup-wefti@v0.4.1
     with:
-      version: v0.4.0
+      version: v0.4.1
   - run: wefti -S . -B build
   - run: wefti cache status</code></pre>
       <p>See the <a href="./cmake-github-actions.html">GitHub Actions guide</a> for cache settings.</p>
@@ -325,8 +325,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build
-          curl -fsSLO https://raw.githubusercontent.com/wefti/wefti/v0.4.0/scripts/install.sh
-          bash install.sh --version 0.4.0 --alias-cmake
+          curl -fsSLO https://raw.githubusercontent.com/wefti/wefti/v0.4.1/scripts/install.sh
+          bash install.sh --version 0.4.1 --alias-cmake
           echo &quot;$HOME/.local/bin&quot; &gt;&gt; &quot;$GITHUB_PATH&quot;
       - name: Configure and export verified probes
         run: |
@@ -350,8 +350,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build
-          curl -fsSLO https://raw.githubusercontent.com/wefti/wefti/v0.4.0/scripts/install.sh
-          bash install.sh --version 0.4.0 --alias-cmake
+          curl -fsSLO https://raw.githubusercontent.com/wefti/wefti/v0.4.1/scripts/install.sh
+          bash install.sh --version 0.4.1 --alias-cmake
           echo &quot;$HOME/.local/bin&quot; &gt;&gt; &quot;$GITHUB_PATH&quot;
       - uses: actions/download-artifact@v4
         with:
@@ -388,7 +388,7 @@ jobs:
         </tbody>
       </table>
     </div>
-      <p>For backend settings and trust policies, see the <a href="https://github.com/wefti/wefti/blob/v0.4.0/docs/CACHING.md#cache-between-ci-jobs">caching reference</a>.</p>
+      <p>For backend settings and trust policies, see the <a href="https://github.com/wefti/wefti/blob/v0.4.1/docs/CACHING.md#cache-between-ci-jobs">caching reference</a>.</p>
     </section>
 
     <section class="guide-section" id="fetch-lock">
@@ -443,7 +443,7 @@ wefti --fresh -S . -B build -G Ninja</code></pre>
       <div class="faq-list">
       <details class="faq-item">
         <summary>How do I cache CMake configure results in GitHub Actions?</summary>
-        <div class="faq-answer"><div class="faq-inner"><p>Add <code>wefti/wefti/actions/setup-wefti@v0.4.0</code> and configure with <code>wefti -S . -B build</code>. Wefti uses GitHub Actions Cache v2 to share verified probes and configure results between runners. Run <code>wefti cache status</code> after configure to see what was restored.</p></div></div>
+        <div class="faq-answer"><div class="faq-inner"><p>Add <code>wefti/wefti/actions/setup-wefti@v0.4.1</code> and configure with <code>wefti -S . -B build</code>. Wefti uses GitHub Actions Cache v2 to share verified probes and configure results between runners. Run <code>wefti cache status</code> after configure to see what was restored.</p></div></div>
       </details>
       <details class="faq-item">
         <summary>Is it safe to import a probe cache from another runner?</summary>

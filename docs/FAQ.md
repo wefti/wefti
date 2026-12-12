@@ -159,14 +159,14 @@ Yes.
 On GitHub Actions, use [`setup-wefti`](../actions/setup-wefti/README.md). It installs a release, adds `cmake`, `ctest`, `cpack`, and `ccmake` aliases, and keeps the Wefti cache between jobs. The action sets `WEFTI_PROBE_CACHE=on`, so even a plain `cmake` call reuses saved compiler checks.
 
 ```yaml
-- uses: wefti/wefti/actions/setup-wefti@v0.4.0
+- uses: wefti/wefti/actions/setup-wefti@v0.4.1
 - run: wefti -S . -B build
 - run: cmake --build build
 ```
 
 For [pre-commit](https://pre-commit.com), the `.pre-commit-hooks.yaml` file of the repository gives the `wefti-fmt`, `wefti-fmt-fix`, and `wefti-lint` hooks. The [editor guide](../editors/README.md#pre-commit) shows the configuration.
 
-For a Python project that builds with `scikit-build-core`, install the `wefti-cmake` wheel. It adds `cmake`, `ctest`, `cpack`, and `ccmake` commands that run Wefti, and it depends on the `wefti` wheel, so one `pip install` gets both. For a container, use the image `ghcr.io/wefti/wefti`, which has `wefti` as its entry point.
+For a Python project that builds with `scikit-build-core`, install the `wefti-cmake` wheel. It adds `cmake`, `ctest`, `cpack`, and `ccmake` commands that run Wefti, and it depends on the `wefti` wheel, so one `pip install` gets both. The container image `ghcr.io/wefti/wefti` requires access to the package.
 
 ```sh
 pip install wefti-cmake
@@ -209,11 +209,11 @@ Package managers work too.
 | --- | --- |
 | Homebrew | `brew install wefti/tap/wefti` |
 | Scoop | `scoop bucket add wefti https://github.com/wefti/scoop-bucket`, then `scoop install wefti/wefti` |
-| WinGet | Pending review in [winget-pkgs#495618](https://github.com/microsoft/winget-pkgs/pull/495618). Then run `winget install Wefti.Wefti`. |
+| WinGet | The first WinGet submission in [winget-pkgs#495618](https://github.com/microsoft/winget-pkgs/pull/495618) is for v0.3.1. Use the Windows installer for v0.4.1. |
 | Nix | `nix profile install github:wefti/wefti` |
 | `cargo-binstall` | `cargo binstall --git https://github.com/wefti/wefti wefti-cli` |
 | PyPI (from 0.3.1) | `pip install wefti` |
-| Container (from 0.3.1) | `docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:latest --version` |
+| Container (restricted access) | `docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:latest --version` |
 | From source | `git clone https://github.com/wefti/wefti.git && cd wefti && scripts/install.sh --from-source` |
 
 Homebrew, Scoop, WinGet, and Nix keep `cmake`, `ctest`, `cpack`, and `ccmake` off `PATH`, so they do not clash with an installed CMake. Use `github:wefti/wefti#wefti-dropin` with Nix to get those four too. `cargo-binstall` installs only the program, so point `WEFTI_VENDORED_DATA_ROOT` at the `share/cmake-4.5` directory of a release archive, unless the build has the `embedded-data` feature, which unpacks a built-in copy into the cache directory. A source build needs Rust 1.99.1 and Python 3.
@@ -240,7 +240,7 @@ Build tree data now lives in `CMakeFiles/wefti/` and the shared cache in a `weft
 - **GPU and Swift testing.** Wefti generates CUDA, HIP, and Swift builds, but standard CI runners have no GPU and no full Swift or HIP toolchain.
 - **Reproducible archives.** `cmake -E tar` and CPack record user and group 0, so the output is the same every time.
 - **`try_compile`.** Wefti builds probes itself instead of calling Ninja, Make, MSBuild, or xcodebuild. Settings that only those IDE tools read (`CMAKE_GENERATOR_TOOLSET`, `CMAKE_XCODE_ATTRIBUTE_*`) do not affect probes.
-- **`--version`.** Line 1 reads `<tool> version 4.5.1` and line 2 names the Wefti version, such as `wefti 0.4.0`.
+- **`--version`.** Line 1 reads `<tool> version 4.5.1` and line 2 names the Wefti version, such as `wefti 0.4.1`.
 - **`cmake --install --strip`.** The strip step appears only when `CMAKE_STRIP` is not a false value.
 
 ## How do I check parity on my project or report a bug?

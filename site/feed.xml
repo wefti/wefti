@@ -2,12 +2,19 @@
 <feed xmlns="http://www.w3.org/2005/Atom">
   <id>https://wefti.github.io/wefti/feed.xml</id>
   <title>wefti releases</title>
-  <updated>2026-12-04T14:32:56Z</updated>
+  <updated>2026-12-12T00:15:02Z</updated>
   <link rel="self" href="https://wefti.dev/feed.xml" type="application/atom+xml" />
   <link rel="alternate" href="https://wefti.dev/dashboard.html" type="text/html" />
   <author>
     <name>wefti</name>
   </author>
+  <entry>
+    <id>https://github.com/wefti/wefti/releases/tag/v0.4.1</id>
+    <title>wefti v0.4.1</title>
+    <updated>2026-12-12T00:15:02Z</updated>
+    <link rel="alternate" href="https://github.com/wefti/wefti/releases/tag/v0.4.1" type="text/html" />
+    <summary>A kitten, a mountain cabin, or a steam train shows progress during native builds and tests. This release fixes generator selection, compiler cache checks, CTest reports, and CPack staging. The VS Code extension now has its own checksum and build attestation.</summary>
+  </entry>
   <entry>
     <id>https://github.com/wefti/wefti/releases/tag/v0.4.0</id>
     <title>wefti v0.4.0</title>
