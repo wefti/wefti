@@ -6,8 +6,8 @@
   <title>Wefti runs existing CMake projects</title>
   <meta name="description" content="Wefti is an independent Rust implementation of CMake 4.5.1. Configure existing projects, compare release results, and check compatibility.">
   <meta name="robots" content="index,follow,max-image-preview:large,max-snippet:-1">
-  <meta name="theme-color" content="#090909" media="(prefers-color-scheme: dark)">
-  <meta name="theme-color" content="#fafaf9" media="(prefers-color-scheme: light)">
+  <meta name="theme-color" content="#151516" media="(prefers-color-scheme: dark)">
+  <meta name="theme-color" content="#faf9f6" media="(prefers-color-scheme: light)">
   <link rel="canonical" href="https://wefti.dev/">
   <link rel="alternate" type="text/plain" title="LLMs.txt" href="https://wefti.dev/llms.txt">
   <link rel="alternate" type="text/plain" title="LLMs full reference" href="https://wefti.dev/llms-full.txt">
@@ -119,7 +119,7 @@
           "mainEntity": [
             {
               "@type": "Question",
-              "name": "Can I swap Wefti in for CMake 4.5.1?",
+              "name": "Can Wefti replace CMake?",
               "acceptedAnswer": {
                 "@type": "Answer",
                 "text": "Yes. One wefti binary runs as cmake, ctest, cpack, ccmake, or wefti-lsp and reads your existing CMakeLists.txt files, presets, and caches. In v0.4.0, 72 of 77 eligible holdout repositories matched CMake configure output exactly. Run wefti verify on your project before you switch."
@@ -127,7 +127,7 @@
             },
             {
               "@type": "Question",
-              "name": "Which generators and languages does it support?",
+              "name": "Which generators can I use?",
               "acceptedAnswer": {
                 "@type": "Answer",
                 "text": "Wefti generates Ninja, Ninja Multi-Config, Unix Makefiles, NMake Makefiles, Xcode, Visual Studio 17 2022, and Visual Studio 18 2026. It builds C, C++ with modules, Objective-C, Fortran, CUDA, HIP, Swift, and Qt projects, and it has no cmake-gui."
@@ -143,7 +143,7 @@
             },
             {
               "@type": "Question",
-              "name": "How do I install it, and which tools come with it?",
+              "name": "What does the installer include?",
               "acceptedAnswer": {
                 "@type": "Answer",
                 "text": "On Linux and macOS, run curl -fsSL https://wefti.dev/install.sh | bash. The install guide covers Windows, Homebrew, Scoop, WinGet, and Nix. You also get wefti explain, fmt, lint --fix, graph, verify, and the wefti-lsp language server."
@@ -151,7 +151,7 @@
             },
             {
               "@type": "Question",
-              "name": "Is it safe Rust, and how is it licensed?",
+              "name": "Which license applies?",
               "acceptedAnswer": {
                 "@type": "Answer",
                 "text": "Wefti is new Rust code with no copied or translated CMake C++ code. The only unsafe Rust is the audited Windows process interface in wefti-winproc/src/ffi.rs. Wefti uses MIT OR Apache-2.0, and the bundled CMake 4.5.1 modules keep BSD-3-Clause."
@@ -281,7 +281,7 @@
           <h1 id="wordmark">wefti</h1>
           <a class="tag-link" href="https://github.com/wefti/wefti/releases/tag/v0.4.1" aria-label="Wefti v0.4.1 release notes">v0.4.1</a>
         </div>
-        <p class="intro-sub">Drop-in CMake 4.5.1<br><span>written in Rust.</span></p>
+        <p class="intro-sub">CMake 4.5.1 <span>in Rust.</span></p>
         <div class="quick" data-test="install-terminal">
           <div class="quick-bar">
             <div id="install-tabs" role="tablist" aria-label="Install method">
@@ -307,93 +307,58 @@
         </div>
       </div>
       <figure class="assembly" data-step="0" aria-label="Build stages">
-        <div class="assembly-stage" title="Drag a layer or swipe to change stages">
-          <svg class="assembly-svg" viewBox="0 0 560 422" aria-hidden="true" fill="none" stroke-linejoin="round">
-            <defs>
-              <linearGradient id="satin" x2=".7" y2="1">
-                <stop stop-color="var(--metal-light)"/>
-                <stop offset="1" stop-color="var(--metal-dark)"/>
-              </linearGradient>
-              <linearGradient id="edge">
-                <stop stop-color="var(--metal-light)"/>
-                <stop offset=".5" stop-color="var(--metal-dark)"/>
-                <stop offset=".51" stop-color="var(--metal-light)"/>
-                <stop offset="1" stop-color="var(--metal-dark)"/>
-              </linearGradient>
-              <pattern id="etch" width="6" height="6" patternUnits="userSpaceOnUse" patternTransform="rotate(24)">
-                <path d="M1 0v6" stroke="var(--ink)" stroke-opacity=".18"/>
-              </pattern>
-              <path id="plate" d="M-209 -5 -12 -91Q0 -96 12 -91L209 -5Q220 0 209 5L12 91Q0 96 -12 91L-209 5Q-220 0 -209 -5Z"/>
-              <g id="board">
-                <path d="M-214 0v24q0 3 6 5l196 86q12 5 24 0l196-86q6-2 6-5V0Z" fill="url(#edge)" stroke="currentColor" stroke-width="1.25"/>
-                <use href="#plate" fill="url(#satin)" stroke="currentColor" stroke-width="1.4"/>
-                <use href="#plate" transform="scale(.932)" stroke="currentColor" stroke-width=".8" opacity=".52"/>
-                <use href="#plate" transform="scale(.88)" fill="url(#etch)"/>
-                <path d="M-206 8v18M206 8v18M0 94v23" stroke="currentColor" stroke-opacity=".4"/>
-                <g transform="matrix(1 -.435 0 1 58 80)" stroke="currentColor">
-                  <path d="M0 6h74" stroke-width="8" stroke-dasharray="1 3"/>
-                  <circle cx="101" cy="6" r="3"/>
-                  <circle cx="113" cy="6" r="3"/>
-                  <circle cx="125" cy="6" r="3" class="led"/>
-                </g>
-              </g>
-              <g id="tracks" stroke="currentColor" stroke-width="1.2">
-                <path d="M84 -18h58l23 10m-62-2h22l24 10h36m-70 9h17l13 6M85 18h24l10 5M73 26l20 9"/>
-                <path d="M6 49v25m9-29 23 10v8m-12-22 44 19"/>
-                <g fill="currentColor" stroke="none">
-                  <circle cx="165" cy="-8" r="2"/><circle cx="185" r="2"/><circle cx="145" cy="15" r="2"/>
-                  <circle cx="119" cy="23" r="2"/><circle cx="93" cy="35" r="2"/>
-                  <circle cx="6" cy="74" r="2"/><circle cx="38" cy="63" r="2"/><circle cx="70" cy="60" r="2"/>
-                </g>
-              </g>
-              <path id="crosshair" d="M-10 0h20M0-10v20M-6 0a6 6 0 1 0 12 0 6 6 0 1 0-12 0"/>
-            </defs>
-            <g stroke="var(--ink-2)" stroke-width=".9">
-              <use href="#crosshair" x="14" y="36"/><use href="#crosshair" x="546" y="36"/>
-              <path d="M80 126v180m400-180v180M280 38v360" stroke-dasharray="3 5" opacity=".6"/>
-            </g>
-            <g transform="translate(280 282)">
-              <g class="slice" data-board="3">
-                <use href="#board"/>
-                <text transform="matrix(1 .435 0 1 -186 32)">04   CPACK</text>
-              </g>
-            </g>
-            <g transform="translate(280 228)">
-              <g class="slice" data-board="2">
-                <use href="#board"/>
-                <text transform="matrix(1 .435 0 1 -186 32)">03   CTEST</text>
-              </g>
-            </g>
-            <g transform="translate(280 174)">
-              <g class="slice" data-board="1">
-                <use href="#board"/>
-                <text transform="matrix(1 .435 0 1 -186 32)">02   BUILD</text>
-              </g>
-            </g>
-            <g transform="translate(280 120)">
-              <g class="slice" data-board="0">
-                <use href="#board"/>
-                <text transform="matrix(1 .435 0 1 -186 32)">01   CMAKE</text>
-                <use href="#plate" transform="scale(.88)" fill="url(#satin)"/>
-                <g class="bus">
-                  <use href="#tracks"/><use href="#tracks" transform="scale(-1 1)"/>
-                  <use href="#tracks" transform="scale(-1 -1)"/><use href="#tracks" transform="scale(1 -1)"/>
-                </g>
-                <path class="pulses" d="M-185 0h36l24-10h42M6 74V36M-6-74v38M185 0h-36l-24 10H83" stroke="currentColor" stroke-width="2.4" stroke-linecap="round"/>
-                <use class="chip" href="#plate" transform="scale(.534)" fill="var(--metal-dark)" stroke="currentColor" stroke-width="2.4"/>
-                <use href="#plate" transform="translate(0 -7) scale(.534)" fill="var(--metal-light)" stroke="currentColor" stroke-width="2.4"/>
-                <g transform="matrix(1.16 .12 -.26 .69 0 -7)">
-                  <image class="mark-dark" href="./assets/wefti-mark-dark.svg" x="-50" y="-50" width="100" height="100"/>
-                  <image class="mark-light" href="./assets/wefti-mark-light.svg" x="-50" y="-50" width="100" height="100"/>
-                </g>
-              </g>
-            </g>
-          </svg>
+        <div class="assembly-stage">
+          <div class="assembly-model" aria-hidden="true">
+            <div class="slice" data-board="0">
+              <div class="plate-face">
+                <svg class="traces" viewBox="0 0 320 320" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+                  <defs>
+                    <g id="traces">
+                      <path d="M18 18h10m-5-5v10M48 14h52m105 0h28"/>
+                      <circle cx="23" cy="18" r="9"/>
+                      <path d="M96 96 43 43h-9m70 45L72 56V35m44 52V64L98 46V30m31 57V60l-9-9V28m22 59V40m12 47V24m12 63V40m12 47V34m12 53V64l15-15V32m-2 55V73l31-31V25m-19 62 32-32h17"/>
+                      <g stroke-width="4">
+                        <path d="M35 43h1m36-8h1m25-5h1m21-2h1m21 12h1m11-16h1m11 16h1m11-6h1m26-2h1m28-7h1m29 30h1"/>
+                      </g>
+                      <path class="charge" d="M154 24v63M215 87l32-32h17M116 87V64L98 46V30"/>
+                    </g>
+                  </defs>
+                  <use href="#traces"/>
+                  <use href="#traces" transform="rotate(90 160 160)"/>
+                  <use href="#traces" transform="rotate(180 160 160)"/>
+                  <use href="#traces" transform="rotate(270 160 160)"/>
+                </svg>
+              </div>
+              <div class="die">
+                <div class="plate-face">
+                  <img src="./assets/wefti-mark-dark.svg" alt="" draggable="false" width="128" height="128">
+                </div>
+                <i class="wall front"></i><i class="wall side"></i>
+              </div>
+              <div class="wall front">01  CMAKE</div>
+              <div class="wall side"><i></i></div>
+            </div>
+            <div class="slice" data-board="1">
+              <div class="plate-face"></div>
+              <div class="wall front">02  BUILD</div>
+              <div class="wall side"><i></i></div>
+            </div>
+            <div class="slice" data-board="2">
+              <div class="plate-face"></div>
+              <div class="wall front">03  CTEST</div>
+              <div class="wall side"><i></i></div>
+            </div>
+            <div class="slice" data-board="3">
+              <div class="plate-face"></div>
+              <div class="wall front">04  CPACK</div>
+              <div class="wall side"><i></i></div>
+            </div>
+          </div>
         </div>
         <figcaption>
-          <div class="ruler" title="Drag to select a build stage" aria-hidden="true"><i></i></div>
+          <div class="ruler" hidden title="Drag to select a build stage" aria-hidden="true"><i></i></div>
           <code id="step-command" aria-live="polite">wefti -S . -B build -G Ninja</code>
-          <div class="dial" role="group" id="step-dial" aria-label="Select a build stage">
+          <div class="dial" hidden role="group" id="step-dial" aria-label="Select a build stage">
             <button type="button" aria-pressed="true" data-command="wefti -S . -B build -G Ninja">configure</button>
             <button type="button" aria-pressed="false" data-command="wefti build">build</button>
             <button type="button" aria-pressed="false" data-command="wefti test">test</button>
@@ -411,182 +376,161 @@
       </div>
     </noscript>
 
-    <section class="band" id="terminal" aria-labelledby="terminal-title">
+    <section class="band" id="demos" aria-label="Demos">
       <div class="container">
-        <p class="ordinal" data-reveal><span>01</span>Terminal  ·  v0.4.1</p>
-        <div class="stage-demo" data-reveal>
-          <div>
-            <h2 class="band-title" id="terminal-title">While you build</h2>
-            <p class="band-lead">Run <code>wefti build</code> or <code>wefti test</code> in a terminal. A kitten plays with yarn as the jobs finish.</p>
-            <p class="band-note">Select a scene to get its command. Use <code>--no-motion</code> for plain output.</p>
-            <div class="dial" id="scene-dial" role="group" aria-label="Terminal scene">
-              <button type="button" aria-pressed="true" data-scene="cat">kitten</button>
-              <button type="button" aria-pressed="false" data-scene="cabin">cabin</button>
-              <button type="button" aria-pressed="false" data-scene="train">train</button>
+        <div class="demo-tabs" data-tabset="examples" role="tablist" aria-label="Demos">
+          <button type="button" role="tab" id="show-terminal" data-tab="terminal" aria-selected="true" aria-controls="terminal">Terminal</button>
+          <button type="button" role="tab" id="show-engine" data-tab="engine" aria-selected="false" aria-controls="engine">Configure</button>
+          <button type="button" role="tab" id="show-commands" data-tab="commands" aria-selected="false" aria-controls="commands">Commands</button>
+        </div>
+        <div role="tabpanel" class="is-active" id="terminal" aria-labelledby="show-terminal">
+          <div class="stage-demo" data-reveal>
+            <div>
+              <h2 class="band-title" id="terminal-title">Build scenes</h2>
+              <div class="dial" id="scene-dial" role="group" aria-label="Terminal scene">
+                <button type="button" aria-pressed="true" data-scene="cat">kitten</button>
+                <button type="button" aria-pressed="false" data-scene="cabin">cabin</button>
+                <button type="button" aria-pressed="false" data-scene="train">train</button>
+              </div>
+              <a class="docs-link" href="https://github.com/wefti/wefti/blob/v0.4.1/docs/TOOLING.md">CLI guide <span aria-hidden="true">↗</span></a>
             </div>
-            <a class="docs-link" href="https://github.com/wefti/wefti/blob/v0.4.1/docs/TOOLING.md">Read the command guide <span aria-hidden="true">↗</span></a>
-          </div>
-          <div class="scene-player">
-            <div class="scene-head">
-              <code id="scene-command"><span class="term-prompt">$ </span><span data-line>WEFTI_PROGRESS=cat wefti build</span></code>
-              <button type="button" class="copy-btn" data-copy-target="scene-command">
-                <svg class="i copy-icon" aria-hidden="true"><use href="#i-copy"/></svg>
-                <svg class="i check-icon" aria-hidden="true"><use href="#i-check"/></svg>
-                <span class="visually-hidden" data-copy-label aria-live="polite">Copy</span>
-              </button>
-            </div>
-            <canvas width="1040" height="360" role="img" aria-label="A kitten plays with yarn."></canvas>
-            <div class="scene-foot">
-              <button type="button" class="icon-btn" id="play-scene" aria-label="Play animation">
-                <svg class="i" aria-hidden="true" viewBox="0 0 20 20"><path d="M6 4l10 6-10 6z"/></svg>
-              </button>
-              <input id="scrub" type="range" min="0" max="72" value="36" aria-label="Preview progress">
-              <span id="scene-count">6/12</span>
-              <button type="button" id="scene-error" aria-pressed="false">Failure</button>
+            <div class="scene-player">
+              <div class="scene-head">
+                <code id="scene-command"><span class="term-prompt">$ </span><span data-line>WEFTI_PROGRESS=cat wefti build</span></code>
+                <button type="button" class="copy-btn" data-copy-target="scene-command">
+                  <svg class="i copy-icon" aria-hidden="true"><use href="#i-copy"/></svg>
+                  <svg class="i check-icon" aria-hidden="true"><use href="#i-check"/></svg>
+                  <span class="visually-hidden" data-copy-label aria-live="polite">Copy</span>
+                </button>
+              </div>
+              <canvas width="1040" height="360" role="img" aria-label="A kitten plays with yarn."></canvas>
+              <div class="scene-foot">
+                <button type="button" class="icon-btn" id="play-scene" aria-label="Play animation">
+                  <svg class="i" aria-hidden="true" viewBox="0 0 20 20"><path d="M6 4l10 6-10 6z"/></svg>
+                </button>
+                <input id="scrub" type="range" min="0" max="72" value="36" aria-label="Preview progress">
+                <span id="scene-count">6/12</span>
+                <button type="button" id="scene-error" aria-pressed="false">Failure</button>
+              </div>
             </div>
           </div>
         </div>
-      </div>
-    </section>
-
-    <section class="band" id="engine" aria-labelledby="engine-title">
-      <div class="container">
-        <p class="ordinal" data-reveal><span>02</span>Workflow</p>
-        <h2 class="band-title" id="engine-title" data-reveal>From source to build</h2>
-        <p class="band-lead">Keep your <code>CMakeLists.txt</code> and presets. Select a step to see when Wefti can reuse the result of a previous build.</p>
-        <div class="arch-stack">
-          <figure class="engine" id="pipeline-widget" data-reveal data-test="engine-pipeline" aria-label="The five stages of a Wefti configure. Each stage skips work that an earlier configure already finished.">
-            <div class="engine-track">
-              <svg class="engine-wire" viewBox="0 0 1000 40" preserveAspectRatio="none" aria-hidden="true"><path class="ew-base" d="M40 20H960"/><path class="ew-flow" d="M40 20H960"/><path class="ew-done" d="M40 20H960" pathLength="100"/></svg>
-              <div class="engine-stages" role="tablist" aria-label="Configure stages" data-pipe-stages>
-                <button type="button" role="tab" id="stage-r0" class="es" data-stage-btn="r0" aria-selected="true" aria-controls="engine-detail" style="--k:0"><span class="es-icon"><svg class="i" aria-hidden="true"><use href="#i-skip"/></svg></span><span class="es-name">No-op check</span><span class="es-tag">R0</span></button>
-                <button type="button" role="tab" id="stage-probe" class="es" data-stage-btn="probe" aria-selected="false" aria-controls="engine-detail" tabindex="-1" style="--k:1"><span class="es-icon"><svg class="i" aria-hidden="true"><use href="#i-hash"/></svg></span><span class="es-name">Probe cache</span><span class="es-tag">SHA-256</span></button>
-                <button type="button" role="tab" id="stage-replay" class="es" data-stage-btn="replay" aria-selected="false" aria-controls="engine-detail" tabindex="-1" style="--k:2"><span class="es-icon"><svg class="i" aria-hidden="true"><use href="#i-lanes"/></svg></span><span class="es-name">Parallel probes and replay</span><span class="es-tag">16 lanes</span></button>
-                <button type="button" role="tab" id="stage-f0" class="es" data-stage-btn="f0" aria-selected="false" aria-controls="engine-detail" tabindex="-1" style="--k:3"><span class="es-icon"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg></span><span class="es-name">Generation skip</span><span class="es-tag">F0</span></button>
-                <button type="button" role="tab" id="stage-gen" class="es" data-stage-btn="gen" aria-selected="false" aria-controls="engine-detail" tabindex="-1" style="--k:4"><span class="es-icon"><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg></span><span class="es-name">Build files</span><span class="es-tag">7 generators</span></button>
-              </div>
-            </div>
-            <div class="engine-detail" id="engine-detail" role="tabpanel" aria-labelledby="stage-r0" data-pipe-inspector>
-              <div class="ed">
-                <div class="ed-text">
-                  <h3 class="ed-title"><svg class="i" aria-hidden="true"><use href="#i-skip"/></svg>No-op check</h3>
-                  <p class="ed-line">An unchanged build tree skips every listfile.</p>
-                  <dl class="ed-facts"><div><dt>Reads</dt><dd>one stamp and token digest per input file</dd></div><div><dt>Record</dt><dd><code>CMakeFiles/wefti/noop.v1.bin</code></dd></div><div><dt>500 targets</dt><dd>17.2 ms vs 2,376.6 ms (138.17x)</dd></div></dl>
+        <div role="tabpanel" id="engine" aria-labelledby="show-engine">
+          <div class="arch-stack">
+            <figure class="engine" id="pipeline-widget" data-reveal data-test="engine-pipeline" aria-label="The five stages of a Wefti configure. Each stage skips work that an earlier configure already finished.">
+              <div class="engine-track">
+                <svg class="engine-wire" viewBox="0 0 1000 40" preserveAspectRatio="none" aria-hidden="true"><path class="ew-base" d="M40 20H960"/><path class="ew-flow" d="M40 20H960"/><path class="ew-done" d="M40 20H960" pathLength="100"/></svg>
+                <div class="engine-stages" role="tablist" aria-label="Configure stages" data-pipe-stages>
+                  <button type="button" role="tab" id="stage-r0" class="es" data-stage-btn="r0" aria-selected="true" aria-controls="engine-detail" style="--k:0"><span class="es-icon"><svg class="i" aria-hidden="true"><use href="#i-skip"/></svg></span><span class="es-name">No-op check</span><span class="es-tag">R0</span></button>
+                  <button type="button" role="tab" id="stage-probe" class="es" data-stage-btn="probe" aria-selected="false" aria-controls="engine-detail" tabindex="-1" style="--k:1"><span class="es-icon"><svg class="i" aria-hidden="true"><use href="#i-hash"/></svg></span><span class="es-name">Probe cache</span><span class="es-tag">SHA-256</span></button>
+                  <button type="button" role="tab" id="stage-replay" class="es" data-stage-btn="replay" aria-selected="false" aria-controls="engine-detail" tabindex="-1" style="--k:2"><span class="es-icon"><svg class="i" aria-hidden="true"><use href="#i-lanes"/></svg></span><span class="es-name">Parallel probes and replay</span><span class="es-tag">16 lanes</span></button>
+                  <button type="button" role="tab" id="stage-f0" class="es" data-stage-btn="f0" aria-selected="false" aria-controls="engine-detail" tabindex="-1" style="--k:3"><span class="es-icon"><svg class="i" aria-hidden="true"><use href="#i-bolt"/></svg></span><span class="es-name">Generation skip</span><span class="es-tag">F0</span></button>
+                  <button type="button" role="tab" id="stage-gen" class="es" data-stage-btn="gen" aria-selected="false" aria-controls="engine-detail" tabindex="-1" style="--k:4"><span class="es-icon"><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg></span><span class="es-name">Build files</span><span class="es-tag">7 generators</span></button>
                 </div>
-                <pre class="ed-term"><span class="term-prompt">$ </span>wefti explain --why-rebuilt -B build
+              </div>
+              <div class="engine-detail" id="engine-detail" role="tabpanel" aria-labelledby="stage-r0" data-pipe-inspector>
+                <div class="ed">
+                  <div class="ed-text">
+                    <h3 class="ed-title"><svg class="i" aria-hidden="true"><use href="#i-skip"/></svg>No-op check</h3>
+                    <p class="ed-line">An unchanged build tree skips every listfile.</p>
+                    <dl class="ed-facts"><div><dt>Reads</dt><dd>one stamp and token digest per input file</dd></div><div><dt>Record</dt><dd><code>CMakeFiles/wefti/noop.v1.bin</code></dd></div><div><dt>500 targets</dt><dd>17.2 ms vs 2,376.6 ms (138.17x)</dd></div></dl>
+                  </div>
+                  <pre class="ed-term"><span class="term-prompt">$ </span>wefti explain --why-rebuilt -B build
 <span class="bo-hi">Configure</span>
   - <span class="bo-ok">The last configure was a no-op.</span> Wefti reused the previous result.
   - The generation did not run because its inputs did not change.
   - No listfile, cache entry, environment variable, or argument changed.</pre>
+                </div>
               </div>
+            </figure>
+            <div class="one-file" id="binary" data-reveal data-test="one-binary">
+              <div class="one-file-core">
+                <div class="one-file-num"><span class="big-num" data-metric="binary-size">17.50 MiB</span><span class="one-file-cap">One safe Rust executable, zero runtime dependencies</span></div>
+              </div>
+              <ul class="one-file-parts" aria-label="What the one binary contains">
+                <li style="--k:0"><svg class="i" aria-hidden="true"><use href="#i-terminal"/></svg><span><code>cmake</code> <code>ctest</code> <code>cpack</code> <code>ccmake</code></span></li>
+                <li style="--k:1"><svg class="i" aria-hidden="true"><use href="#i-module"/></svg><span>CMake 4.5.1 Modules and Templates</span></li>
+                <li style="--k:2"><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg><span>Ninja, Makefiles, Xcode, Visual Studio</span></li>
+                <li style="--k:3"><svg class="i" aria-hidden="true"><use href="#i-lsp"/></svg><span><code>wefti-lsp</code> and a DAP debugger</span></li>
+                <li style="--k:4"><svg class="i" aria-hidden="true"><use href="#i-wand"/></svg><span><code>fmt</code> <code>lint</code> <code>graph</code> <code>unused</code></span></li>
+                <li style="--k:5"><svg class="i" aria-hidden="true"><use href="#i-explain"/></svg><span><code>explain</code> <code>watch</code> <code>verify</code> <code>doctor</code></span></li>
+              </ul>
             </div>
-          </figure>
-          <div class="one-file" id="binary" data-reveal data-test="one-binary">
-            <div class="one-file-core">
-              <div class="one-file-num"><span class="big-num" data-metric="binary-size">17.50 MiB</span><span class="one-file-cap">One safe Rust executable, zero runtime dependencies</span></div>
-            </div>
-            <ul class="one-file-parts" aria-label="What the one binary contains">
-              <li style="--k:0"><svg class="i" aria-hidden="true"><use href="#i-terminal"/></svg><span><code>cmake</code> <code>ctest</code> <code>cpack</code> <code>ccmake</code></span></li>
-              <li style="--k:1"><svg class="i" aria-hidden="true"><use href="#i-module"/></svg><span>CMake 4.5.1 Modules and Templates</span></li>
-              <li style="--k:2"><svg class="i" aria-hidden="true"><use href="#i-layers"/></svg><span>Ninja, Makefiles, Xcode, Visual Studio</span></li>
-              <li style="--k:3"><svg class="i" aria-hidden="true"><use href="#i-lsp"/></svg><span><code>wefti-lsp</code> and a DAP debugger</span></li>
-              <li style="--k:4"><svg class="i" aria-hidden="true"><use href="#i-wand"/></svg><span><code>fmt</code> <code>lint</code> <code>graph</code> <code>unused</code></span></li>
-              <li style="--k:5"><svg class="i" aria-hidden="true"><use href="#i-explain"/></svg><span><code>explain</code> <code>watch</code> <code>verify</code> <code>doctor</code></span></li>
-            </ul>
-          </div>
-          <figure class="swap" id="swap-widget" data-animate data-loop data-reveal data-test="swap-widget" aria-label="The same CMakeLists.txt and CMakePresets.json run unchanged when cmake becomes wefti. The cmake, ctest, cpack, and ccmake commands keep working.">
-            <div class="swap-files" aria-hidden="true">
-              <div class="swap-file">
-                <div class="swap-file-head"><span>CMakeLists.txt</span><span class="swap-diff">+0 -0</span></div>
-                <pre class="swap-code"><b>cmake_minimum_required</b>(VERSION 3.28)
+            <figure class="swap" id="swap-widget" data-animate data-loop data-reveal data-test="swap-widget" aria-label="The same CMakeLists.txt and CMakePresets.json run unchanged when cmake becomes wefti. The cmake, ctest, cpack, and ccmake commands keep working.">
+              <div class="swap-files" aria-hidden="true">
+                <div class="swap-file">
+                  <div class="swap-file-head"><span>CMakeLists.txt</span><span class="swap-diff">+0 -0</span></div>
+                  <pre class="swap-code"><b>cmake_minimum_required</b>(VERSION 3.28)
 <b>project</b>(app CXX)
 <b>add_executable</b>(app main.cpp)</pre>
-              </div>
-              <div class="swap-file">
-                <div class="swap-file-head"><span>CMakePresets.json</span><span class="swap-diff">+0 -0</span></div>
-                <pre class="swap-code">{ <b>"version"</b>: 10,
+                </div>
+                <div class="swap-file">
+                  <div class="swap-file-head"><span>CMakePresets.json</span><span class="swap-diff">+0 -0</span></div>
+                  <pre class="swap-code">{ <b>"version"</b>: 10,
   <b>"configurePresets"</b>: [
-    { <b>"name"</b>: "release" } ] }</pre>
+      { <b>"name"</b>: "release" } ] }</pre>
+                </div>
               </div>
-            </div>
-            <svg class="swap-link" viewBox="0 0 56 16" style="--d:0s" aria-hidden="true"><line x1="4" y1="8" x2="52" y2="8"/><circle cx="6" cy="8" r="3"/></svg>
-            <div class="swap-core" aria-hidden="true">
-              <div class="swap-cmd"><span class="term-prompt">$ </span><span class="swap-word"><span class="swap-roll"><span class="is-cmake">cmake</span><span class="is-wefti">wefti</span></span></span> --preset release</div>
-            </div>
-            <svg class="swap-link" viewBox="0 0 56 16" style="--d:1.6s" aria-hidden="true"><line x1="4" y1="8" x2="52" y2="8"/><circle cx="6" cy="8" r="3"/></svg>
-            <ul class="swap-tools" aria-hidden="true"><li class="swap-tool" style="--k:0"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path class="draw-path" pathLength="1" d="M5 10.5l3.2 3.2L15 6.5"/></svg>cmake</li><li class="swap-tool" style="--k:1"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path class="draw-path" pathLength="1" d="M5 10.5l3.2 3.2L15 6.5"/></svg>ctest</li><li class="swap-tool" style="--k:2"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path class="draw-path" pathLength="1" d="M5 10.5l3.2 3.2L15 6.5"/></svg>cpack</li><li class="swap-tool" style="--k:3"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path class="draw-path" pathLength="1" d="M5 10.5l3.2 3.2L15 6.5"/></svg>ccmake</li></ul>
-          </figure>
+              <svg class="swap-link" viewBox="0 0 56 16" style="--d:0s" aria-hidden="true"><line x1="4" y1="8" x2="52" y2="8"/><circle cx="6" cy="8" r="3"/></svg>
+              <div class="swap-core" aria-hidden="true">
+                <div class="swap-cmd"><span class="term-prompt">$ </span><span class="swap-word"><span class="swap-roll"><span class="is-cmake">cmake</span><span class="is-wefti">wefti</span></span></span> --preset release</div>
+              </div>
+              <svg class="swap-link" viewBox="0 0 56 16" style="--d:1.6s" aria-hidden="true"><line x1="4" y1="8" x2="52" y2="8"/><circle cx="6" cy="8" r="3"/></svg>
+              <ul class="swap-tools" aria-hidden="true"><li class="swap-tool" style="--k:0"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path class="draw-path" pathLength="1" d="M5 10.5l3.2 3.2L15 6.5"/></svg>cmake</li><li class="swap-tool" style="--k:1"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path class="draw-path" pathLength="1" d="M5 10.5l3.2 3.2L15 6.5"/></svg>ctest</li><li class="swap-tool" style="--k:2"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path class="draw-path" pathLength="1" d="M5 10.5l3.2 3.2L15 6.5"/></svg>cpack</li><li class="swap-tool" style="--k:3"><svg class="i" viewBox="0 0 20 20" aria-hidden="true"><path class="draw-path" pathLength="1" d="M5 10.5l3.2 3.2L15 6.5"/></svg>ccmake</li></ul>
+            </figure>
+          </div>
         </div>
-      </div>
-    </section>
-
-    <section class="band" id="commands" aria-labelledby="commands-title">
-      <div class="container">
-        <p class="ordinal" data-reveal><span>03</span>Tools</p>
-        <div class="band-head-row" data-reveal>
-          <h2 class="band-title" id="commands-title">Inspect your build</h2>
+        <div role="tabpanel" id="commands" aria-labelledby="show-commands">
           <div class="seg" role="tablist" aria-label="Command groups" id="wb-groups" data-test="beyond-tabs">
-            <button type="button" role="tab" aria-selected="true" data-wb-group="explain"><svg class="i" aria-hidden="true"><use href="#i-explain"/></svg>Explain</button>
-            <button type="button" role="tab" aria-selected="false" data-wb-group="live" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Watch and LSP</button>
-            <button type="button" role="tab" aria-selected="false" data-wb-group="quality" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-wand"/></svg>Lint and graph</button>
-            <button type="button" role="tab" aria-selected="false" data-wb-group="ops" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-verify"/></svg>Verify and cache</button>
+              <button type="button" role="tab" aria-selected="true" data-wb-group="explain"><svg class="i" aria-hidden="true"><use href="#i-explain"/></svg>Explain</button>
+              <button type="button" role="tab" aria-selected="false" data-wb-group="live" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-eye"/></svg>Watch and LSP</button>
+              <button type="button" role="tab" aria-selected="false" data-wb-group="quality" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-wand"/></svg>Lint and graph</button>
+              <button type="button" role="tab" aria-selected="false" data-wb-group="ops" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-verify"/></svg>Verify and cache</button>
           </div>
-        </div>
-        <div class="wb" id="workbench" data-reveal data-test="beyond-widget">
-          <div class="wb-list" role="tablist" aria-label="Commands" aria-orientation="vertical" id="wb-list">
-            <button type="button" role="tab" class="wb-item" aria-selected="true" data-wb-cmd="why"><svg class="i" aria-hidden="true"><use href="#i-route"/></svg><span class="wb-item-name">explain --why-rebuilt</span></button>
-            <button type="button" role="tab" class="wb-item" aria-selected="false" data-wb-cmd="target" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-explain"/></svg><span class="wb-item-name">explain &lt;target&gt;</span></button>
-            <button type="button" role="tab" class="wb-item" aria-selected="false" data-wb-cmd="find" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-find"/></svg><span class="wb-item-name">explain --find</span></button>
-            <button type="button" role="tab" class="wb-item" aria-selected="false" data-wb-cmd="eval" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-genex"/></svg><span class="wb-item-name">explain --eval</span></button>
-            <button type="button" role="tab" class="wb-item" aria-selected="false" data-wb-cmd="diff" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-diff"/></svg><span class="wb-item-name">diff-config</span></button>
-            <button type="button" role="tab" class="wb-item" aria-selected="false" data-wb-cmd="preset" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-preset"/></svg><span class="wb-item-name">preset show</span></button>
-            <button type="button" role="tab" class="wb-item" aria-selected="false" data-wb-cmd="doctor" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-doctor"/></svg><span class="wb-item-name">doctor</span></button>
-          </div>
-          <div class="wb-term" role="tabpanel" aria-label="Command output" id="wb-panel">
-            <div class="wb-bar">
-              <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
-              <span class="wb-title" id="wb-title">~/demo</span>
-              <button type="button" class="copy-btn" id="wb-copy" aria-label="Copy command" data-test="wb-copy">
-                <svg class="i copy-icon" aria-hidden="true"><use href="#i-copy"/></svg>
-                <svg class="i check-icon" aria-hidden="true"><use href="#i-check"/></svg>
-                <span class="visually-hidden" data-copy-label aria-live="polite">Copy</span>
-              </button>
+          <div class="wb" id="workbench" data-reveal data-test="beyond-widget">
+            <div class="wb-list" role="tablist" aria-label="Commands" aria-orientation="vertical" id="wb-list">
+              <button type="button" role="tab" class="wb-item" aria-selected="true" data-wb-cmd="why"><svg class="i" aria-hidden="true"><use href="#i-route"/></svg><span class="wb-item-name">explain --why-rebuilt</span></button>
+              <button type="button" role="tab" class="wb-item" aria-selected="false" data-wb-cmd="target" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-explain"/></svg><span class="wb-item-name">explain &lt;target&gt;</span></button>
+              <button type="button" role="tab" class="wb-item" aria-selected="false" data-wb-cmd="find" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-find"/></svg><span class="wb-item-name">explain --find</span></button>
+              <button type="button" role="tab" class="wb-item" aria-selected="false" data-wb-cmd="eval" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-genex"/></svg><span class="wb-item-name">explain --eval</span></button>
+              <button type="button" role="tab" class="wb-item" aria-selected="false" data-wb-cmd="diff" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-diff"/></svg><span class="wb-item-name">diff-config</span></button>
+              <button type="button" role="tab" class="wb-item" aria-selected="false" data-wb-cmd="preset" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-preset"/></svg><span class="wb-item-name">preset show</span></button>
+              <button type="button" role="tab" class="wb-item" aria-selected="false" data-wb-cmd="doctor" tabindex="-1"><svg class="i" aria-hidden="true"><use href="#i-doctor"/></svg><span class="wb-item-name">doctor</span></button>
             </div>
-            <pre class="wb-cmd" id="wb-cmd"><span class="term-prompt">$ </span><span data-line>wefti explain --why-rebuilt -B build</span></pre>
-            <ul class="wb-flags" id="wb-flags" aria-label="Flags"><li><code>--why-rebuilt</code></li><li><code>-B &lt;dir&gt;</code></li><li><code>--json</code></li></ul>
-            <pre class="wb-out" id="wb-out"><span class="bo-hi">Configure</span>
+            <div class="wb-term" role="tabpanel" aria-label="Command output" id="wb-panel">
+              <div class="wb-bar">
+                <span class="window-dots" aria-hidden="true"><i></i><i></i><i></i></span>
+                <span class="wb-title" id="wb-title">~/demo</span>
+                <button type="button" class="copy-btn" id="wb-copy" aria-label="Copy command" data-test="wb-copy">
+                  <svg class="i copy-icon" aria-hidden="true"><use href="#i-copy"/></svg>
+                  <svg class="i check-icon" aria-hidden="true"><use href="#i-check"/></svg>
+                  <span class="visually-hidden" data-copy-label aria-live="polite">Copy</span>
+                </button>
+              </div>
+              <pre class="wb-cmd" id="wb-cmd"><span class="term-prompt">$ </span><span data-line>wefti explain --why-rebuilt -B build</span></pre>
+              <ul class="wb-flags" id="wb-flags" aria-label="Flags"><li><code>--why-rebuilt</code></li><li><code>-B &lt;dir&gt;</code></li><li><code>--json</code></li></ul>
+              <pre class="wb-out" id="wb-out"><span class="bo-hi">Configure</span>
   - The last configure ran the listfiles and replayed the parts that did not change.
   - The generation ran in full.
   - Listfiles changed
-      <span class="bo-warn">changed</span>  ~/demo/src/net/CMakeLists.txt
+        <span class="bo-warn">changed</span>  ~/demo/src/net/CMakeLists.txt
 
 <span class="bo-hi">Build</span>
   - Ninja gave 5 reasons
-      src/net/CMakeFiles/net_core.dir/net.cpp.o is dirty
-      src/app/CMakeFiles/app.dir/main.cpp.o is dirty
-      src/net/libnet_core.a is dirty</pre>
+        src/net/CMakeFiles/net_core.dir/net.cpp.o is dirty
+        src/app/CMakeFiles/app.dir/main.cpp.o is dirty
+        src/net/libnet_core.a is dirty</pre>
+            </div>
           </div>
         </div>
-        <ul class="flag-strip" data-reveal data-test="native-flags" aria-label="Native configure flags">
-          <li style="--k:0"><svg class="i" aria-hidden="true"><use href="#i-flag"/></svg><code>--diagnostics=rich</code><span>Source-pointed errors</span></li>
-          <li style="--k:1"><svg class="i" aria-hidden="true"><use href="#i-flame"/></svg><code>--profile</code><span>Flamegraph and trace</span></li>
-          <li style="--k:2"><svg class="i" aria-hidden="true"><use href="#i-json"/></svg><code>--export-compile-commands</code><span>One per configuration</span></li>
-          <li style="--k:3"><svg class="i" aria-hidden="true"><use href="#i-pin"/></svg><code>--fetch-lock=frozen</code><span>Pinned FetchContent</span></li>
-          <li style="--k:4"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><code>--hermetic=strict</code><span>Undeclared reads fail</span></li>
-          <li style="--k:5"><svg class="i" aria-hidden="true"><use href="#i-cache"/></svg><code>--no-probe-cache</code><span>Fresh compiler checks</span></li>
-        </ul>
       </div>
     </section>
 
     <section class="band" id="speed" aria-labelledby="speed-title">
       <div class="container">
-        <p class="ordinal" data-reveal><span>04</span>Benchmarks  ·  v0.4.0</p>
-        <h2 class="band-title" id="speed-title" data-reveal>Configure time</h2>
-        <p class="band-lead">We measured Wefti v0.4.0 against CMake 4.5.1 on an Apple M1. Select a cache state to compare the times.</p>
-        <div class="stat-row speed-stats" data-reveal>
-          <figure class="big-stat"><svg class="i stat-icon" aria-hidden="true"><use href="#i-bolt"/></svg><div class="big-num">37 / 40</div><figcaption class="big-cap">Workloads faster than CMake</figcaption></figure>
-          <figure class="big-stat"><svg class="i stat-icon" aria-hidden="true"><use href="#i-target"/></svg><div class="big-num">2.21x</div><figcaption class="big-cap">Large C++ projects, warm cache</figcaption></figure>
-          <figure class="big-stat"><svg class="i stat-icon" aria-hidden="true"><use href="#i-skip"/></svg><div class="big-num">138.17x</div><figcaption class="big-cap">No-op repeat configure (500 targets)</figcaption></figure>
+        <div class="band-head-row" data-reveal>
+          <h2 class="band-title" id="speed-title">Configure time</h2>
+          <a class="docs-link" href="./benchmarks.html">v0.4.0 benchmarks <span aria-hidden="true">↗</span></a>
         </div>
         <figure class="race window" id="race-widget" data-animate data-reveal data-test="race-widget" aria-label="Configure comparison between CMake 4.5.1 and wefti on the same project." style="margin-top: 20px;">
           <div class="window-bar">
@@ -631,294 +575,277 @@
           <p class="race-foot" id="race-caption" data-test="race-caption">Synthetic project, fresh build tree, warm probe cache.</p>
         </figure>
         <div id="home-load-error" class="load-error" hidden></div>
-        <details class="expand-results"><summary>Compare individual workloads</summary>
-        <div class="card speed-panel" id="speed-panel" data-animate data-reveal data-test="speed-chart">
-          <div class="speed-intro">
-            <p>Across five large C++ projects, the geometric means were 1.31x cold, 2.21x with a warm probe cache, and 2.24x after a leaf edit.</p>
+        <details class="expand-results">
+          <summary>All workloads</summary>
+          <div class="stat-row speed-stats" data-reveal>
+            <figure class="big-stat"><svg class="i stat-icon" aria-hidden="true"><use href="#i-bolt"/></svg><div class="big-num">37 / 40</div><figcaption class="big-cap">Workloads faster than CMake</figcaption></figure>
+            <figure class="big-stat"><svg class="i stat-icon" aria-hidden="true"><use href="#i-target"/></svg><div class="big-num">2.21x</div><figcaption class="big-cap">Large C++ projects, warm cache</figcaption></figure>
+            <figure class="big-stat"><svg class="i stat-icon" aria-hidden="true"><use href="#i-skip"/></svg><div class="big-num">138.17x</div><figcaption class="big-cap">No-op repeat configure (500 targets)</figcaption></figure>
           </div>
-        </div>
-        <div class="card strip-card" id="speed-strip" data-reveal data-test="speed-strip" hidden></div>
+          <div class="card speed-panel" id="speed-panel" data-animate data-reveal data-test="speed-chart">
+            <div class="speed-intro">
+              <p>Across five large C++ projects, the geometric means were 1.31x cold, 2.21x with a warm probe cache, and 2.24x after a leaf edit.</p>
+            </div>
+          </div>
+          <div class="card strip-card" id="speed-strip" data-reveal data-test="speed-strip" hidden></div>
+          <div class="peers" id="peers" data-reveal data-test="home-peers">
+            <h3 class="peers-title"><svg class="i" aria-hidden="true"><use href="#i-lanes"/></svg>Against other build tools</h3>
+            <div class="peer-panel card" id="peer-panel">
+              <ul class="peer-roster" aria-label="Build tools in the peer benchmark">
+                <li class="is-me" style="--k:0"><span class="peer-mark">W</span><span class="peer-name">Wefti</span><code>CMakeLists.txt</code></li>
+                <li style="--k:1"><span class="peer-mark">C</span><span class="peer-name">CMake 4.5.1</span><code>CMakeLists.txt</code></li>
+                <li style="--k:2"><span class="peer-mark">Mu</span><span class="peer-name">Muon</span><code>meson.build</code></li>
+                <li style="--k:3"><span class="peer-mark">Me</span><span class="peer-name">Meson</span><code>meson.build</code></li>
+                <li style="--k:4"><span class="peer-mark">X</span><span class="peer-name">Xmake</span><code>xmake.lua</code></li>
+                <li style="--k:5"><span class="peer-mark">P</span><span class="peer-name">Premake5</span><code>premake5.lua</code></li>
+              </ul>
+              <p class="peer-note"><svg class="i" aria-hidden="true"><use href="#i-terminal"/></svg><code>python3 tools/measure/bench_alternatives.py</code></p>
+            </div>
+          </div>
+          <p class="band-note">CMake time divided by Wefti time ranged from 0.97x to 138.17x across 40 workloads.</p>
         </details>
-        <div class="peers" id="peers" data-reveal data-test="home-peers">
-          <h3 class="peers-title"><svg class="i" aria-hidden="true"><use href="#i-lanes"/></svg>Against other build tools</h3>
-          <div class="peer-panel card" id="peer-panel">
-            <ul class="peer-roster" aria-label="Build tools in the peer benchmark">
-              <li class="is-me" style="--k:0"><span class="peer-mark">W</span><span class="peer-name">Wefti</span><code>CMakeLists.txt</code></li>
-              <li style="--k:1"><span class="peer-mark">C</span><span class="peer-name">CMake 4.5.1</span><code>CMakeLists.txt</code></li>
-              <li style="--k:2"><span class="peer-mark">Mu</span><span class="peer-name">Muon</span><code>meson.build</code></li>
-              <li style="--k:3"><span class="peer-mark">Me</span><span class="peer-name">Meson</span><code>meson.build</code></li>
-              <li style="--k:4"><span class="peer-mark">X</span><span class="peer-name">Xmake</span><code>xmake.lua</code></li>
-              <li style="--k:5"><span class="peer-mark">P</span><span class="peer-name">Premake5</span><code>premake5.lua</code></li>
-            </ul>
-            <p class="peer-note"><svg class="i" aria-hidden="true"><use href="#i-terminal"/></svg><code>python3 tools/measure/bench_alternatives.py</code></p>
-          </div>
-        </div>
-        <p class="band-note">The time ratios ranged from 0.97x to 138.17x across the 40 matched workloads. Wefti had a lower median than CMake in all six peer configure phases. The peer benchmark used cold, warm, and leaf edit runs at 100 and 500 targets.</p>
-        <div class="band-cta" data-reveal>
-          <a class="btn btn-soft" href="./benchmarks.html">
-            <span>See all 40 workloads</span>
-            <svg class="i" aria-hidden="true"><use href="#i-arrow-right"/></svg>
-          </a>
-        </div>
       </div>
     </section>
 
     <section class="band" id="checked" aria-labelledby="checked-title">
       <div class="container">
-        <p class="ordinal" data-reveal><span>05</span>Compatibility  ·  v0.4.0</p>
-        <h2 class="band-title" id="checked-title">Compatibility with CMake 4.5.1</h2>
-        <p class="band-lead">In the v0.4.0 blind evaluation, Wefti matched CMake configure output on 72 / 77 eligible repositories (93.51%). See the <a href="./dashboard.html#holdout-scope">holdout scope</a>. Test your project in a separate build directory with <code>wefti verify</code> before switching.</p>
-        <div class="card verify" data-reveal style="margin-top: 20px;">
-          <div class="verify-os">
-            <div class="big-stat"><div class="big-num">27,953 / 27,953</div><div class="big-cap">Tests/RunCMake cases pass, 100.00%</div></div>
-            <div class="os-strips" id="waffle-panel" data-animate data-test="runcmake-waffles">
-              <figure class="os-strip" data-status="pass" aria-label="macOS arm64. 9,706 of 9,706 Tests/RunCMake cases pass across 371 of 371 suites." data-test="os-strip-macos-arm64"><div class="os-head"><span class="os-name">macOS<span class="os-arch">arm64</span></span><span class="os-val"><span data-value>100.00% · 9,706 / 9,706 cases</span><span class="st st-pass" data-status="pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">pass</span></span></span></div><div class="bar-track" aria-hidden="true"><div class="bar-fill is-pass" style="--v:1"></div></div></figure>
-              <figure class="os-strip" data-status="pass" aria-label="Linux x86_64. 9,373 of 9,373 Tests/RunCMake cases pass across 362 of 362 suites." data-test="os-strip-linux-x86_64"><div class="os-head"><span class="os-name">Linux<span class="os-arch">x86_64</span></span><span class="os-val"><span data-value>100.00% · 9,373 / 9,373 cases</span><span class="st st-pass" data-status="pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">pass</span></span></span></div><div class="bar-track" aria-hidden="true"><div class="bar-fill is-pass" style="--v:1"></div></div></figure>
-              <figure class="os-strip" data-status="pass" aria-label="Windows x86_64. 8,874 of 8,874 Tests/RunCMake cases pass across 366 of 366 suites." data-test="os-strip-windows-x86_64"><div class="os-head"><span class="os-name">Windows<span class="os-arch">x86_64</span></span><span class="os-val"><span data-value>100.00% · 8,874 / 8,874 cases</span><span class="st st-pass" data-status="pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">pass</span></span></span></div><div class="bar-track" aria-hidden="true"><div class="bar-fill is-pass" style="--v:1"></div></div></figure>
-            </div>
-          </div>
-          <div class="tiles" id="gauge-grid" data-test="soundness-gauges">
-              <figure class="tile" data-status="pass" aria-label="Seeded fuzz inputs. 14,000,000. 0 panics." data-test="gauge-fuzz"><div class="tile-num" data-value>14,000,000</div><figcaption class="tile-label">Seeded fuzz inputs</figcaption><div class="tile-foot"><span class="st st-pass" data-status="pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">pass</span></span><span>0 panics</span></div></figure>
-              <figure class="tile" data-status="pass" aria-label="WASI smoke. 6 of 6." data-test="gauge-wasi"><div class="tile-num" data-value>6<span class="tile-total"> / 6</span></div><figcaption class="tile-label">WASI smoke</figcaption><div class="tile-foot"><span class="st st-pass" data-status="pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">pass</span></span><span></span></div></figure>
-              <figure class="tile" data-status="pass" aria-label="Core conformance. 62 of 62. at 100%." data-test="gauge-core"><div class="tile-num" data-value>62<span class="tile-total"> / 62</span></div><figcaption class="tile-label">Core conformance</figcaption><div class="tile-foot"><span class="st st-pass" data-status="pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">pass</span></span><span>at 100%</span></div></figure>
-              <figure class="tile" data-status="fail" aria-label="Sealed holdout. 72 of 77. L1 strict parity." data-test="gauge-holdout"><div class="tile-num" data-value>72<span class="tile-total"> / 77</span></div><figcaption class="tile-label">Sealed holdout</figcaption><div class="tile-foot"><span class="st st-fail" data-status="fail"><svg class="i" aria-hidden="true"><use href="#i-cross"/></svg><span class="visually-hidden">fail</span></span><span>L1 strict parity</span></div></figure>
-          </div>
-        </div>
-        <div class="matrix-row" data-reveal>
-          <figure class="card matrix-card" data-test="home-vcpkg">
-            <div class="matrix-head"><svg class="i stat-icon" aria-hidden="true"><use href="#i-grid"/></svg><div><div class="big-num">1,518 / 1,518</div><figcaption class="big-cap">vcpkg ports match in 64 shards <span class="corpus-tag">dev corpus</span></figcaption></div></div>
-            <div class="hm-mini" id="vcpkg-heat" data-animate aria-hidden="true"><span class="hm-dot" style="--d:0"></span><span class="hm-dot" style="--d:1"></span><span class="hm-dot" style="--d:2"></span><span class="hm-dot" style="--d:3"></span><span class="hm-dot" style="--d:4"></span><span class="hm-dot" style="--d:5"></span><span class="hm-dot" style="--d:6"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:1"></span><span class="hm-dot" style="--d:2"></span><span class="hm-dot" style="--d:3"></span><span class="hm-dot" style="--d:4"></span><span class="hm-dot" style="--d:5"></span><span class="hm-dot" style="--d:6"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:8"></span><span class="hm-dot" style="--d:2"></span><span class="hm-dot" style="--d:3"></span><span class="hm-dot" style="--d:4"></span><span class="hm-dot" style="--d:5"></span><span class="hm-dot" style="--d:6"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:8"></span><span class="hm-dot" style="--d:9"></span><span class="hm-dot" style="--d:3"></span><span class="hm-dot" style="--d:4"></span><span class="hm-dot" style="--d:5"></span><span class="hm-dot" style="--d:6"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:8"></span><span class="hm-dot" style="--d:9"></span><span class="hm-dot" style="--d:10"></span><span class="hm-dot" style="--d:4"></span><span class="hm-dot" style="--d:5"></span><span class="hm-dot" style="--d:6"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:8"></span><span class="hm-dot" style="--d:9"></span><span class="hm-dot" style="--d:10"></span><span class="hm-dot" style="--d:11"></span><span class="hm-dot" style="--d:5"></span><span class="hm-dot" style="--d:6"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:8"></span><span class="hm-dot" style="--d:9"></span><span class="hm-dot" style="--d:10"></span><span class="hm-dot" style="--d:11"></span><span class="hm-dot" style="--d:12"></span><span class="hm-dot" style="--d:6"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:8"></span><span class="hm-dot" style="--d:9"></span><span class="hm-dot" style="--d:10"></span><span class="hm-dot" style="--d:11"></span><span class="hm-dot" style="--d:12"></span><span class="hm-dot" style="--d:13"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:8"></span><span class="hm-dot" style="--d:9"></span><span class="hm-dot" style="--d:10"></span><span class="hm-dot" style="--d:11"></span><span class="hm-dot" style="--d:12"></span><span class="hm-dot" style="--d:13"></span><span class="hm-dot" style="--d:14"></span></div>
-          </figure>
-          <figure class="card matrix-card" data-test="home-giants-l2">
-            <div class="matrix-head"><svg class="i stat-icon" aria-hidden="true"><use href="#i-target"/></svg><div><div class="big-num">10 / 10</div><figcaption class="big-cap">Large C++ projects match <span class="corpus-tag">dev corpus</span></figcaption></div></div>
-            <ul class="giant-names" id="giant-names" aria-label="Large projects checked"><li>LLVM</li><li>Qt Base</li><li>OpenCV</li><li>DuckDB</li><li>VTK</li><li>PyTorch</li><li>Boost</li><li>Blender</li><li>rclcpp</li><li>KCoreAddons</li></ul>
-          </figure>
+        <div class="band-head-row" data-reveal>
+          <h2 class="band-title" id="checked-title">Compatibility</h2>
+          <a class="docs-link" href="./dashboard.html" data-test="full-report-link">Full report <span aria-hidden="true">↗</span></a>
         </div>
         <div class="guide-table-wrap" tabindex="0" role="region" aria-label="Wefti v0.4.0 results against CMake 4.5.1">
           <table class="guide-table" id="release-summary">
             <caption>Wefti v0.4.0 results against CMake 4.5.1</caption>
             <thead><tr><th scope="col">Measure</th><th scope="col">Result</th><th scope="col">Scope</th></tr></thead>
             <tbody>
-              <tr><th scope="row">RunCMake cases</th><td>27,953 / 27,953</td><td>100.00% across 1,099 / 1,099 suites on macOS, Linux, and Windows</td></tr>
-              <tr><th scope="row">Strict configure comparison</th><td>72 / 77</td><td>Eligible repositories from a sealed set of 240</td></tr>
-              <tr><th scope="row">Cold configure</th><td>1.31x</td><td>Geometric mean across five large C++ projects on Apple M1</td></tr>
-              <tr><th scope="row">Configure with warm probe cache</th><td>2.21x</td><td>Same five projects and hardware</td></tr>
+              <tr><th scope="row">RunCMake</th><td>27,953 / 27,953</td><td>macOS, Linux, Windows</td></tr>
+              <tr><th scope="row">Blind test</th><td>72 / 77</td><td><a href="./dashboard.html#holdout-scope">Eligible projects</a></td></tr>
             </tbody>
           </table>
         </div>
-        <p class="band-note">Use the <a href="./cmake-replacement.html">CMake replacement guide</a> to evaluate your workflow. If you need Cargo or CMake to build another language, read the <a href="./rust-cmake.html">Rust and CMake guide</a>.</p>
-        <div class="band-cta" data-reveal>
-          <a class="btn btn-soft" href="./dashboard.html" data-test="full-report-link">
-            <span>Full compatibility report</span>
-            <svg class="i" aria-hidden="true"><use href="#i-arrow-right"/></svg>
-          </a>
-        </div>
-      </div>
-    </section>
-
-    <section class="band" id="compare">
-      <div class="container">
-        <p class="ordinal" data-reveal><span>06</span>Reference</p>
-        <div class="band-head-row" data-reveal>
-          <h2 class="band-title">Command support</h2>
+        <details class="expand-results">
+          <summary>Test data</summary>
+          <div class="card verify" data-reveal style="margin-top: 20px;">
+            <div class="verify-os">
+              <div class="big-stat"><div class="big-num">27,953 / 27,953</div><div class="big-cap">Tests/RunCMake cases pass, 100.00%</div></div>
+              <div class="os-strips" id="waffle-panel" data-animate data-test="runcmake-waffles">
+                <figure class="os-strip" data-status="pass" aria-label="macOS arm64. 9,706 of 9,706 Tests/RunCMake cases pass across 371 of 371 suites." data-test="os-strip-macos-arm64"><div class="os-head"><span class="os-name">macOS<span class="os-arch">arm64</span></span><span class="os-val"><span data-value>100.00% · 9,706 / 9,706 cases</span><span class="st st-pass" data-status="pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">pass</span></span></span></div><div class="bar-track" aria-hidden="true"><div class="bar-fill is-pass" style="--v:1"></div></div></figure>
+                <figure class="os-strip" data-status="pass" aria-label="Linux x86_64. 9,373 of 9,373 Tests/RunCMake cases pass across 362 of 362 suites." data-test="os-strip-linux-x86_64"><div class="os-head"><span class="os-name">Linux<span class="os-arch">x86_64</span></span><span class="os-val"><span data-value>100.00% · 9,373 / 9,373 cases</span><span class="st st-pass" data-status="pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">pass</span></span></span></div><div class="bar-track" aria-hidden="true"><div class="bar-fill is-pass" style="--v:1"></div></div></figure>
+                <figure class="os-strip" data-status="pass" aria-label="Windows x86_64. 8,874 of 8,874 Tests/RunCMake cases pass across 366 of 366 suites." data-test="os-strip-windows-x86_64"><div class="os-head"><span class="os-name">Windows<span class="os-arch">x86_64</span></span><span class="os-val"><span data-value>100.00% · 8,874 / 8,874 cases</span><span class="st st-pass" data-status="pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">pass</span></span></span></div><div class="bar-track" aria-hidden="true"><div class="bar-fill is-pass" style="--v:1"></div></div></figure>
+              </div>
+            </div>
+            <div class="tiles" id="gauge-grid" data-test="soundness-gauges">
+                <figure class="tile" data-status="pass" aria-label="Seeded fuzz inputs. 14,000,000. 0 panics." data-test="gauge-fuzz"><div class="tile-num" data-value>14,000,000</div><figcaption class="tile-label">Seeded fuzz inputs</figcaption><div class="tile-foot"><span class="st st-pass" data-status="pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">pass</span></span><span>0 panics</span></div></figure>
+                <figure class="tile" data-status="pass" aria-label="WASI smoke. 6 of 6." data-test="gauge-wasi"><div class="tile-num" data-value>6<span class="tile-total"> / 6</span></div><figcaption class="tile-label">WASI smoke</figcaption><div class="tile-foot"><span class="st st-pass" data-status="pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">pass</span></span><span></span></div></figure>
+                <figure class="tile" data-status="pass" aria-label="Core conformance. 62 of 62. at 100%." data-test="gauge-core"><div class="tile-num" data-value>62<span class="tile-total"> / 62</span></div><figcaption class="tile-label">Core conformance</figcaption><div class="tile-foot"><span class="st st-pass" data-status="pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">pass</span></span><span>at 100%</span></div></figure>
+                <figure class="tile" data-status="fail" aria-label="Sealed holdout. 72 of 77. L1 strict parity." data-test="gauge-holdout"><div class="tile-num" data-value>72<span class="tile-total"> / 77</span></div><figcaption class="tile-label">Sealed holdout</figcaption><div class="tile-foot"><span class="st st-fail" data-status="fail"><svg class="i" aria-hidden="true"><use href="#i-cross"/></svg><span class="visually-hidden">fail</span></span><span>L1 strict parity</span></div></figure>
+            </div>
+          </div>
+          <div class="matrix-row" data-reveal>
+            <figure class="card matrix-card" data-test="home-vcpkg">
+              <div class="matrix-head"><svg class="i stat-icon" aria-hidden="true"><use href="#i-grid"/></svg><div><div class="big-num">1,518 / 1,518</div><figcaption class="big-cap">vcpkg ports match in 64 shards <span class="corpus-tag">dev corpus</span></figcaption></div></div>
+              <div class="hm-mini" id="vcpkg-heat" data-animate aria-hidden="true"><span class="hm-dot" style="--d:0"></span><span class="hm-dot" style="--d:1"></span><span class="hm-dot" style="--d:2"></span><span class="hm-dot" style="--d:3"></span><span class="hm-dot" style="--d:4"></span><span class="hm-dot" style="--d:5"></span><span class="hm-dot" style="--d:6"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:1"></span><span class="hm-dot" style="--d:2"></span><span class="hm-dot" style="--d:3"></span><span class="hm-dot" style="--d:4"></span><span class="hm-dot" style="--d:5"></span><span class="hm-dot" style="--d:6"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:8"></span><span class="hm-dot" style="--d:2"></span><span class="hm-dot" style="--d:3"></span><span class="hm-dot" style="--d:4"></span><span class="hm-dot" style="--d:5"></span><span class="hm-dot" style="--d:6"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:8"></span><span class="hm-dot" style="--d:9"></span><span class="hm-dot" style="--d:3"></span><span class="hm-dot" style="--d:4"></span><span class="hm-dot" style="--d:5"></span><span class="hm-dot" style="--d:6"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:8"></span><span class="hm-dot" style="--d:9"></span><span class="hm-dot" style="--d:10"></span><span class="hm-dot" style="--d:4"></span><span class="hm-dot" style="--d:5"></span><span class="hm-dot" style="--d:6"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:8"></span><span class="hm-dot" style="--d:9"></span><span class="hm-dot" style="--d:10"></span><span class="hm-dot" style="--d:11"></span><span class="hm-dot" style="--d:5"></span><span class="hm-dot" style="--d:6"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:8"></span><span class="hm-dot" style="--d:9"></span><span class="hm-dot" style="--d:10"></span><span class="hm-dot" style="--d:11"></span><span class="hm-dot" style="--d:12"></span><span class="hm-dot" style="--d:6"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:8"></span><span class="hm-dot" style="--d:9"></span><span class="hm-dot" style="--d:10"></span><span class="hm-dot" style="--d:11"></span><span class="hm-dot" style="--d:12"></span><span class="hm-dot" style="--d:13"></span><span class="hm-dot" style="--d:7"></span><span class="hm-dot" style="--d:8"></span><span class="hm-dot" style="--d:9"></span><span class="hm-dot" style="--d:10"></span><span class="hm-dot" style="--d:11"></span><span class="hm-dot" style="--d:12"></span><span class="hm-dot" style="--d:13"></span><span class="hm-dot" style="--d:14"></span></div>
+            </figure>
+            <figure class="card matrix-card" data-test="home-giants-l2">
+              <div class="matrix-head"><svg class="i stat-icon" aria-hidden="true"><use href="#i-target"/></svg><div><div class="big-num">10 / 10</div><figcaption class="big-cap">Large C++ projects match <span class="corpus-tag">dev corpus</span></figcaption></div></div>
+              <ul class="giant-names" id="giant-names" aria-label="Large projects checked"><li>LLVM</li><li>Qt Base</li><li>OpenCV</li><li>DuckDB</li><li>VTK</li><li>PyTorch</li><li>Boost</li><li>Blender</li><li>rclcpp</li><li>KCoreAddons</li></ul>
+            </figure>
+          </div>
+        </details>
+        <details class="expand-results" id="compare">
+          <summary>Commands and platforms</summary>
           <div class="seg" role="group" aria-label="Filter comparison rows" id="cmp-filter" data-test="cmp-filter">
-            <button type="button" aria-pressed="true" data-cmp-group="highlights">Highlights</button>
-            <button type="button" aria-pressed="false" data-cmp-group="all">All</button>
-            <button type="button" aria-pressed="false" data-cmp-group="wefti-only">wefti only</button>
-            <button type="button" aria-pressed="false" data-cmp-group="not-in-wefti">Not in wefti</button>
-          </div>
-        </div>
-        <div class="card table-card" id="cmp-panel" data-filter="highlights" data-stagger-rows data-test="cmp-table">
-          <table class="cmp-table">
-            <caption>Wefti and CMake 4.5.1 features</caption>
-            <thead>
-              <tr>
-                <th scope="col">Feature</th>
-                <th scope="col" class="cmp-col">wefti</th>
-                <th scope="col" class="cmp-col">CMake 4.5.1</th>
-              </tr>
-            </thead>
-            <tbody id="cmp-body">
-              <tr data-group="same" data-hl>
-                <td><code>cmake</code>, <code>ctest</code>, and <code>cpack</code></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-              </tr>
-              <tr data-group="same">
-                <td><code>cmake -P</code> and <code>cmake -E</code></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-              </tr>
-              <tr data-group="same">
-                <td>Presets v13 and File API v2.12</td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-              </tr>
-              <tr data-group="same">
-                <td>Policies <code data-policy-range>CMP0066-CMP0226</code></td>
-                <td class="cmp-cell st-pass" data-cmp-gate="policies"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-              </tr>
-              <tr data-group="same">
-                <td><code>--sarif-output</code></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-              </tr>
-              <tr data-group="same">
-                <td>CPack archives and installers</td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-              </tr>
-              <tr data-group="same" data-hl>
-                <td>Ninja, Makefiles, Xcode, and Visual Studio</td>
-                <td class="cmp-cell st-pass" data-cmp-gate="generators"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-              </tr>
-              <tr data-group="same">
-                <td><code>ccmake</code> and <code>--debugger</code></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-              </tr>
-              <tr data-group="different">
-                <td>Written in</td>
-                <td class="cmp-cell">Safe Rust</td>
-                <td class="cmp-cell muted">C++</td>
-              </tr>
-              <tr data-group="different">
-                <td>Archive owner</td>
-                <td class="cmp-cell">uid 0, gid 0</td>
-                <td class="cmp-cell muted">host owner</td>
-              </tr>
-              <tr data-group="different">
-                <td>CUDA, HIP, and Swift</td>
-                <td class="cmp-cell"><span class="cmp-cell-diff st-partial"><svg class="i" aria-hidden="true"><use href="#i-differs"/></svg><span class="visually-hidden">differs</span><span>untested in CI</span></span></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-              </tr>
-              <tr data-group="wefti-only" data-hl>
-                <td>Shared probe cache</td>
-                <td class="cmp-cell">across projects</td>
-                <td class="cmp-cell muted">per build tree</td>
-              </tr>
-              <tr data-group="wefti-only" data-hl>
-                <td>Incremental configure</td>
-                <td class="cmp-cell">replays unchanged dirs</td>
-                <td class="cmp-cell muted">full reconfigure</td>
-              </tr>
-              <tr data-group="wefti-only" data-hl>
-                <td>Explain flags, deps, and rebuilds</td>
-                <td class="cmp-cell"><code>explain --why-rebuilt</code></td>
-                <td class="cmp-cell muted">trace output</td>
-              </tr>
-              <tr data-group="wefti-only" data-hl>
-                <td>Watch mode on presets and sources</td>
-                <td class="cmp-cell"><code>wefti watch</code></td>
-                <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
-              </tr>
-              <tr data-group="wefti-only">
-                <td>Compare and verify builds</td>
-                <td class="cmp-cell"><code>diff-config</code>, <code>verify</code></td>
-                <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
-              </tr>
-              <tr data-group="wefti-only" data-hl>
-                <td>Formatter and linter</td>
-                <td class="cmp-cell"><code>fmt</code>, <code>lint --fix</code></td>
-                <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
-              </tr>
-              <tr data-group="wefti-only">
-                <td>Unused deps and target graph</td>
-                <td class="cmp-cell"><code>unused</code>, <code>graph</code></td>
-                <td class="cmp-cell muted"><code>--graphviz</code></td>
-              </tr>
-              <tr data-group="wefti-only">
-                <td>Drift checks, PATH shims, and updates</td>
-                <td class="cmp-cell"><code>doctor</code>, <code>shim</code>, <code>self-update</code></td>
-                <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
-              </tr>
-              <tr data-group="wefti-only" data-hl>
-                <td>Single binary with embedded CMake data</td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-                <td class="cmp-cell muted">bundle directory</td>
-              </tr>
-              <tr data-group="wefti-only">
-                <td><code>--hermetic</code> and <code>--fetch-lock</code></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-                <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
-              </tr>
-              <tr data-group="wefti-only" data-hl>
-                <td>Language server and WebAssembly</td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-                <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
-              </tr>
-              <tr data-group="not-in-wefti" data-hl>
-                <td><code>cmake-gui</code></td>
-                <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-              </tr>
-              <tr data-group="not-in-wefti">
-                <td>Extra IDE generators</td>
-                <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-              </tr>
-              <tr data-group="not-in-wefti">
-                <td>MinGW and MSYS Makefiles</td>
-                <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-              </tr>
-              <tr data-group="not-in-wefti">
-                <td>Visual Studio 2015 to 2019</td>
-                <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
-                <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
-              </tr>
-            </tbody>
-          </table>
-        </div>
-        <p class="band-note"><code>wefti build</code> uses a built-in Ninja 1.13.2 executor written in safe Rust. Opt-in commands include <code>wefti new</code> and <code>wefti init</code> for project setup. <code>wefti env</code> prints or applies toolchain variables. <code>wefti modernize</code> previews CMake rewrites.</p>
-        <p class="band-note"><code>wefti add</code> and <code>wefti remove</code> manage dependencies in <code>wefti.lock</code>. Run tests with <code>wefti test</code>. Use <code>wefti sbom</code> to list dependencies and <code>wefti audit</code> to check them.</p>
-        <p class="band-note">Check the remote probe and configure cache with <code>wefti cache remote</code>. Restore or upload entries with <code>wefti cache pull</code> or <code>wefti cache push</code>. The <code>actions/setup-wefti</code> action uses Node.js 24 and enables GitHub Actions Cache v2. See the <a href="./cmake-ci-cache.html">CI cache guide</a>.</p>
-        <p class="band-note"><code>wefti-lsp</code> v3 shows evaluated inlay hints and opens dependency definitions with Go to Definition. Code lenses show actions above target and package declarations. See the <a href="./cmake-lsp.html">language server guide</a>.</p>
-        <div class="card footprint-card" id="home-footprint" data-reveal data-test="home-footprint" hidden></div>
-        <div class="gl-grid" id="generators" data-reveal-stagger style="margin-top: 24px;">
-          <div class="card gl-card" data-test="generators-table">
-            <h3 class="card-title">Generators</h3>
-            <table class="spec-table" aria-label="Supported generators">
-              <tbody>
-                <tr><th scope="row">Ninja</th><td>macOS, Linux, Windows</td></tr>
-                <tr><th scope="row">Ninja Multi-Config</th><td>macOS, Linux, Windows</td></tr>
-                <tr><th scope="row">Unix Makefiles</th><td>macOS, Linux</td></tr>
-                <tr><th scope="row">NMake Makefiles</th><td>Windows</td></tr>
-                <tr><th scope="row">Xcode</th><td>macOS</td></tr>
-                <tr><th scope="row">Visual Studio 17 and 18</th><td>Windows (2022 and 2026)</td></tr>
+              <button type="button" aria-pressed="true" data-cmp-group="highlights">Highlights</button>
+              <button type="button" aria-pressed="false" data-cmp-group="all">All</button>
+              <button type="button" aria-pressed="false" data-cmp-group="wefti-only">wefti only</button>
+              <button type="button" aria-pressed="false" data-cmp-group="not-in-wefti">Not in wefti</button>
+            </div>
+          <div class="card table-card" id="cmp-panel" data-filter="highlights" data-stagger-rows data-test="cmp-table">
+            <table class="cmp-table">
+              <caption>Wefti and CMake 4.5.1 features</caption>
+              <thead>
+                <tr>
+                  <th scope="col">Feature</th>
+                  <th scope="col" class="cmp-col">wefti</th>
+                  <th scope="col" class="cmp-col">CMake 4.5.1</th>
+                </tr>
+              </thead>
+              <tbody id="cmp-body">
+                <tr data-group="same" data-hl>
+                  <td><code>cmake</code>, <code>ctest</code>, and <code>cpack</code></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                </tr>
+                <tr data-group="same">
+                  <td><code>cmake -P</code> and <code>cmake -E</code></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                </tr>
+                <tr data-group="same">
+                  <td>Presets v13 and File API v2.12</td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                </tr>
+                <tr data-group="same">
+                  <td>Policies <code data-policy-range>CMP0066-CMP0226</code></td>
+                  <td class="cmp-cell st-pass" data-cmp-gate="policies"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                </tr>
+                <tr data-group="same">
+                  <td><code>--sarif-output</code></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                </tr>
+                <tr data-group="same">
+                  <td>CPack archives and installers</td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                </tr>
+                <tr data-group="same" data-hl>
+                  <td>Ninja, Makefiles, Xcode, and Visual Studio</td>
+                  <td class="cmp-cell st-pass" data-cmp-gate="generators"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                </tr>
+                <tr data-group="same">
+                  <td><code>ccmake</code> and <code>--debugger</code></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                </tr>
+                <tr data-group="different">
+                  <td>Written in</td>
+                  <td class="cmp-cell">Safe Rust</td>
+                  <td class="cmp-cell muted">C++</td>
+                </tr>
+                <tr data-group="different">
+                  <td>Archive owner</td>
+                  <td class="cmp-cell">uid 0, gid 0</td>
+                  <td class="cmp-cell muted">host owner</td>
+                </tr>
+                <tr data-group="different">
+                  <td>CUDA, HIP, and Swift</td>
+                  <td class="cmp-cell"><span class="cmp-cell-diff st-partial"><svg class="i" aria-hidden="true"><use href="#i-differs"/></svg><span class="visually-hidden">differs</span><span>untested in CI</span></span></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                </tr>
+                <tr data-group="wefti-only" data-hl>
+                  <td>Shared probe cache</td>
+                  <td class="cmp-cell">across projects</td>
+                  <td class="cmp-cell muted">per build tree</td>
+                </tr>
+                <tr data-group="wefti-only" data-hl>
+                  <td>Incremental configure</td>
+                  <td class="cmp-cell">replays unchanged dirs</td>
+                  <td class="cmp-cell muted">full reconfigure</td>
+                </tr>
+                <tr data-group="wefti-only" data-hl>
+                  <td>Explain flags, deps, and rebuilds</td>
+                  <td class="cmp-cell"><code>explain --why-rebuilt</code></td>
+                  <td class="cmp-cell muted">trace output</td>
+                </tr>
+                <tr data-group="wefti-only" data-hl>
+                  <td>Watch mode on presets and sources</td>
+                  <td class="cmp-cell"><code>wefti watch</code></td>
+                  <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
+                </tr>
+                <tr data-group="wefti-only">
+                  <td>Compare and verify builds</td>
+                  <td class="cmp-cell"><code>diff-config</code>, <code>verify</code></td>
+                  <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
+                </tr>
+                <tr data-group="wefti-only" data-hl>
+                  <td>Formatter and linter</td>
+                  <td class="cmp-cell"><code>fmt</code>, <code>lint --fix</code></td>
+                  <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
+                </tr>
+                <tr data-group="wefti-only">
+                  <td>Unused deps and target graph</td>
+                  <td class="cmp-cell"><code>unused</code>, <code>graph</code></td>
+                  <td class="cmp-cell muted"><code>--graphviz</code></td>
+                </tr>
+                <tr data-group="wefti-only">
+                  <td>Drift checks, PATH shims, and updates</td>
+                  <td class="cmp-cell"><code>doctor</code>, <code>shim</code>, <code>self-update</code></td>
+                  <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
+                </tr>
+                <tr data-group="wefti-only" data-hl>
+                  <td>Single binary with embedded CMake data</td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                  <td class="cmp-cell muted">bundle directory</td>
+                </tr>
+                <tr data-group="wefti-only">
+                  <td><code>--hermetic</code> and <code>--fetch-lock</code></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                  <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
+                </tr>
+                <tr data-group="wefti-only" data-hl>
+                  <td>Language server and WebAssembly</td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                  <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
+                </tr>
+                <tr data-group="not-in-wefti" data-hl>
+                  <td><code>cmake-gui</code></td>
+                  <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                </tr>
+                <tr data-group="not-in-wefti">
+                  <td>Extra IDE generators</td>
+                  <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                </tr>
+                <tr data-group="not-in-wefti">
+                  <td>MinGW and MSYS Makefiles</td>
+                  <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                </tr>
+                <tr data-group="not-in-wefti">
+                  <td>Visual Studio 2015 to 2019</td>
+                  <td class="cmp-cell dim"><svg class="i" aria-hidden="true"><use href="#i-gap"/></svg><span class="visually-hidden">not available</span></td>
+                  <td class="cmp-cell st-pass"><svg class="i" aria-hidden="true"><use href="#i-check"/></svg><span class="visually-hidden">yes</span></td>
+                </tr>
               </tbody>
             </table>
           </div>
-          <div class="card gl-card" id="languages" data-test="lang-grid">
-            <h3 class="card-title">Languages and toolchains</h3>
-            <table class="spec-table" aria-label="Supported languages">
-              <tbody>
-                <tr><th scope="row">C and C++</th><td>C90 to C23, C++20 and C++23 named modules, <code>CXX_MODULES</code></td></tr>
-                <tr><th scope="row">Objective-C / C++</th><td>Apple frameworks, bundles, Mach-O RPATH</td></tr>
-                <tr><th scope="row">Fortran</th><td>Module scanning and compile ordering</td></tr>
-                <tr><th scope="row">CUDA and HIP</th><td>NVCC, Clang, ROCm, separable compilation, device linking</td></tr>
-                <tr><th scope="row">Swift</th><td>CMP0157 split compilation, Ninja and Xcode lowering</td></tr>
-                <tr><th scope="row">ASM, RC, Qt</th><td>MASM, NASM, Windows resources, AUTOMOC, AUTOUIC, AUTORCC</td></tr>
-              </tbody>
-            </table>
+          <div class="card footprint-card" id="home-footprint" data-reveal data-test="home-footprint" hidden></div>
+          <div class="gl-grid" id="generators" data-reveal-stagger style="margin-top: 24px;">
+            <div class="card gl-card" data-test="generators-table">
+              <h3 class="card-title">Generators</h3>
+              <table class="spec-table" aria-label="Supported generators">
+                <tbody>
+                  <tr><th scope="row">Ninja</th><td>macOS, Linux, Windows</td></tr>
+                  <tr><th scope="row">Ninja Multi-Config</th><td>macOS, Linux, Windows</td></tr>
+                  <tr><th scope="row">Unix Makefiles</th><td>macOS, Linux</td></tr>
+                  <tr><th scope="row">NMake Makefiles</th><td>Windows</td></tr>
+                  <tr><th scope="row">Xcode</th><td>macOS</td></tr>
+                  <tr><th scope="row">Visual Studio 17 and 18</th><td>Windows (2022 and 2026)</td></tr>
+                </tbody>
+              </table>
+            </div>
+            <div class="card gl-card" id="languages" data-test="lang-grid">
+              <h3 class="card-title">Languages and toolchains</h3>
+              <table class="spec-table" aria-label="Supported languages">
+                <tbody>
+                  <tr><th scope="row">C and C++</th><td>C90 to C23, C++20 and C++23 named modules, <code>CXX_MODULES</code></td></tr>
+                  <tr><th scope="row">Objective-C / C++</th><td>Apple frameworks, bundles, Mach-O RPATH</td></tr>
+                  <tr><th scope="row">Fortran</th><td>Module scanning and compile ordering</td></tr>
+                  <tr><th scope="row">CUDA and HIP</th><td>NVCC, Clang, ROCm, separable compilation, device linking</td></tr>
+                  <tr><th scope="row">Swift</th><td>CMP0157 split compilation, Ninja and Xcode lowering</td></tr>
+                  <tr><th scope="row">ASM, RC, Qt</th><td>MASM, NASM, Windows resources, AUTOMOC, AUTOUIC, AUTORCC</td></tr>
+                </tbody>
+              </table>
+            </div>
           </div>
-        </div>
+        </details>
       </div>
     </section>
 
-    <section class="band" id="faq">
+    <section class="band" id="faq" aria-label="Questions">
       <div class="container">
-        <p class="ordinal" data-reveal><span>07</span>Help</p>
-        <h2 class="band-title" data-reveal>Common questions</h2>
         <div class="faq-list" data-test="faq-list" data-reveal-stagger>
           <details class="faq-item">
-            <summary>Can I swap Wefti in for CMake 4.5.1?</summary>
+            <summary>Can Wefti replace CMake?</summary>
             <div class="faq-answer"><div class="faq-inner"><p>Yes. One <code>wefti</code> binary runs as <code>cmake</code>, <code>ctest</code>, <code>cpack</code>, <code>ccmake</code>, or <code>wefti-lsp</code> and reads your existing <code>CMakeLists.txt</code> files, presets, and caches. In v0.4.0, 72 of 77 eligible holdout repositories matched CMake configure output exactly. Run <code>wefti verify</code> on your project before you switch.</p></div></div>
           </details>
           <details class="faq-item">
-            <summary>Which generators and languages does it support?</summary>
+            <summary>Which generators can I use?</summary>
             <div class="faq-answer"><div class="faq-inner"><p>Wefti generates Ninja, Ninja Multi-Config, Unix Makefiles, NMake Makefiles, Xcode, Visual Studio 17 2022, and Visual Studio 18 2026. It builds C, C++ with modules, Objective-C, Fortran, CUDA, HIP, Swift, and Qt projects, and it has no <code>cmake-gui</code>.</p></div></div>
           </details>
           <details class="faq-item">
@@ -926,27 +853,29 @@
             <div class="faq-answer"><div class="faq-inner"><p>Wefti uses a SHA-256 digest of each compiler probe input to find results it can reuse across projects. Incremental configure replays the results for directories that did not change. Wefti v0.4.0 was faster in 37 of 40 matched workloads. The ratios ranged from 0.97x to 138.17x.</p></div></div>
           </details>
           <details class="faq-item">
-            <summary>How do I install it, and which tools come with it?</summary>
+            <summary>What does the installer include?</summary>
             <div class="faq-answer"><div class="faq-inner"><p>On Linux and macOS, run <code>curl -fsSL https://wefti.dev/install.sh | bash</code>. The <a href="./install.html">install guide</a> covers Windows, Homebrew, Scoop, WinGet, and Nix. You also get <code>wefti explain</code>, <code>fmt</code>, <code>lint --fix</code>, <code>graph</code>, <code>verify</code>, and the <code>wefti-lsp</code> language server.</p></div></div>
           </details>
           <details class="faq-item">
-            <summary>Is it safe Rust, and how is it licensed?</summary>
+            <summary>Which license applies?</summary>
             <div class="faq-answer"><div class="faq-inner"><p>Wefti is new Rust code with no copied or translated CMake C++ code. The only <code>unsafe</code> Rust is the audited Windows process interface in <code>wefti-winproc/src/ffi.rs</code>. Wefti uses MIT OR Apache-2.0, and the bundled CMake 4.5.1 modules keep BSD-3-Clause.</p></div></div>
           </details>
+        </div>
+        <div class="intro-links">
+          <a href="./cmake-replacement.html">Migration guide <span aria-hidden="true">↗</span></a>
+          <a href="./rust-cmake.html">Rust and CMake <span aria-hidden="true">↗</span></a>
         </div>
       </div>
     </section>
 
     <section class="band" id="verify-cta" aria-labelledby="verify-cta-title">
       <div class="container">
-        <p class="ordinal" data-reveal><span>08</span>Get started</p>
         <div class="verify-cta" data-reveal>
           <div>
             <h2 id="verify-cta-title">Check your project</h2>
-            <p>Compare the results of Wefti and CMake in a separate build directory before you change a script or preset.</p>
             <div class="verify-cta-actions">
-              <a class="btn btn-soft" href="./install.html">All install methods</a>
-              <a class="btn btn-quiet" href="https://github.com/wefti/wefti">Browse source on GitHub<svg class="i" aria-hidden="true"><use href="#i-external"/></svg></a>
+              <a class="btn btn-soft" href="./install.html">Install</a>
+              <a class="btn btn-quiet" href="https://github.com/wefti/wefti">GitHub<svg class="i" aria-hidden="true"><use href="#i-external"/></svg></a>
             </div>
           </div>
           <div class="verify-cta-term">

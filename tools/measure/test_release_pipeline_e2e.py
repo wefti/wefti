@@ -402,8 +402,8 @@ class ReleasePipelineTests(unittest.TestCase):
         site = self.work / "site"
         site.mkdir()
         write_json(site / "package.json", {"type": "module"})
-        for filename in ("app.js", "charts.js", "dashboard.js", "index.js", "motion.js", "pipeline.js"):
-            shutil.copyfile(ROOT / "site" / filename, site / filename)
+        for module in (ROOT / "site").glob("*.js"):
+            shutil.copyfile(module, site / module.name)
 
         program = r"""
 import assert from "node:assert/strict";
@@ -426,6 +426,7 @@ const elements = new Map(
     .map(id => [id, { classList: { remove() {}, add() {}, toggle() {} }, querySelector: () => null, querySelectorAll: () => [] }])
 );
 globalThis.document = {
+  addEventListener() {},
   documentElement: { dataset: {} },
   getElementById: id => elements.get(id),
   querySelector: () => null,

@@ -104,7 +104,7 @@ export function initFinder(doc) {
   const dialog = doc.createElement("dialog");
   if (typeof dialog.showModal !== "function") return;
 
-  const entries = readEntries(doc);
+  let entries;
   dialog.id = "site-finder";
   dialog.className = "finder";
   dialog.setAttribute("aria-label", "Search pages");
@@ -162,7 +162,10 @@ export function initFinder(doc) {
 
   function open() {
     if (dialog.open) return;
-    if (doc.activeElement === doc.body) trigger.focus({ preventScroll: true });
+    if (doc.activeElement === doc.body || doc.getElementById("menu-toggle")?.getAttribute("aria-expanded") === "true") {
+      trigger.focus({ preventScroll: true });
+    }
+    entries = readEntries(doc);
     input.value = "";
     render();
     if (viewport) fitViewport();

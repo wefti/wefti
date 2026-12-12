@@ -76,3 +76,38 @@ test("Reduced motion changes the selection without intermediate frames", (t) => 
   assert.deepEqual(positions, [[8, -12]]);
   assert.equal(screen.active, false);
 });
+
+test("A hidden tab settles all pending springs in one frame", (t) => {
+  const screen = display(t);
+  const samples = [];
+  const layers = [0, 1, 2, 3].map((i) =>
+    spring([0], ([value]) => { samples[i] = value; }, 3.65 - i * .27, .57 + i * .035)
+  );
+  layers.forEach((layer, i) => layer.move([i + 10]));
+  screen.tick(16);
+  assert.ok(samples.every((value) => value > 0 && value < 10));
+  document.hidden = true;
+  screen.tick(16);
+  assert.deepEqual(samples, [10, 11, 12, 13]);
+  assert.equal(screen.active, false);
+});
+
+test("Repeated pulls of a divider settle after release", (t) => {
+  const screen = display(t);
+  let point;
+  const line = spring([500, 0], (coords) => { point = [...coords]; }, 3.9, .32);
+  for (let i = 0; i < 16; i++) {
+    line.move([i * 60, i - 8]);
+    screen.tick(16);
+  }
+  assert.ok(point[1] > 0);
+  line.move([900, 0]);
+  let reversed = false;
+  for (let i = 0; screen.active && i < 150; i++) {
+    screen.tick(16);
+    if (point[1] < 0) reversed = true;
+  }
+  assert.ok(reversed);
+  assert.deepEqual(point, [900, 0]);
+  assert.equal(screen.active, false);
+});

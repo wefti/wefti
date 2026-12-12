@@ -3,20 +3,22 @@
 @import url("./navigation.css");
 
 :root {
-  --bg: #090909;
-  --s1: #121212;
-  --s2: #1c1c1c;
-  --s3: #2b2b2b;
+  --orange: #ff601b;
+  --selected: #c84400;
+  --bg: #151516;
+  --s1: #1e1e20;
+  --s2: #262628;
+  --s3: #343438;
   --line: rgba(255, 255, 255, 0.09);
   --line-2: rgba(255, 255, 255, 0.2);
   --line-strong: rgba(255, 255, 255, 0.3);
-  --ink: #fafafa;
-  --ink-2: #b3b3b3;
-  --ink-3: #999999;
-  --accent: #ffbc56;
-  --accent-ink: #090909;
-  --accent-soft: rgba(229, 161, 69, 0.12);
-  --accent-glow: rgba(229, 161, 69, 0.16);
+  --ink: #faf9f7;
+  --ink-2: #d2d1cd;
+  --ink-3: #a3a29f;
+  --accent: #ff8246;
+  --accent-ink: #1b0e09;
+  --accent-soft: rgba(255, 105, 32, 0.12);
+  --accent-glow: rgba(255, 105, 32, 0.16);
   --glow-2: rgba(148, 163, 184, 0.05);
   --tone-r: #e5936b;
   --tone-g: #4cc38a;
@@ -25,12 +27,12 @@
   --ch-g: var(--tone-g);
   --ch-b: var(--tone-b);
   --pass: #4cc38a;
-  --partial: #ffbc56;
+  --partial: #ff9b56;
   --fail: #e86b66;
   --pass-soft: rgba(76, 195, 138, 0.12);
-  --partial-soft: rgba(229, 161, 69, 0.12);
+  --partial-soft: rgba(255, 105, 32, 0.12);
   --fail-soft: rgba(232, 107, 102, 0.12);
-  --focus: #ffbc56;
+  --focus: #ff884f;
   --hatch: rgba(255, 255, 255, 0.045);
   --weave-line: rgba(255, 255, 255, 0.036);
   --hm-0: #173326;
@@ -38,7 +40,7 @@
   --hm-2: #226643;
   --hm-3: #36a36b;
   --hm-4: #4cc38a;
-  --glass: rgba(9, 9, 9, 0.86);
+  --glass: rgba(21, 21, 22, 0.86);
   --shadow-1: 0 1px 0 rgba(255, 255, 255, 0.04) inset, 0 1px 2px rgba(0, 0, 0, 0.36);
   --shadow-2: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 12px 32px -20px rgba(0, 0, 0, 0.72);
   --shadow-pill: 0 1px 0 rgba(255, 255, 255, 0.05) inset, 0 1px 2px rgba(0, 0, 0, 0.42);
@@ -63,31 +65,31 @@
 }
 
 :root[data-theme="light"] {
-  --bg: #fafaf9;
+  --bg: #faf9f6;
   --s1: #ffffff;
-  --s2: #efefee;
-  --s3: #e2e2df;
+  --s2: #f0efec;
+  --s3: #e5e3df;
   --line: rgba(17, 19, 24, 0.1);
   --line-2: rgba(17, 19, 24, 0.22);
   --line-strong: rgba(17, 19, 24, 0.34);
-  --ink: #121212;
-  --ink-2: #515151;
-  --ink-3: #656565;
-  --accent: #9a5608;
+  --ink: #1c1c1b;
+  --ink-2: #444443;
+  --ink-3: #646461;
+  --accent: #b33400;
   --accent-ink: #ffffff;
-  --accent-soft: rgba(154, 86, 8, 0.09);
-  --accent-glow: rgba(154, 86, 8, 0.12);
+  --accent-soft: rgba(221, 73, 0, 0.09);
+  --accent-glow: rgba(221, 73, 0, 0.12);
   --glow-2: rgba(17, 19, 24, 0.04);
   --tone-r: #9c4221;
   --tone-g: #157347;
   --tone-b: #1b5496;
   --pass: #157347;
-  --partial: #9a5608;
+  --partial: #a23800;
   --fail: #b92b27;
   --pass-soft: rgba(21, 115, 71, 0.09);
-  --partial-soft: rgba(154, 86, 8, 0.09);
+  --partial-soft: rgba(221, 73, 0, 0.09);
   --fail-soft: rgba(185, 43, 39, 0.09);
-  --focus: #9a5608;
+  --focus: #b43300;
   --hatch: rgba(17, 19, 24, 0.045);
   --weave-line: rgba(17, 19, 24, 0.045);
   --hm-0: #dcefe2;
@@ -95,7 +97,7 @@
   --hm-2: #76c794;
   --hm-3: #1e763e;
   --hm-4: #136b36;
-  --glass: rgba(250, 250, 249, 0.88);
+  --glass: rgba(250, 249, 246, 0.88);
   --shadow-1: 0 1px 2px rgba(17, 19, 24, 0.05);
   --shadow-2: 0 10px 28px -18px rgba(17, 19, 24, 0.16);
   --shadow-pill: 0 1px 2px rgba(17, 19, 24, 0.09), 0 0 0 1px rgba(17, 19, 24, 0.06);
@@ -1983,7 +1985,7 @@ body.is-resizing { user-select: none; -webkit-user-select: none; cursor: col-res
 }
 .guide .channel-tab .i { display: none; }
 .guide .channel-tab:hover { background: var(--s2); }
-.guide .channel-tab[aria-selected=true] { background: var(--ink); color: var(--bg); }
+.guide .channel-tab[aria-selected=true] { background: var(--selected); color: white; }
 .guide .channel-panel { padding: 18px 0; border: 0; background: transparent; }
 .guide .channel-panel h3 { font-size: 22px; letter-spacing: -.03em; }
 .guide .channel-panel h3 .i { display: none; }
@@ -1999,7 +2001,7 @@ body.is-resizing { user-select: none; -webkit-user-select: none; cursor: col-res
 .report-layout .card { background: transparent; box-shadow: none; }
 .bench .toolbar { border-radius: var(--r-md); background: var(--bg); border-inline: 0; padding-inline: 0; }
 .bench .jump-nav:not(:focus-within) { position: absolute; clip-path: inset(50%); height: 1px; overflow: hidden; }
-.bench #run-btn { background: var(--ink); color: var(--bg); }
+.bench #run-btn { background: var(--selected); color: white; }
 .bench .pane { border-radius: var(--r-md); }
 .bench #run-btn:hover { transform: translateY(-1px); }
 @media (prefers-reduced-motion: no-preference) {
@@ -2032,5 +2034,53 @@ body.is-resizing { user-select: none; -webkit-user-select: none; cursor: col-res
   @keyframes change-theme {
     from { clip-path: circle(0 at var(--theme-x) var(--theme-y)); }
     to { clip-path: circle(150vmax at var(--theme-x) var(--theme-y)); }
+  }
+}
+
+.chapter-mark {
+  display: grid;
+  place-items: center;
+  width: 76px;
+  flex: 0 0 76px;
+  margin: 0 0 12px;
+  perspective: 260px;
+}
+.chapter-mark > span {
+  width: 41px;
+  height: 41px;
+  transform-style: preserve-3d;
+  transform: rotateX(60deg) rotateZ(45deg);
+}
+.chapter-mark i {
+  position: absolute;
+  inset: 0;
+  transform: translateZ(calc(var(--z) * var(--separation, 7px)));
+  border: 1px solid var(--accent);
+  border-radius: 5px;
+  background: var(--s1);
+  box-shadow: inset 0 0 0 4px var(--s1), inset 0 0 0 5px var(--accent-soft);
+  transition: background-color .26s;
+}
+.chapter-mark i:nth-child(1) { --z: 1.5; }
+.chapter-mark i:nth-child(2) { --z: .5; }
+.chapter-mark i:nth-child(3) { --z: -.5; }
+.chapter-mark i:nth-child(4) { --z: -1.5; }
+.chapter-mark:not([data-face]) i:first-child,
+.chapter-mark[data-face="0"] i:nth-child(1),
+.chapter-mark[data-face="1"] i:nth-child(2),
+.chapter-mark[data-face="2"] i:nth-child(3),
+.chapter-mark[data-face="3"] i:nth-child(4) {
+  background: var(--accent);
+  box-shadow: inset 0 0 0 4px var(--accent), inset 0 0 0 5px #52170061;
+}
+@media (max-height: 650px) { .chapter-mark { display: none; } }
+@media (prefers-reduced-motion: no-preference) {
+  .reveal-on [data-reveal=sheet].is-revealed {
+    animation: open-sheet .58s cubic-bezier(.18,.84,.29,1.12) backwards;
+    transform-origin: center top;
+  }
+  @keyframes open-sheet {
+    from { opacity: .25; transform: perspective(840px) translateY(10px) rotateX(-4deg); }
+    to { opacity: 1; transform: perspective(840px) translateY(0) rotateX(0deg); }
   }
 }

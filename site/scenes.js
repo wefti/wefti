@@ -128,6 +128,7 @@ function player(doc, samples) {
 
 export function initScenes(doc) {
   const section = doc.getElementById("terminal");
+  if (!section) return;
   async function load() {
     try {
       const response = await fetch("./data/scenes.json");

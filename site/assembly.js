@@ -82,16 +82,16 @@ function initScale(element, buttons) {
 }
 
 function initStack(stage, buttons) {
-  const svg = stage.querySelector("svg");
-  const plates = [...svg.querySelectorAll("[data-board]")].reverse().map((layer, index) => {
+  const model = stage.querySelector(".assembly-model");
+  const plates = [...model.querySelectorAll("[data-board]")].map((layer, index) => {
     const motion = spring([0, -12, 0], ([x, y, a]) => {
-      layer.style.transform = "translate(" + x + "px," + y + "px) rotate(" + a + "deg)";
+      layer.style.transform = `translate3d(${x / 7.92}cqw, ${-x / 7.92}cqw, calc(var(--height) - ${y / 5.6}cqw)) rotateZ(${a}deg)`;
     }, 3.65 - index * .27, .57 + index * .035);
     motion.snap([0, index === 0 ? -12 : 0, 0]);
     return motion;
   });
   const tilt = spring([0, 0], ([x, y]) => {
-    svg.style.transform = "rotateX(" + x + "deg) rotateY(" + y + "deg)";
+    model.style.transform = `rotateX(${63 + x}deg) rotateZ(${43 + y}deg)`;
   }, 2.9, .6);
 
   let selected = 0;
@@ -122,7 +122,7 @@ function initStack(stage, buttons) {
     if (!held) {
       if (event.pointerType === "touch" || prefersReducedMotion()) return;
       const box = stage.getBoundingClientRect();
-      tilt.move([(0.5 - (event.clientY - box.top) / box.height) * 16, ((event.clientX - box.left) / box.width - .5) * 22]);
+      tilt.move([(0.5 - (event.clientY - box.top) / box.height) * 14, ((event.clientX - box.left) / box.width - .5) * 38]);
       return;
     }
     if (held.id !== event.pointerId || prefersReducedMotion()) return;
@@ -170,13 +170,84 @@ function initStack(stage, buttons) {
   return settle;
 }
 
+function initWordmark(title) {
+  const letters = [...title.textContent].map((letter, i) => {
+    const span = title.ownerDocument.createElement("span");
+    span.textContent = letter;
+    span.setAttribute("aria-hidden", "true");
+    const motion = spring([0, 0], ([y, angle]) => {
+      span.style.transform = y || angle ? `translateY(${y}px) rotate(${angle}deg)` : "";
+    }, 3.3 + i * .18, .43);
+    return { span, motion };
+  });
+  title.setAttribute("aria-label", title.textContent);
+  title.replaceChildren(...letters.map(({ span }) => span));
+  function play(event) {
+    if (prefersReducedMotion()) return;
+    const box = title.getBoundingClientRect();
+    const x = event.clientX - box.left;
+    const depth = event.buttons ? .12 : -.085;
+    const targets = letters.map(({ span }) => (span.offsetLeft + span.offsetWidth / 2 - x) / box.height);
+    letters.forEach(({ motion }, i) => {
+      const dx = targets[i];
+      const weight = Math.exp(-5 * dx * dx);
+      motion.move([depth * box.height * weight, 14 * dx * weight]);
+    });
+  }
+  function release() {
+    letters.forEach(({ motion }) => motion.move([0, 0]));
+  }
+  for (const type of ["pointermove", "pointerdown"]) title.addEventListener(type, play);
+  for (const type of ["pointerleave", "pointerup", "pointercancel"]) title.addEventListener(type, release);
+}
+
+function initDivider(section) {
+  const doc = section.ownerDocument;
+  const ns = "http://www.w3.org/2000/svg";
+  const wire = doc.createElementNS(ns, "svg");
+  const line = doc.createElementNS(ns, "path");
+  wire.setAttribute("aria-hidden", "true");
+  wire.setAttribute("viewBox", "0 -24 1000 48");
+  wire.setAttribute("preserveAspectRatio", "none");
+  wire.classList.add("divider");
+  wire.append(line);
+  section.prepend(wire);
+  const motion = spring([500, 0], ([x, y]) => {
+    const bend = Math.min(90, x / 2, (1000 - x) / 2);
+    line.setAttribute("d", `M0 0 C${x / 2} 0 ${x - bend} ${y} ${x} ${y} S${(1000 + x) / 2} 0 1000 0`);
+    wire.style.setProperty("--tension", Math.min(1, Math.abs(y) / 16));
+  }, 3.9, .32);
+  let x = 500;
+  motion.snap([x, 0]);
+  function pull(event) {
+    if (prefersReducedMotion()) return;
+    const bounds = wire.getBoundingClientRect();
+    x = Math.min(960, Math.max(40, (event.clientX - bounds.left) * 1000 / bounds.width));
+    motion.move([x, (event.clientY - bounds.top - bounds.height / 2) * .75]);
+  }
+  for (const type of ["pointermove", "pointerdown", "pointerenter"]) wire.addEventListener(type, pull);
+  for (const type of ["pointerleave", "pointerup", "pointercancel"]) {
+    wire.addEventListener(type, () => motion.move([x, 0]));
+  }
+}
+
+
 export function initAssembly(doc) {
   const assembly = doc.querySelector(".assembly");
+  if (!assembly) return;
+  const title = doc.getElementById("wordmark");
+  if (title) initWordmark(title);
+  doc.querySelectorAll(".band").forEach(initDivider);
   const dial = doc.getElementById("step-dial");
   const buttons = [...dial.querySelectorAll("button")];
   const command = doc.getElementById("step-command");
-  const settle = initStack(assembly.querySelector(".assembly-stage"), buttons);
-  const mark = initScale(assembly.querySelector(".ruler"), buttons);
+  const stage = assembly.querySelector(".assembly-stage");
+  const ruler = assembly.querySelector(".ruler");
+  const settle = initStack(stage, buttons);
+  const mark = initScale(ruler, buttons);
+  stage.title = "Drag a layer or swipe to change stages";
+  dial.hidden = false;
+  ruler.hidden = false;
   initRovingGroup(dial, "button", (button) => {
     const index = buttons.indexOf(button);
     for (const item of buttons) item.setAttribute("aria-pressed", String(item === button));

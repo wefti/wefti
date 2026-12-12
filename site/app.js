@@ -210,6 +210,11 @@ let revealIO = null;
 
 export function revealScan(scope = typeof document !== "undefined" ? document : null) {
   if (!scope?.querySelectorAll) return;
+  const selector = ".guide-table-wrap, .guide .code-wrap, .report-section h2, .guide-steps, .faq-list, .related-guides, .footer, .stat-row, .engine-stages, .wb-list";
+  scope.querySelectorAll(selector).forEach((el) => {
+    if (el.hasAttribute("data-reveal")) return;
+    el.setAttribute("data-reveal", "sheet");
+  });
   const groups = Array.from(scope.querySelectorAll("[data-reveal-stagger]"));
   if (scope.matches?.("[data-reveal-stagger]")) groups.push(scope);
   groups.forEach((group) => {
@@ -525,20 +530,52 @@ export function initTabsets(doc = typeof document !== "undefined" ? document : n
         t.setAttribute("aria-selected", String(on));
         t.tabIndex = on ? 0 : -1;
         const p = panel(t.getAttribute("aria-controls"));
-        if (p) p.classList.toggle("is-active", on);
+        if (p) {
+          p.classList.toggle("is-active", on);
+          p.hidden = !on;
+        }
       });
       if (focus) tab.focus();
     };
     initRovingGroup(list, "[data-tab]", (t) => pick(t));
+    if (!tabs.length) return;
+    pick(tabs.find((tab) => tab.getAttribute("aria-selected") === "true") || tabs[0]);
     list.classList.add("tabs-ready");
     const fromHash = () => {
-      const id = typeof location !== "undefined" ? decodeURIComponent(location.hash.slice(1)) : "";
-      const hit = tabs.find((t) => t.getAttribute("aria-controls") === id);
+      if (typeof location === "undefined" || !location.hash) return;
+      let id;
+      try { id = decodeURIComponent(location.hash.slice(1)); } catch { return; }
+      const target = panel(id);
+      const hit = target && tabs.find((t) => panel(t.getAttribute("aria-controls"))?.contains(target));
       if (hit) pick(hit);
     };
     fromHash();
     if (typeof window !== "undefined") window.addEventListener("hashchange", fromHash);
   });
+}
+
+function initChapterMark(doc, nav) {
+  const mark = doc.createElement("span");
+  mark.className = "chapter-mark";
+  mark.setAttribute("aria-hidden", "true");
+  const spindle = doc.createElement("span");
+  for (let i = 0; i < 4; i++) spindle.append(doc.createElement("i"));
+  mark.append(spindle);
+
+  const motion = spring([0, 0, 0], ([rotation, pitch, gap]) => {
+    spindle.style.transform = `rotateX(${60 + pitch}deg) rotateZ(${45 + rotation}deg)`;
+    spindle.style.setProperty("--separation", 7 + gap + "px");
+  }, 2.45, .49);
+  nav.prepend(mark);
+  let angle = 0;
+  motion.snap([0, 0, 0]);
+  mark.addEventListener("pointerenter", () => motion.move([angle + 55, -12, 5]));
+  mark.addEventListener("pointerleave", () => motion.move([angle, 0, 0]));
+  return (index) => {
+    angle = index * 90;
+    mark.dataset.face = index % 4;
+    motion.move([angle, 0, 0], [0, 170, 58]);
+  };
 }
 
 function initGuide(doc) {
@@ -570,6 +607,7 @@ function initGuide(doc) {
     links.push({ link, section });
   }
   if (links.length < 2) return;
+  const turnPage = initChapterMark(doc, nav);
   guide.prepend(nav);
   let active, queued = false;
   function update() {
@@ -584,6 +622,7 @@ function initGuide(doc) {
       active?.removeAttribute("aria-current");
       next?.setAttribute("aria-current", "location");
       active = next;
+      turnPage(1 + links.findIndex(({ link }) => link === active));
     }
   }
   update();
