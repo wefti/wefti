@@ -1014,3 +1014,21 @@ fn xcode_ios_install_script_emits_platform_vars() {
     assert!(text.contains("set(PLATFORM_NAME iphoneos)"));
     assert!(text.contains("set(EFFECTIVE_PLATFORM_NAME -iphoneos)"));
 }
+
+#[test]
+fn install_script_strips_one_trailing_prefix_slash() {
+    let manifest = InstallManifest {
+        directories: Default::default(),
+        target_installers: Vec::new(),
+        actions: Vec::new(),
+    };
+    let content = install_script::render(&manifest, b"/work").unwrap();
+    let content = std::str::from_utf8(&content).unwrap();
+    // `cmake --install --prefix /p///` installs below `/p//`, as CMake 4.5.1 does.
+    assert!(
+        content.contains(
+            "string(REGEX REPLACE \"/$\" \"\" CMAKE_INSTALL_PREFIX \"${CMAKE_INSTALL_PREFIX}\")"
+        ),
+        "{content}"
+    );
+}
