@@ -13,6 +13,8 @@ const DIRECTORY_QUOTE: &str = "a working directory contains a double quote";
 const DIRECTORY_PERCENT: &str = "a working directory contains a percent sign";
 const BATCH_ARGUMENT: &str = "an argument of a batch file contains a double quote or a caret";
 const BATCH_PERCENT: &str = "an argument of a batch file contains a percent sign";
+const ARGUMENT_PERCENT: &str = "an argument contains a percent sign";
+const CMD_SPECIAL: &[u8] = b"&|<>()^";
 
 #[derive(Clone)]
 pub(crate) struct Commands {
@@ -454,6 +456,9 @@ impl Commands {
                         percent = percent.or(Some(BATCH_PERCENT));
                     }
                 }
+                if invocation.argv().iter().any(|word| word.contains(&b'%')) {
+                    percent = percent.or(Some(ARGUMENT_PERCENT));
+                }
                 shell_argument(program, &mut out, batch, is_batch(program))?;
                 for arg in arguments {
                     out.push(b' ');
@@ -630,13 +635,18 @@ fn shell_argument(
         return Err(BATCH_ARGUMENT);
     }
     let mut arg = Vec::new();
-    windows_argument(word, &mut arg, word.iter().any(|b| b"&|<>()^".contains(b)));
+    windows_argument(word, &mut arg, word.iter().any(|b| CMD_SPECIAL.contains(b)));
+    // `cmd.exe` does not read `\"` as an escaped quote, so each `"` opens or
+    // closes its quoted region. A caret escapes each special byte outside that
+    // region. When the closing quote would open a region that the next argument
+    // closes, the caret escapes it also, so the argument always ends outside.
+    let last = arg.len().saturating_sub(1);
     let mut quoted = false;
-    for byte in arg {
-        if !quoted && b"&|<>()^".contains(&byte) {
+    for (index, byte) in arg.into_iter().enumerate() {
+        let closes_outside = byte == b'"' && index == last && !quoted;
+        if !quoted && (CMD_SPECIAL.contains(&byte) || closes_outside) {
             out.push(b'^');
-        }
-        if byte == b'"' {
+        } else if byte == b'"' {
             quoted = !quoted;
         }
         if batch && byte == b'%' {
@@ -1033,6 +1043,116 @@ mod tests {
             ),
             "{}",
             String::from_utf8_lossy(&script)
+        );
+    }
+
+    #[test]
+    fn windows_odd_quote_arguments_end_outside_the_quoted_region() {
+        let commands = windows();
+        // `a"b` has an odd number of quotes. Without the caret on the closing
+        // quote, `cmd.exe` stays in a quoted region and the `&` in the next
+        // argument starts a new command.
+        let line = commands.line(
+            &[argv(&["echo", r#"a"b"#, r#"x" & calc & "y"#])],
+            false,
+            b"C:/build",
+            false,
+        );
+        assert_eq!(
+            line,
+            br#"C:\Windows\System32\cmd.exe /D /S /V:OFF /C "echo "a\"b^" "x\" ^& calc ^& \"y"""#,
+            "{}",
+            String::from_utf8_lossy(&line)
+        );
+        assert_eq!(unquoted_operators(&line), 0);
+        // An unquoted argument after the odd-quote argument stays one argument.
+        let line = commands.line(
+            &[argv(&["echo", r#"a"b"#, "x & calc"])],
+            false,
+            b"C:/build",
+            false,
+        );
+        assert_eq!(unquoted_operators(&line), 0);
+        let line = commands.line(
+            &[argv(&["tool.exe", r#"a"b"#]), argv(&["echo", "x & calc"])],
+            false,
+            b"C:/build",
+            false,
+        );
+        assert_eq!(
+            line,
+            br#"C:\Windows\System32\cmd.exe /D /S /V:OFF /C "tool.exe "a\"b^" && echo "x & calc"""#,
+            "{}",
+            String::from_utf8_lossy(&line)
+        );
+        // Arguments with an even number of quotes keep the same form.
+        assert_eq!(
+            commands.line(&[argv(&["echo", "a & b"])], false, b"C:/build", false),
+            br#"C:\Windows\System32\cmd.exe /D /S /V:OFF /C "echo "a & b"""#
+        );
+    }
+
+    /// Count the operator bytes that `cmd.exe` reads outside a quoted region
+    /// and without a caret, after the `/C "` prefix.
+    fn unquoted_operators(line: &[u8]) -> usize {
+        let prefix = br#"C:\Windows\System32\cmd.exe /D /S /V:OFF /C ""#;
+        let script = line
+            .strip_prefix(prefix.as_slice())
+            .and_then(|rest| rest.strip_suffix(b"\""))
+            .unwrap_or(line);
+        let mut quoted = false;
+        let mut escaped = false;
+        let mut count = 0;
+        for &byte in script {
+            if escaped {
+                escaped = false;
+            } else if !quoted && byte == b'^' {
+                escaped = true;
+            } else if byte == b'"' {
+                quoted = !quoted;
+            } else if !quoted && b"&|<>()".contains(&byte) {
+                count += 1;
+            }
+        }
+        assert!(!quoted, "{}", String::from_utf8_lossy(line));
+        count
+    }
+
+    #[test]
+    fn windows_rejects_inline_arguments_that_cmd_would_expand() {
+        let commands = windows();
+        for invocation in [
+            vec![argv(&["echo", "%USERPROFILE%"])],
+            vec![argv(&["tool.exe", "%PATH%"]), argv(&["echo", "done"])],
+            vec![argv(&["echo", "50%", "100%"])],
+        ] {
+            let line = commands.line(&invocation, false, b"C:/build", false);
+            assert!(
+                rejected(&line, ARGUMENT_PERCENT),
+                "{}",
+                String::from_utf8_lossy(&line)
+            );
+        }
+        // A custom command moves to a batch file, where each `%` is doubled.
+        let script = commands
+            .custom_script(&[argv(&["echo", "%USERPROFILE%"])], b"C:/build", false)
+            .unwrap_or_default();
+        assert!(
+            script
+                .windows(b"echo %%USERPROFILE%%".len())
+                .any(|part| part == b"echo %%USERPROFILE%%"),
+            "{}",
+            String::from_utf8_lossy(&script)
+        );
+        // One `%` cannot expand, and a program that runs without `cmd.exe`
+        // receives its arguments unchanged.
+        assert_eq!(
+            commands.line(&[argv(&["echo", "100%"])], false, b"C:/build", false),
+            br#"C:\Windows\System32\cmd.exe /D /S /V:OFF /C "echo 100%""#
+        );
+        assert_eq!(
+            commands.line(&[argv(&["tool.exe", "%PATH%"])], false, b"C:/build", false),
+            b"tool.exe %PATH%"
         );
     }
 }
