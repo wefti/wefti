@@ -5,6 +5,7 @@
 Source env/env.sh before use. Use --wefti for the Ninja determinism gate.
 Its default fixture has two C/C++ targets and emits a warning. Pass project
 directories to check other inputs. Use --wefti-bin for the generator suite.
+It configures each generator two times into the same clean build directory.
 """
 
 from __future__ import annotations
@@ -44,6 +45,18 @@ SCRATCH_PATH = re.compile(
 )
 PHASE_TIME = re.compile(rb"(?m)^(-- (?:Configuring|Generating) done) \(\d+(?:\.\d+)?s\)(?=\r?$)")
 SPECULATIVE = re.compile(r"Spec-[0-9a-f]{16}-[0-9a-f]+")
+ABI_PROBE = re.compile(r"CMakeDetermineCompilerABI_\w+\.bin")
+# Wefti state records that hold host observations. They are not configure results,
+# so the generator suite does not compare them.
+HOST_RECORDS = {
+    # The stat records of the generated files. A new configure writes new files.
+    "CMakeFiles/wefti/generation.v1.bin",
+    # Digests of all variables. These include toolchain output, for example the
+    # xcodebuild log in CMAKE_<LANG>_COMPILER_PRODUCED_OUTPUT.
+    "CMakeFiles/wefti/configure.v1.bin",
+}
+# Fields of Wefti state JSON files: file modification times and the wall-clock configure time.
+HOST_FIELDS = ("mtime_ns", "timestampUtc")
 FIXTURE = {
     "CMakeLists.txt": """\
 cmake_minimum_required(VERSION 4.5)
@@ -631,27 +644,33 @@ def persona_paths(binary: Path, aliases: Path) -> tuple[Path, Path]:
 
 
 def is_probe_output(path: Path) -> bool:
-    """Identify compiler probe files and the configure log."""
+    """Identify the configure log and the files that the compiler probes write."""
     parts = path.parts
+    versioned = len(parts) > 2 and parts[0] == "CMakeFiles" and parts[1][:1].isdigit()
     return (
         path.as_posix() == "CMakeFiles/CMakeConfigureLog.yaml"
         or parts[:2] in (("CMakeFiles", "CMakeScratch"), ("CMakeFiles", "CMakeTmp"))
-        or (
-            len(parts) > 2
-            and parts[0] == "CMakeFiles"
-            and parts[1][:1].isdigit()
-            and parts[2] in ("CompilerIdC", "CompilerIdCXX")
-        )
+        or versioned and (parts[2] in ("CompilerIdC", "CompilerIdCXX")
+                          or ABI_PROBE.fullmatch(parts[2]) is not None)
     )
 
 
+def without_host_fields(value: object) -> object:
+    """Replace the host observation fields in a decoded JSON value."""
+    if isinstance(value, dict):
+        return {key: "<host>" if key in HOST_FIELDS else without_host_fields(item)
+                for key, item in value.items()}
+    if isinstance(value, list):
+        return [without_host_fields(item) for item in value]
+    return value
+
+
 def generator_snapshot(build: Path) -> dict[str, bytes]:
-    """Read all generated files and symlink targets outside compiler probes."""
+    """Read the generated files and symlink targets, without probe output and host records."""
     files = {}
-    prefix = os.fsencode(build)
     for path in sorted(build.rglob("*")):
         relative = path.relative_to(build)
-        if is_probe_output(relative):
+        if is_probe_output(relative) or relative.as_posix() in HOST_RECORDS:
             continue
         if path.is_symlink():
             name, data = f"{relative} (symlink)", os.fsencode(path.readlink())
@@ -661,12 +680,18 @@ def generator_snapshot(build: Path) -> dict[str, bytes]:
             continue
         else:
             raise ValueError(f"Unsupported output type at {relative}.")
-        files[name] = data.replace(prefix, b"<B>")
+        if relative.parts[:2] == ("CMakeFiles", "wefti") and relative.suffix == ".json":
+            data = json.dumps(without_host_fields(json.loads(data)), indent=1).encode()
+        files[name] = data
     return files
 
 
 def check_generators(args, binary: Path, root: Path, env: dict[str, str]) -> int:
-    """Check two clean builds for each generator on the original fixture."""
+    """Configure each generator two times into the same clean build directory.
+
+    The build directory is an input. Different build directories give different
+    path digests, for example in Xcode object IDs.
+    """
     source = root / "src"
     source.mkdir()
     for name, content in GENERATOR_FIXTURE.items():
@@ -688,8 +713,10 @@ def check_generators(args, binary: Path, root: Path, env: dict[str, str]) -> int
         checked += 1
         try:
             snapshots = []
-            for suffix in ("a", "b"):
-                build = root / f"generator-{index}" / f"bld-{suffix}"
+            build = root / f"generator-{index}"
+            for _ in range(2):
+                if build.exists():
+                    shutil.rmtree(build)
                 streams = run([binary, "-S", source, "-B", build, "-G", name], root, env, args.timeout)
                 generated = generator_snapshot(build)
                 if not generated:
@@ -730,7 +757,7 @@ def main() -> int:
     if not args.wefti:
         binary = args.wefti_bin or Path(os.environ.get("WEFTI_BIN", ROOT / "target/stage/bin/wefti"))
         if args.dry_run:
-            print(f"Executable {binary}. Compare two clean builds per available generator.")
+            print(f"Executable {binary}. Configure each available generator two times in one build directory.")
             return 0
         with tempfile.TemporaryDirectory(prefix="wefti-determinism-", dir="/tmp") as directory:
             return check_generators(args, executable(binary), Path(directory).resolve(),

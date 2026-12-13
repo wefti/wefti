@@ -404,7 +404,7 @@ Accepted on 2026-11-24.
    - Both methods provide default implementations returning `ErrorKind::Unsupported` so wrapper hosts keep compiling, and the shared conformance suite tests both hosts.
    - `wefti_base::hash::IncrementalHasher` (`HashAlgo::hasher()`, `update`, and `finish_hex`) provides streaming digests for CPack checksums and `cmake -E sha256sum` matching `HashAlgo::hex_digest` over the same bytes.
 4. **Oracle path in Git worktrees.** `env/env.sh` exports `WEFTI_ORACLE_DIR`. When the local `env/oracle/bin` directory is missing in a Git worktree, it falls back to `env/oracle` in the main checkout, located in the parent directory of `git rev-parse --git-common-dir`.
-5. **Release hardening.** A panic hook in `wefti-cli/src/main.rs` prints one `wefti: internal error: ...` line and exits with code 1. The release profile initially kept `panic = "unwind"` (later updated by ADR-034). Two clean `scripts/stage.sh` runs must produce byte-identical binaries. `tools/measure/determinism.py` verifies that each generator writes identical files into two build directories after `<B>` replacement, and `tools/measure/licence_scan.py` must pass.
+5. **Release hardening.** A panic hook in `wefti-cli/src/main.rs` prints one `wefti: internal error: ...` line and exits with code 1. The release profile initially kept `panic = "unwind"` (later updated by ADR-034). Two clean `scripts/stage.sh` runs must produce byte-identical binaries. `tools/measure/determinism.py` verifies that two clean configures of each generator into the same build directory write identical files, and `tools/measure/licence_scan.py` must pass.
 
 ### Consequences
 
