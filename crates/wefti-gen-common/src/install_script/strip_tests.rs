@@ -4,9 +4,19 @@ use super::*;
 
 #[test]
 fn strip_action_uses_staged_destination_and_guards() -> Result<(), Box<dyn std::error::Error>> {
-    for (dest, prefix) in [
-        ("lib with spaces", "${CMAKE_INSTALL_PREFIX}/"),
-        ("/opt/lib with spaces", ""),
+    for (dest, prefix, written) in [
+        (
+            "lib with spaces",
+            "${CMAKE_INSTALL_PREFIX}/",
+            "lib with spaces",
+        ),
+        ("/opt/lib with spaces", "", "/opt/lib with spaces"),
+        // A `"` cannot end the argument.
+        (
+            r#"lib") file(REMOVE_RECURSE "/x"#,
+            "${CMAKE_INSTALL_PREFIX}/",
+            r#"lib\") file(REMOVE_RECURSE \"/x"#,
+        ),
     ] {
         let mut out = BString::default();
         render_action(
@@ -28,7 +38,7 @@ fn strip_action_uses_staged_destination_and_guards() -> Result<(), Box<dyn std::
             &InstallScriptOptions::default(),
         )?;
         let out = String::from_utf8(out.to_vec())?;
-        let path = format!("\"$ENV{{DESTDIR}}{prefix}{dest}/libsample.2.dylib\"");
+        let path = format!("\"$ENV{{DESTDIR}}{prefix}{written}/libsample.2.dylib\"");
         assert!(out.contains("if(CMAKE_INSTALL_COMPONENT STREQUAL \"Library\""));
         assert!(out.contains("if(CMAKE_INSTALL_CONFIG_NAME MATCHES "));
         assert!(out.contains(&format!("if(EXISTS {path} AND NOT IS_SYMLINK {path})")));

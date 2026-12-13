@@ -313,7 +313,12 @@ fn render_payload(
                 .get(*plan)
                 .filter(|file| !file.is_empty())
                 .ok_or(GenError::MissingExport(*plan))?;
-            if let Some(stem) = main_export_stem(file, options.export_files) {
+            if let Some(stem) = main_export_stem(file, options.export_files)
+                // A CMake list cannot hold a path that contains `;`, so the
+                // removal would split each found path and remove other files.
+                && !action.destination.contains(&b';')
+                && !stem.contains(&b';')
+            {
                 remove_stale_export_files(out, action, indent, file, stem);
                 out.extend_from_slice(indent);
             }
@@ -362,6 +367,11 @@ fn is_cmake_absolute(path: &[u8]) -> bool {
 /// Append the block that CMake 4.5.1 writes before it installs a main export
 /// file: if the installed `<stem>.cmake` differs from the new file, remove the
 /// installed `<stem>-*.cmake` files, because they can name stale targets.
+///
+/// The destination keeps `${...}` references, as in the `file(INSTALL)` line,
+/// so that the check and the install find the same directory. The glob
+/// pattern matches each `[`, `]`, `?`, and `*` of the destination and the
+/// stem as a literal character.
 fn remove_stale_export_files(
     out: &mut BString,
     action: &InstallAction,
@@ -369,17 +379,22 @@ fn remove_stale_export_files(
     file: &[u8],
     stem: &[u8],
 ) {
-    let mut installed = BString::from("$ENV{DESTDIR}");
+    let mut prefix = BString::from("$ENV{DESTDIR}");
     if !is_cmake_absolute(&action.destination) {
-        installed.extend_from_slice(b"${CMAKE_INSTALL_PREFIX}/");
+        prefix.extend_from_slice(b"${CMAKE_INSTALL_PREFIX}/");
     }
-    installed.extend_from_slice(&action.destination);
+    let mut installed = prefix.clone();
+    raw_content(&mut installed, &action.destination);
     installed.push(b'/');
-    let mut pattern = installed.clone();
-    pattern.extend_from_slice(stem);
-    pattern.extend_from_slice(b"-*.cmake");
-    installed.extend_from_slice(stem);
+    quoted_content(&mut installed, stem);
     installed.extend_from_slice(b".cmake");
+    let mut pattern = prefix;
+    glob_literal(&mut pattern, &action.destination, raw_content);
+    pattern.push(b'/');
+    glob_literal(&mut pattern, stem, quoted_content);
+    pattern.extend_from_slice(b"-*.cmake");
+    let mut source = BString::default();
+    quoted_content(&mut source, file);
     // `render_payload` already wrote the indent of the first line.
     let mut first = true;
     let mut line = |parts: &[&[u8]]| {
@@ -394,7 +409,7 @@ fn remove_stale_export_files(
     line(&[b"if(EXISTS \"", &installed, b"\")"]);
     line(&[b"  file(DIFFERENT _cmake_export_file_changed FILES"]);
     line(&[b"       \"", &installed, b"\""]);
-    line(&[b"       \"", file, b"\")"]);
+    line(&[b"       \"", &source, b"\")"]);
     line(&[b"  if(_cmake_export_file_changed)"]);
     line(&[
         b"    file(GLOB _cmake_old_config_files \"",
@@ -419,12 +434,34 @@ fn remove_stale_export_files(
     line(&[b"endif()"]);
 }
 
+/// Append `value` in a double-quoted glob pattern that matches the value
+/// literally. Each `[`, `]`, `?`, and `*` becomes a one-byte class, and
+/// `content` writes each other run of bytes.
+fn glob_literal(out: &mut Vec<u8>, value: &[u8], content: fn(&mut Vec<u8>, &[u8])) {
+    let mut rest = value;
+    loop {
+        let end = rest
+            .iter()
+            .position(|byte| b"[]?*".contains(byte))
+            .unwrap_or(rest.len());
+        let Some((text, tail)) = rest.split_at_checked(end) else {
+            return;
+        };
+        content(out, text);
+        let Some((&byte, tail)) = tail.split_first() else {
+            return;
+        };
+        out.extend_from_slice(&[b'[', byte, b']']);
+        rest = tail;
+    }
+}
+
 fn install_command(out: &mut BString, action: &InstallAction, file_type: &[u8]) {
     out.extend_from_slice(b"file(INSTALL DESTINATION \"");
     if !is_cmake_absolute(&action.destination) {
         out.extend_from_slice(b"${CMAKE_INSTALL_PREFIX}/");
     }
-    out.extend_from_slice(&action.destination);
+    raw_content(out, &action.destination);
     out.extend_from_slice(b"\" TYPE ");
     quote(out, file_type);
     if action.optional {
@@ -454,15 +491,43 @@ fn arguments(out: &mut BString, values: &[BString]) {
     }
 }
 
-/// Append `value` in double quotes with no escapes.
+/// Append `value` in double quotes with the escapes of [`raw_content`].
 ///
 /// `cmInstallGenerator::AddInstallRule` writes `DESTINATION`, `RENAME`, and
-/// each `FILES` value this way, so `${CMAKE_INSTALL_CONFIG_NAME}` (from
+/// each `FILES` value with no escapes, so `${CMAKE_INSTALL_CONFIG_NAME}` (from
 /// `\${CMAKE_INSTALL_CONFIG_NAME}` in the project) expands at install time.
 fn raw_quote(out: &mut BString, value: &[u8]) {
     out.push(b'"');
-    out.extend_from_slice(value);
+    raw_content(out, value);
     out.push(b'"');
+}
+
+/// Append `value` for the inside of a double-quoted argument as CMake 4.5.1
+/// does, with no escapes, but escape each byte that would end the argument.
+///
+/// CMake 4.5.1 writes a `"` in a value as is, so the rest of the value becomes
+/// script code. This function escapes each `"`, and doubles each run of `\`
+/// before a `"` or at the end of the value. Each other byte stays, so a
+/// `${...}` reference expands at install time. A value without these bytes is
+/// the same as in CMake 4.5.1.
+fn raw_content(out: &mut Vec<u8>, value: &[u8]) {
+    let mut backslashes = 0;
+    for &byte in value {
+        if byte == b'\\' {
+            backslashes += 1;
+            continue;
+        }
+        let quote = byte == b'"';
+        let run = if quote {
+            backslashes * 2 + 1
+        } else {
+            backslashes
+        };
+        out.extend(std::iter::repeat_n(b'\\', run));
+        out.push(byte);
+        backslashes = 0;
+    }
+    out.extend(std::iter::repeat_n(b'\\', backslashes * 2));
 }
 
 fn raw_arguments(out: &mut BString, values: &[BString]) {

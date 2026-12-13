@@ -1,7 +1,7 @@
 use wefti_base::{BString, path_lex::Lexical};
 use wefti_resolve::InstallAction;
 
-use super::{arguments, quote};
+use super::{arguments, quote, raw_content};
 
 pub(super) fn render(
     out: &mut BString,
@@ -16,11 +16,11 @@ pub(super) fn render(
     if !destination.starts_with(b"/") && !Lexical::windows(destination).absolute() {
         path.extend_from_slice(b"${CMAKE_INSTALL_PREFIX}/");
     }
-    path.extend_from_slice(destination);
+    raw_content(&mut path, destination);
     if !destination.is_empty() && !destination.ends_with(b"/") {
         path.push(b'/');
     }
-    path.extend_from_slice(name);
+    raw_content(&mut path, name);
     path.push(b'"');
     for part in [
         b"if(EXISTS ".as_slice(),
