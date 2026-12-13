@@ -105,6 +105,11 @@ pub struct BuildOutcome {
     pub edges_built: usize,
     /// Number of commands that failed.
     pub failed: usize,
+    /// Exit code of the last command that failed, or `0` if no command failed.
+    ///
+    /// Ninja 1.13.2 exits with this code. A command that ends with no exit
+    /// code, for example after a timeout, gives `1`.
+    pub exit_code: i32,
     /// Number of times a generated manifest was reloaded.
     pub reloads: usize,
     /// Whether an interrupt stopped the build.

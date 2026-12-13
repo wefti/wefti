@@ -723,6 +723,7 @@ impl<'a> Phase<'a> {
             }
             Err(error) => {
                 session.outcome.failed += 1;
+                session.outcome.exit_code = code;
                 if let Some(depfile) = &command.depfile
                     && (session.cancelled() || code > 128)
                 {

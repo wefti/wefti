@@ -147,7 +147,7 @@ fn invoke(args: &[BString], host: &dyn Host, mode: Frontend, mut options: BuildO
                     if let Some(progress) = progress {
                         progress.complete(host, outcome.edges_built, outcome.failed);
                     }
-                    i32::from(outcome.failed != 0)
+                    exit_code(&outcome)
                 }
             })
         }
@@ -156,6 +156,17 @@ fn invoke(args: &[BString], host: &dyn Host, mode: Frontend, mut options: BuildO
         host.write_out(Stream::Stderr, format!("{program}: {error}\n").as_bytes());
         1
     })
+}
+
+/// Return the exit code of a finished build, as Ninja 1.13.2 does.
+///
+/// A failed build exits with the code of its last failed command.
+fn exit_code(outcome: &wefti_ninja::BuildOutcome) -> i32 {
+    if outcome.failed == 0 {
+        0
+    } else {
+        outcome.exit_code.max(1)
+    }
 }
 
 fn parse<'a>(

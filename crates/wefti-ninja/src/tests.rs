@@ -1079,16 +1079,20 @@ fn failures_print_the_ninja_failure_lines_and_stop_reason() -> Result<(), NinjaE
         let (host, mut options) =
             sandbox("rule r\n  command = $out\nbuild a b | c: r\nbuild d: r\nbuild e: r a\n")?;
         options.keep_going = keep_going;
-        host.set_command_handler(|_, _, _| {
+        host.set_command_handler(|_, request, _| {
             Ok(RunOutput {
-                results: vec![ProcessResult::Exited(3)],
+                results: vec![ProcessResult::Exited(if command(request) == "d" {
+                    5
+                } else {
+                    3
+                })],
                 stdout: b"diagnostic\n".to_vec(),
                 ..RunOutput::default()
             })
         })?;
         let outcome = run_build(&options, &host)?;
         let first = "FAILED: [code=3] a b c \na b\ndiagnostic\n";
-        let second = "FAILED: [code=3] d \nd\ndiagnostic\n";
+        let second = "FAILED: [code=5] d \nd\ndiagnostic\n";
         let expected = if keep_going == 1 {
             format!("[1/3] a b\n{first}ninja: build stopped: {reason}.\n")
         } else {
@@ -1101,6 +1105,8 @@ fn failures_print_the_ninja_failure_lines_and_stop_reason() -> Result<(), NinjaE
         );
         assert!(host.stream_bytes(wefti_host::Stream::Stderr).is_empty());
         assert_eq!(outcome.failed, if keep_going == 1 { 1 } else { 2 });
+        // Ninja 1.13.2 exits with the code of the last failed command.
+        assert_eq!(outcome.exit_code, if keep_going == 1 { 3 } else { 5 });
     }
     Ok(())
 }

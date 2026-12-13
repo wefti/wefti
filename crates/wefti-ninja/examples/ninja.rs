@@ -37,7 +37,13 @@ fn main() -> ExitCode {
     let rest = args.collect::<Vec<_>>();
     let result = match tool {
         Some(name) => run_tool(&options.dir, None, &name, &rest, &host),
-        None => run_build(&options, &host).map(|outcome| i32::from(outcome.failed != 0)),
+        None => run_build(&options, &host).map(|outcome| {
+            if outcome.failed == 0 {
+                0
+            } else {
+                outcome.exit_code.max(1)
+            }
+        }),
     };
     match result {
         Ok(0) => ExitCode::SUCCESS,
