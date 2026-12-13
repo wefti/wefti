@@ -438,9 +438,9 @@ fn status_message(code: i32, stderr: &[u8], default_verify: bool) -> String {
         0 => "No error",
         1 => "Unsupported protocol",
         3 => "URL using bad/illegal format or missing URL",
-        5 => "Could not resolve proxy",
-        6 => "Could not resolve hostname",
-        7 => "Could not connect to server",
+        5 => "Couldn't resolve proxy name",
+        6 => "Couldn't resolve host name",
+        7 => "Couldn't connect to server",
         22 => "HTTP response code said error",
         23 => "Failed writing received data to disk/application",
         28 => "Timeout was reached",
@@ -642,6 +642,17 @@ file(WRITE "/work/status.txt" "${st}")"#,
             "{stderr}"
         );
         Ok(())
+    }
+
+    #[test]
+    fn network_failures_use_the_curl_text_of_cmake() {
+        for (code, text) in [
+            (5, "Couldn't resolve proxy name"),
+            (6, "Couldn't resolve host name"),
+            (7, "Couldn't connect to server"),
+        ] {
+            assert_eq!(super::status_message(code, b"", false), text);
+        }
     }
 
     #[test]
