@@ -1876,7 +1876,7 @@ fn child_run(
 ) -> HostResult<(Result<RunRequest, String>, HermeticRuntime)> {
     // PureHost reports PureOS by default. The child uses native file URLs.
     let (inner, runtime) = setup_on(mode, cfg!(windows))?;
-    for name in ["cmake", "curl"] {
+    for name in ["cmake", "curl", "wefti"] {
         inner.symlink(&absolute("/bin/approved"), &absolute("/bin").join(name))?;
     }
     inner.seed_file(&absolute("/outside/evil"), b"")?;
@@ -1981,7 +1981,7 @@ fn a_child_tool_may_change_files_only_below_the_writable_roots() -> HostResult<(
         ),
         (
             &["-E", "unknown_tool", "/private/data"],
-            "WEFTI_HERMETIC_WRITE",
+            "WEFTI_HERMETIC_PROCESS",
         ),
         (&["-P", "/private/data"], "WEFTI_HERMETIC_READ"),
         (
@@ -1995,6 +1995,177 @@ fn a_child_tool_may_change_files_only_below_the_writable_roots() -> HostResult<(
         let (child, _) = child_run(HermeticMode::Strict, "cmake", args)?;
         let code = child.map_or_else(|code| code, |_| "allowed".into());
         assert_eq!(code, *expected, "cmake {args:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn strict_denies_child_operations_that_the_policy_cannot_check() -> HostResult<()> {
+    let cases: &[(&str, &[&str], &str)] = &[
+        // Tools that start a process from their own arguments.
+        (
+            "cmake",
+            &[
+                "-E",
+                "__run_co_compile",
+                "--launcher=/outside/evil",
+                "--",
+                "cc",
+            ],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        (
+            "cmake",
+            &["-E", "vs_link_exe", "--", "/outside/evil"],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        (
+            "cmake",
+            &["-E", "vs_link_dll", "--", "/outside/evil"],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        (
+            "cmake",
+            &["-E", "cmake_autogen", "/build/info.json", "Debug"],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        (
+            "cmake",
+            &["-E", "cmake_autorcc", "/build/info.json", "Debug"],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        (
+            "cmake",
+            &["-E", "__create_def", "/build/a.def", "/build/objs.txt"],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        (
+            "cmake",
+            &[
+                "-E",
+                "cmake_llvm_rc",
+                "a.rc",
+                "a.res",
+                "--",
+                "/outside/evil",
+            ],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        (
+            "wefti",
+            &["-E", "__instrument", "--", "/outside/evil"],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        // Tools that do not start a process keep the file checks.
+        (
+            "cmake",
+            &["-E", "cmake_echo_color", "--red", "x"],
+            "allowed",
+        ),
+        (
+            "cmake",
+            &["-E", "cmake_progress_start", "/private/data", "3"],
+            "WEFTI_HERMETIC_WRITE",
+        ),
+        // The list file can name members outside the allowed roots.
+        (
+            "cmake",
+            &[
+                "-E",
+                "tar",
+                "cf",
+                "/build/a.tar",
+                "--files-from=/build/list",
+            ],
+            "WEFTI_HERMETIC_READ",
+        ),
+        (
+            "cmake",
+            &["-E", "tar", "cf", "/build/a.tar", "/project/CMakeLists.txt"],
+            "allowed",
+        ),
+        // The last `-t` names the destination, at any position.
+        (
+            "cmake",
+            &[
+                "-E",
+                "copy",
+                "-t",
+                "/build",
+                "/project/CMakeLists.txt",
+                "-t",
+                "/private",
+            ],
+            "WEFTI_HERMETIC_WRITE",
+        ),
+        (
+            "cmake",
+            &[
+                "-E",
+                "copy_if_different",
+                "/project/CMakeLists.txt",
+                "-t",
+                "/private",
+                "/build/a",
+            ],
+            "WEFTI_HERMETIC_WRITE",
+        ),
+        (
+            "cmake",
+            &["-E", "copy_directory", "/project", "-t", "/build/out"],
+            "allowed",
+        ),
+        // A native subcommand can start a process or write a path from an option.
+        (
+            "wefti",
+            &["env", "--", "/outside/evil"],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        (
+            "wefti",
+            &["fmt", "--output=/private/data"],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        ("wefti", &["build"], "WEFTI_HERMETIC_PROCESS"),
+        (
+            "wefti",
+            &["ctest", "-S", "x.cmake"],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        ("wefti", &["--version"], "allowed"),
+        ("cmake", &["-P", "/project/CMakeLists.txt"], "allowed"),
+    ];
+    for (program, args, expected) in cases {
+        let (child, runtime) = child_run(HermeticMode::Strict, program, args)?;
+        let code = child.map_or_else(|code| code, |_| "allowed".into());
+        assert_eq!(code, *expected, "{program} {args:?}");
+        assert_eq!(
+            runtime.denied(),
+            *expected != "allowed",
+            "{program} {args:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn warn_records_a_child_operation_that_the_policy_cannot_check() -> HostResult<()> {
+    for args in [
+        ["-E", "__run_co_compile", "--", "cc"].as_slice(),
+        [
+            "-E",
+            "tar",
+            "cf",
+            "/build/a.tar",
+            "--files-from=/build/list",
+        ]
+        .as_slice(),
+    ] {
+        let (child, runtime) = child_run(HermeticMode::Warn, "cmake", args)?;
+        assert!(child.is_ok(), "cmake {args:?}");
+        assert!(!runtime.denied());
+        let records = runtime.host.state().auditor.records().len();
+        assert_eq!(records, 1, "cmake {args:?}");
     }
     Ok(())
 }

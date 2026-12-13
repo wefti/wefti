@@ -46,6 +46,23 @@ const COPY_TOOLS: &[&[u8]] = &[
     b"copy_if_newer",
 ];
 
+/// Tools that do not start a process. The fallback check makes the working
+/// directory and each operand a write path.
+const GENERATOR_TOOLS: &[&[u8]] = &[
+    b"bin2c",
+    b"cmake_cl_compile_depends",
+    b"cmake_copy_f90_mod",
+    b"cmake_depends",
+    b"cmake_echo_color",
+    b"cmake_ninja_depends",
+    b"cmake_ninja_dyndep",
+    b"cmake_progress_report",
+    b"cmake_progress_start",
+    b"cmake_symlink_executable",
+    b"cmake_symlink_library",
+    b"cmake_transform_depfile",
+];
+
 const REGISTRY_TOOLS: &[&[u8]] = &[
     b"delete_regv",
     b"env_vs8_wince",
@@ -58,6 +75,9 @@ const SUBCOMMANDS: &[&[u8]] = &[
     b"audit",
     b"build",
     b"cache",
+    b"ccmake",
+    b"cpack",
+    b"ctest",
     b"diff-config",
     b"doctor",
     b"env",
@@ -220,6 +240,13 @@ fn check_one<'a>(host: &HermeticHost, command: &Command<'a>) -> HostResult<Optio
             check_tool(host, command, args.get(1..).unwrap_or_default())
         }
         ("wefti", Some(name)) if SUBCOMMANDS.contains(&name) => {
+            // A native subcommand reads options and files that this check does not
+            // parse, and it can start other processes.
+            unchecked(
+                host,
+                ViolationKind::UnapprovedProcess,
+                &[b"wefti ", name].concat(),
+            )?;
             if matches!(name, b"self-update" | b"shim") {
                 host.guard_write_path(&command.executable)?;
             }
@@ -336,15 +363,11 @@ fn check_tool<'a>(
             }
         }
         _ if COPY_TOOLS.contains(&name) => {
-            let (destination, sources) = match rest {
-                [flag, destination, sources @ ..] if flag == "-t" => (Some(destination), sources),
-                [sources @ .., destination] => (Some(destination), sources),
-                [] => (None, rest),
-            };
+            let (destinations, sources) = copy_operands(rest);
             for source in sources {
                 host.guard_path(&local(source))?;
             }
-            if let Some(destination) = destination {
+            for destination in destinations {
                 host.guard_write_path(&local(destination))?;
             }
         }
@@ -395,6 +418,15 @@ fn check_tool<'a>(
             require_allowed(decision, ViolationKind::RegistryRead)?;
         }
         _ => {
+            if !GENERATOR_TOOLS.contains(&name) {
+                // The tool can start a process, for example a compiler or a
+                // linker, or the tool is unknown.
+                unchecked(
+                    host,
+                    ViolationKind::UnapprovedProcess,
+                    &[b"cmake -E ", name].concat(),
+                )?;
+            }
             host.guard_write_path(&command.cwd)?;
             for file in files() {
                 host.guard_write_path(&local(file))?;
@@ -402,6 +434,35 @@ fn check_tool<'a>(
         }
     }
     Ok(None)
+}
+
+/// Record an operation that the policy cannot check. Strict mode denies it.
+fn unchecked(host: &HermeticHost, kind: ViolationKind, operation: &[u8]) -> HostResult<()> {
+    let decision = host.audit(|audit, site| audit.check_unchecked_operation(site, kind, operation));
+    require_allowed(decision, kind)
+}
+
+/// Split the operands of a copy tool into destinations and sources.
+///
+/// Each `-t <dir>` at any position names a destination, and the other operands
+/// are sources. Without `-t`, the last operand is the destination.
+fn copy_operands(args: &[BString]) -> (Vec<&BString>, Vec<&BString>) {
+    let mut destinations = Vec::new();
+    let mut sources = Vec::new();
+    let mut operands = args.iter();
+    while let Some(arg) = operands.next() {
+        if arg == "-t" {
+            destinations.extend(operands.next());
+        } else {
+            sources.push(arg);
+        }
+    }
+    if destinations.is_empty()
+        && let Some(destination) = sources.pop()
+    {
+        destinations.push(destination);
+    }
+    (destinations, sources)
 }
 
 fn nested<'a>(
@@ -440,6 +501,13 @@ fn check_tar(host: &HermeticHost, cwd: &Path, args: &[BString]) -> HostResult<()
             members = true;
         } else if !members && arg.starts_with(b"-") {
             if let Some(list) = arg.strip_prefix(b"--files-from=") {
+                // The policy does not check the members that the list file
+                // names, and the file can change after a check.
+                unchecked(
+                    host,
+                    ViolationKind::OutOfTreePathRead,
+                    b"cmake -E tar --files-from=",
+                )?;
                 host.guard_path(&local(list))?;
             }
         } else {

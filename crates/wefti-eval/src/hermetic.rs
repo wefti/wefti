@@ -707,6 +707,7 @@ enum InputIdentity {
     Env(BString),
     Path(PathBuf),
     Remote(String, Option<String>),
+    Operation(BString),
 }
 
 /// Checks inputs and retains a bounded set of distinct records for one configure.
@@ -1039,6 +1040,28 @@ impl HermeticAuditor {
             InputIdentity::Env(name.into()),
             display_text(&String::from_utf8_lossy(name)),
             "Remove the change. A child process keeps the hermetic settings of the configure."
+                .into(),
+            bundled,
+        )
+    }
+
+    /// Check a child operation whose inputs or processes the policy cannot check,
+    /// for example a `cmake -E` tool that starts a compiler. `operation` names
+    /// the operation, and `kind` is the access that the policy cannot check.
+    /// Warning mode records the operation, and strict mode denies it.
+    pub fn check_unchecked_operation(
+        &mut self,
+        site: &HermeticSite,
+        kind: ViolationKind,
+        operation: &[u8],
+    ) -> AuditOutcome<'_> {
+        let bundled = self.is_bundled_site(site);
+        self.record(
+            site,
+            kind,
+            InputIdentity::Operation(operation.into()),
+            display_text(&String::from_utf8_lossy(operation)),
+            "The hermetic policy cannot check this operation. Run it after the configure step."
                 .into(),
             bundled,
         )

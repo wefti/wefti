@@ -37,6 +37,34 @@ fn off_warn_and_strict_apply_to_each_observation() {
 }
 
 #[test]
+fn an_unchecked_operation_warns_or_is_denied_with_its_own_record() {
+    let host = host();
+    for (mode, expected) in [
+        (HermeticMode::Off, AuditDecision::Allow),
+        (HermeticMode::Warn, AuditDecision::Warn),
+        (HermeticMode::Strict, AuditDecision::Deny),
+    ] {
+        let mut auditor = HermeticAuditor::new(mode, HermeticPolicy::from_host(&host, []));
+        let site = site();
+        let outcome = auditor.check_unchecked_operation(
+            &site,
+            ViolationKind::UnapprovedProcess,
+            b"cmake -E vs_link_exe",
+        );
+        assert_eq!(outcome.decision, expected);
+        let value = outcome.diagnostic.map(|record| record.value.clone());
+        if mode == HermeticMode::Off {
+            assert_eq!(value, None);
+        } else {
+            assert_eq!(value.as_deref(), Some("cmake -E vs_link_exe"));
+        }
+        // The operation does not share a record with a program of the same name.
+        let program = auditor.check_process(&host, &site, Path::new("cmake -E vs_link_exe"));
+        assert_eq!(program.diagnostic.is_some(), mode != HermeticMode::Off);
+    }
+}
+
+#[test]
 fn applies_environment_and_process_allowlists() -> Result<(), Box<dyn std::error::Error>> {
     let host = host();
     host.env_set(b"WEFTI_HERMETIC_ALLOW_ENV", Some(b"SDKROOT; CUSTOM"));
