@@ -3757,6 +3757,67 @@ fn final_rule_expansion_names_unknown_placeholders_but_keeps_generator_expressio
 }
 
 #[test]
+fn dropped_definition_warnings_follow_directory_pre_order_then_definition_order() -> TestResult {
+    let mut model = fixture("Linux");
+    let debug = ConfigId("Debug".into());
+    let a = model.add_directory(
+        DirId::ROOT,
+        "/project/a".into(),
+        "/build/a".into(),
+        Default::default(),
+    )?;
+    let b = model.add_directory(
+        DirId::ROOT,
+        "/project/b".into(),
+        "/build/b".into(),
+        Default::default(),
+    )?;
+    let c = model.add_directory(
+        a,
+        "/project/a/c".into(),
+        "/build/a/c".into(),
+        Default::default(),
+    )?;
+    let mut targets = Vec::new();
+    for (name, dir) in [
+        ("b1", b),
+        ("c0", c),
+        ("a0", a),
+        ("r0", DirId::ROOT),
+        ("b0", b),
+    ] {
+        let mut raw = raw_target(name, TargetKind::StaticLibrary);
+        raw.dir = dir;
+        let mut target = resolve_target(&mut model, raw, &debug, &["x.c"])?;
+        for group in &mut target.compile_groups {
+            group.defines = vec![bt(&format!("{}=#", name.to_uppercase()))];
+        }
+        targets.push(target);
+    }
+    for generator in [
+        wefti_model::GeneratorKind::Ninja,
+        wefti_model::GeneratorKind::UnixMakefiles,
+    ] {
+        model.generator = Some(generator);
+        let host = wefti_host::PureHost::new("/project".into(), "/usr/bin/cmake".into());
+        compile::dropped_define_warnings(&model, &host, &targets);
+        let stderr = host
+            .events()
+            .into_iter()
+            .filter(|event| event.stream == wefti_host::Stream::Stderr)
+            .flat_map(|event| event.bytes.to_vec())
+            .collect::<Vec<_>>();
+        let stderr = String::from_utf8(stderr)?;
+        let dropped = stderr
+            .lines()
+            .filter_map(|line| line.strip_prefix("CMake is dropping a preprocessor definition: "))
+            .collect::<Vec<_>>();
+        assert_eq!(dropped, ["R0=#", "A0=#", "C0=#", "B1=#", "B0=#"]);
+    }
+    Ok(())
+}
+
+#[test]
 fn compile_lines_drop_function_style_and_hash_definitions_with_one_warning_each() -> TestResult {
     let mut model = fixture("Linux");
     let debug = ConfigId("Debug".into());
@@ -3828,7 +3889,7 @@ fn compile_lines_drop_function_style_and_hash_definitions_with_one_warning_each(
     );
 
     let host = wefti_host::PureHost::new("/project".into(), "/usr/bin/cmake".into());
-    compile::dropped_define_warnings(model.generator, &host, &[t, u, t_release]);
+    compile::dropped_define_warnings(&model, &host, &[t, u, t_release]);
     let stderr = host
         .events()
         .into_iter()

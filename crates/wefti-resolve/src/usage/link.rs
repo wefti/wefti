@@ -1085,7 +1085,9 @@ fn legacy_link_interface(target: &Target, config: &ConfigId) -> Option<LinkItem>
         opens_lookup_scope: false,
         closes_lookup_scope: false,
         scope: None,
-        text: BT::new(value.clone(), target.backtrace.clone()),
+        // CMake gives a legacy property entry no backtrace, so a diagnostic about it
+        // has no call stack.
+        text: BT::new(value.clone(), wefti_diag::Backtrace::default()),
         lookup_dir: target.dir,
     })
 }

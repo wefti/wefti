@@ -979,16 +979,34 @@ fn unique_target_defines(group: &CompileGroup) -> impl Iterator<Item = &BT<BStri
         .filter(move |define| seen.insert(define.value.as_slice()))
 }
 
+/// Return the position of each directory in a root-first depth-first walk of the
+/// `add_subdirectory()` tree.
+fn directory_pre_order(model: &ProjectModel) -> HashMap<DirId, usize> {
+    let mut order = HashMap::new();
+    let mut pending = vec![DirId::ROOT];
+    while let Some(dir) = pending.pop() {
+        if order.contains_key(&dir) {
+            continue;
+        }
+        order.insert(dir, order.len());
+        pending.extend(model.dir(dir).children.iter().rev());
+    }
+    order
+}
+
 /// Warn once for each preprocessor definition that the Makefile and Ninja compile lines drop.
 ///
-/// Source definitions warn for each source. Target definitions warn once for each unique
-/// value, target, configuration, and language. Ninja warns in source order. The Makefile
-/// generators warn for the target definitions of each language first, then for the sources.
+/// The targets warn in directory pre-order (the `add_subdirectory()` tree, parents
+/// first), then in definition order inside each directory. Source definitions warn for
+/// each source. Target definitions warn once for each unique value, target,
+/// configuration, and language. Ninja warns in source order. The Makefile generators warn
+/// for the target definitions of each language first, then for the sources.
 pub(crate) fn dropped_define_warnings(
-    generator: Option<GeneratorKind>,
+    model: &ProjectModel,
     host: &dyn wefti_host::Host,
     targets: &[ResolvedTarget],
 ) {
+    let generator = model.generator;
     if generator.is_some_and(GeneratorKind::is_ide) {
         return;
     }
@@ -1000,6 +1018,11 @@ pub(crate) fn dropped_define_warnings(
     for facts in targets {
         by_target.entry(facts.id).or_default().push(facts);
     }
+    let dir_order = directory_pre_order(model);
+    by_target.sort_by_cached_key(|id, _| {
+        let dir = model.target(*id).map_or(DirId::ROOT, |target| target.dir);
+        (dir_order.get(&dir).copied().unwrap_or(usize::MAX), *id)
+    });
     for facts in by_target.into_values().flatten() {
         let groups: Vec<_> = facts
             .compile_units

@@ -2125,3 +2125,46 @@ fn linker_language_read_in_usage_requirements_follows_linked_archives() {
     assert_eq!(definitions(app), "LL=CXX");
     assert_eq!(definitions(other), "OL=CXX");
 }
+
+#[test]
+fn imported_link_interface_libraries_entries_have_no_backtrace() {
+    let mut model = model("Linux");
+    let frame = wefti_diag::Frame {
+        file: std::sync::Arc::from(b"/src/FindDep.cmake".as_slice()),
+        line: 7,
+        name: None,
+        kind: FrameKind::Command,
+    };
+    let imported = model
+        .add_target(Target::new(
+            "dep".into(),
+            TargetKind::SharedLibrary,
+            TargetOrigin::Imported(ImportedVisibility::Global),
+            DirId::ROOT,
+            Backtrace::default().push(frame),
+            PolicyMap::default(),
+        ))
+        .unwrap();
+    prop(&mut model, imported, "IMPORTED_LOCATION", "/opt/libdep.so");
+    prop(
+        &mut model,
+        imported,
+        "IMPORTED_LINK_INTERFACE_LIBRARIES",
+        "legacy",
+    );
+    let app = add(&mut model, "app", TargetKind::Executable);
+    link(&mut model, app, false, &["dep"]);
+    let ctx = EvalContext {
+        config: ConfigId("Release".into()),
+        ..Default::default()
+    };
+    let items = UsageResolver::new(&model)
+        .collect_link_items(app, &ctx)
+        .unwrap();
+    assert_eq!(link_line(&items), "dep;legacy");
+    let legacy = items
+        .iter()
+        .find(|item| item.text.value == "legacy")
+        .unwrap();
+    assert!(legacy.text.backtrace.is_empty());
+}
