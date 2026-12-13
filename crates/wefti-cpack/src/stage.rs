@@ -85,6 +85,10 @@ pub(crate) fn install(
         };
         let scripts = cfg.list(install_scripts);
         if !scripts.is_empty() {
+            log(
+                host.as_ref(),
+                format!("- Install scripts: {}", list::join(&scripts)),
+            );
             let prefix = install_prefix(&cfg, b"CPACK_INSTALL_PREFIX");
             let location = InstallLocation::new(&cfg, staging, prefix)?;
             let _env = location.environment(host.as_ref());
@@ -197,7 +201,7 @@ fn install_projects(
         let build = absolute(cwd, build);
         for config in &configs {
             if stage_project {
-                preinstall(host.as_ref(), cfg, build_generator, &build, config)?;
+                preinstall(host.as_ref(), cfg, build_generator, &build, config, project)?;
             }
             log(
                 host.as_ref(),
@@ -362,8 +366,19 @@ impl InstallLocation {
         let use_destdir = uses_destdir(cfg);
         let mut directory = root.to_owned();
         directory.extend(relative_install_path(configured_prefix)?.iter());
+        // Without DESTDIR, CPack appends the packaging prefix to the staging directory
+        // as text, so a trailing slash stays and an empty prefix means `/`. A relative
+        // prefix stays below the staging directory.
         let prefix = if use_destdir {
             configured_prefix.into()
+        } else if configured_prefix.is_empty() || configured_prefix.starts_with(b"/") {
+            let mut prefix = from_native(root);
+            prefix.extend_from_slice(if configured_prefix.is_empty() {
+                b"/"
+            } else {
+                configured_prefix
+            });
+            prefix
         } else {
             from_native(&directory)
         };
@@ -411,7 +426,7 @@ fn install_project(
     if !config.is_empty() {
         cx.set_var(b"BUILD_TYPE", config.into());
     }
-    if !component.is_empty() && component != b"ALL" {
+    if !component.is_empty() && !component.eq_ignore_ascii_case(b"ALL") {
         cx.set_var(b"CMAKE_INSTALL_COMPONENT", component.into());
     }
     if let Some(permissions) = configured_permissions(cfg).filter(|p| !p.is_empty()) {
@@ -774,6 +789,7 @@ fn preinstall(
     generator: &[u8],
     build: &Path,
     config: &[u8],
+    project: &BString,
 ) -> Result<(), CpackError> {
     if cfg.on(b"CPACK_SKIP_PREINSTALL")
         || !matches!(
@@ -802,6 +818,7 @@ fn preinstall(
         args.extend(["--config".into(), config.into()]);
     }
     let program = from_native(&cmake_executable(host)?);
+    log(host, format!("- Run preinstall target for: {project}"));
     let output = host.run(
         &RunRequest {
             pipeline: vec![CommandSpec { program, args }],

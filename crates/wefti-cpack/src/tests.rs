@@ -570,6 +570,70 @@ file(WRITE "${CMAKE_INSTALL_PREFIX}/${BUILD_TYPE}" "staged")
     );
 }
 
+#[test]
+#[cfg_attr(windows, ignore = "the expected paths are POSIX paths")]
+fn install_scripts_and_projects_see_the_text_prefix_and_any_case_all_component() {
+    let host = memory_host();
+    write(
+        host.as_ref(),
+        "/work/CPackConfig.cmake",
+        br#"
+set(CPACK_GENERATOR TAR)
+set(CPACK_PACKAGE_NAME demo)
+set(CPACK_PACKAGE_VERSION 1)
+set(CPACK_PACKAGE_FILE_NAME demo)
+set(CPACK_PACKAGE_DIRECTORY "/work/out")
+set(CPACK_CMAKE_GENERATOR "Unix Makefiles")
+set(CPACK_INSTALL_CMAKE_PROJECTS "/work/build;demo;all;/")
+set(CPACK_INSTALL_SCRIPTS "/work/one.cmake;/work/two.cmake")
+set(CMAKE_COMMAND "/other/bin/cmake")
+"#,
+    );
+    for name in ["one", "two"] {
+        write(
+            host.as_ref(),
+            format!("/work/{name}.cmake"),
+            format!("file(APPEND \"/work/log\" \"{name}=${{CMAKE_INSTALL_PREFIX}}\\n\")\n")
+                .as_bytes(),
+        );
+    }
+    write(host.as_ref(), "/work/build/CMakeCache.txt", b"");
+    write(
+        host.as_ref(),
+        "/work/build/cmake_install.cmake",
+        br#"
+if(DEFINED CMAKE_INSTALL_COMPONENT)
+  message(FATAL_ERROR "component ${CMAKE_INSTALL_COMPONENT}")
+endif()
+file(APPEND "/work/log" "project=${CMAKE_INSTALL_PREFIX}\n")
+"#,
+    );
+    host.set_command_handler(|_, _, _| {
+        Ok(RunOutput {
+            results: vec![ProcessResult::Exited(0)],
+            ..Default::default()
+        })
+    })
+    .unwrap();
+    assert_eq!(invoke(host.clone(), &[]), 0);
+    let stage = "/work/out/_CPack_Packages/TAR/demo/";
+    assert_eq!(
+        read(host.as_ref(), Path::new("/work/log")),
+        format!("one={stage}\ntwo={stage}\nproject={stage}\n").as_bytes()
+    );
+    let stdout = host.stream_bytes(Stream::Stdout).to_string();
+    assert!(
+        stdout.contains(concat!(
+            "CPack: - Install scripts: /work/one.cmake;/work/two.cmake\n",
+            "CPack: - Install script: /work/one.cmake\n",
+            "CPack: - Install script: /work/two.cmake\n",
+            "CPack: - Run preinstall target for: demo\n",
+            "CPack: - Install project: demo []\n",
+        )),
+        "{stdout}"
+    );
+}
+
 #[derive(Debug, PartialEq, Eq)]
 struct Entry {
     mode: u32,
