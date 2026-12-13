@@ -14,6 +14,7 @@ mod debug;
 mod diagnostics;
 pub(crate) mod extensions;
 mod generator;
+pub(crate) use generator::select as select_generator;
 mod presets;
 mod trace;
 

@@ -406,6 +406,45 @@ fn fresh_clears_build_metadata_only_when_cache_exists() {
 }
 
 #[test]
+fn preset_generator_is_checked_like_the_g_option() {
+    let host = new_host();
+    seed(&host, "/work/CMakeLists.txt", PROJECT);
+    seed(
+        &host,
+        "/work/CMakePresets.json",
+        r#"{"version": 3, "configurePresets": [
+  {"name": "bad", "generator": "Invalid Generator", "binaryDir": "${sourceDir}/bad"},
+  {"name": "extra", "generator": "CodeBlocks - Ninja", "binaryDir": "${sourceDir}/extra"},
+  {"name": "empty", "generator": "", "binaryDir": "${sourceDir}/empty"}
+]}"#,
+    );
+
+    let run = cmake(&host, &["-S", "/work", "--preset=bad"]);
+    assert_eq!(run.code, 1, "{}", run.stderr);
+    assert!(
+        run.stderr.starts_with(
+            "CMake Error: Could not create named generator Invalid Generator\n\nGenerators\n"
+        ),
+        "{}",
+        run.stderr
+    );
+    assert!(!exists(&host, "/work/bad"));
+
+    let run = success(&host, &["-S", "/work", "--preset=extra"]);
+    assert!(run.stderr.contains("    CodeBlocks\n"), "{}", run.stderr);
+    assert_eq!(
+        cache_value(&host, "/work/extra", "CMAKE_GENERATOR").as_deref(),
+        Some("Ninja")
+    );
+
+    success(&host, &["-S", "/work", "--preset=empty"]);
+    assert_eq!(
+        cache_value(&host, "/work/empty", "CMAKE_GENERATOR").as_deref(),
+        Some("Unix Makefiles")
+    );
+}
+
+#[test]
 fn path_definitions_use_the_preset_home() {
     let host = new_host();
     host.env_set(b"HOME", Some(b"/process-home"));

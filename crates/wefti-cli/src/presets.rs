@@ -463,8 +463,12 @@ pub(crate) fn apply(host: &dyn Host, src: &Path, opts: &mut Options) -> Result<A
             }
             1
         })?;
-    if opts.generator.is_none() {
-        opts.generator = resolved.generator;
+    if opts.generator.is_none()
+        && let Some(name) = resolved.generator.filter(|name| !name.is_empty())
+    {
+        // `cmake::CreateGlobalGenerator` checks a preset generator as it
+        // checks `-G`, before the build tree exists.
+        opts.generator = Some(options::select_generator(host, &name).ok_or(1)?);
     }
     let binary = resolved
         .binary_dir

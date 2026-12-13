@@ -75,6 +75,24 @@ fn warn_extra_generator(host: &dyn Host, extra: &[u8]) {
     );
 }
 
+/// The generator that `name` selects, as `-G` and a configure preset name it.
+///
+/// An extra generator name such as `CodeBlocks - Ninja` prints the deprecation
+/// warning and selects its base generator. An unknown name prints the CMake
+/// "Could not create named generator" error and the generator list, and gives
+/// `None`.
+pub(crate) fn select(host: &dyn Host, name: &[u8]) -> Option<BString> {
+    if is_generator(name) {
+        Some(BString::from(name))
+    } else if let Some((extra, base)) = split_extra_generator(name) {
+        warn_extra_generator(host, extra);
+        Some(BString::from(base))
+    } else {
+        generator_error(host, Some(name));
+        None
+    }
+}
+
 pub(super) fn parse(
     arg: &mut Argument<'_, '_>,
     opts: &mut Options,
@@ -84,15 +102,7 @@ pub(super) fn parse(
         b"-G" => {
             let maybe = arg.value().filter(|v| !v.is_empty());
             if let Some(name) = maybe {
-                if is_generator(name) {
-                    opts.generator = Some(BString::from(name));
-                } else if let Some((extra, base)) = split_extra_generator(name) {
-                    warn_extra_generator(host, extra);
-                    opts.generator = Some(BString::from(base));
-                } else {
-                    generator_error(host, Some(name));
-                    return Err(String::new());
-                }
+                opts.generator = Some(select(host, name).ok_or_else(String::new)?);
             } else {
                 generator_error(host, None);
                 return Err(String::new());
