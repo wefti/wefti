@@ -156,6 +156,9 @@ pub(crate) struct Graph<'a> {
     pub(crate) launcher_slots: BTreeMap<BString, usize>,
     compile_inputs: Option<&'a std::collections::BTreeMap<BString, Vec<BString>>>,
     aliases: Vec<BString>,
+    /// The entries of `aliases` as a set, for constant-time membership
+    /// checks. It is filled after `disambiguate_aliases`.
+    alias_set: HashSet<BString>,
     extra_aliases: BTreeMap<BString, Vec<BString>>,
     artifact_targets: HashSet<usize>,
     producers: HashMap<BString, usize>,
@@ -276,6 +279,7 @@ impl<'a> Graph<'a> {
             launcher_slots: BTreeMap::new(),
             compile_inputs: None,
             aliases: Vec::with_capacity(input.targets.len()),
+            alias_set: HashSet::new(),
             extra_aliases: BTreeMap::new(),
             artifact_targets: HashSet::new(),
             producers: HashMap::with_capacity(input.steps.len()),
@@ -667,6 +671,7 @@ impl<'a> Graph<'a> {
                 .or_insert_with(|| graph.step_owner.get(&index).copied().unwrap_or(0));
         }
         graph.disambiguate_aliases();
+        graph.alias_set = graph.aliases.iter().cloned().collect();
         graph.compute_target_artifacts(artifacts, model);
         graph.collect_assumed_sources(model);
         graph.connect_targets()?;
@@ -1310,7 +1315,7 @@ impl<'a> Graph<'a> {
     }
 
     pub(crate) fn prep_output_is_reserved(&self, name: &BString) -> bool {
-        self.has_target(name) || self.aliases.contains(name)
+        self.has_target(name) || self.alias_set.contains(name)
     }
 
     pub(crate) fn file_dependency(&self, path: &[u8]) -> Option<BString> {
@@ -2520,6 +2525,7 @@ impl Graph<'_> {
             launcher_slots,
             compile_inputs,
             aliases,
+            alias_set: _,
             extra_aliases,
             artifact_targets,
             producers,

@@ -5920,3 +5920,37 @@ fn custom_descriptions_follow_comment_and_command_kind() {
         assert_eq!(desc, description, "{edge}");
     }
 }
+
+#[test]
+fn many_target_aliases_are_reserved_and_emitted_once() -> Result<(), Box<dyn std::error::Error>> {
+    use std::collections::BTreeMap;
+
+    let count = 4_000usize;
+    let targets = (0..count)
+        .map(|i| GraphTarget {
+            name: format!("t_{i:05}").into(),
+            steps: Vec::new(),
+            depends: Vec::new(),
+            in_all: true,
+        })
+        .collect();
+    let build_graph = BuildGraph {
+        targets,
+        ..BuildGraph::default()
+    };
+    let artifacts = BTreeMap::new();
+    let graph = Graph::new(&build_graph, &artifacts, Path::new("/work/build"), None)?;
+    for i in 0..count {
+        assert!(graph.prep_output_is_reserved(&BString::from(format!("t_{i:05}"))));
+    }
+    assert!(!graph.prep_output_is_reserved(&BString::from("not_a_target")));
+
+    let mut ninja = graph.manifest();
+    graph.emit_entry_aliases(&mut ninja);
+    let text = String::from_utf8(ninja.0)?;
+    for i in [0, count / 2, count - 1] {
+        let edge = format!("build t_{i:05}: phony");
+        assert!(text.matches(&edge).count() <= 1, "{edge} repeats");
+    }
+    Ok(())
+}

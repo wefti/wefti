@@ -38,7 +38,7 @@ impl Graph<'_> {
             let output = qualified(&name, suffix);
             if self.producers.contains_key(&output)
                 || reserved.contains(&output)
-                || self.aliases.contains(&output)
+                || self.alias_set.contains(&output)
             {
                 continue;
             }
