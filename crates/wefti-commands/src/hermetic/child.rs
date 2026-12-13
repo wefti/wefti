@@ -223,7 +223,7 @@ fn entry_point(command: &Command<'_>) -> Option<&'static str> {
                 path.file_name()
             };
             let name = name?.to_str()?;
-            ["wefti", "cmake", "ctest", "cpack"]
+            ["wefti", "cmake", "ctest", "cpack", "ccmake"]
                 .into_iter()
                 .find(|entry| *entry == name)
         })
@@ -233,26 +233,20 @@ fn check_one<'a>(host: &HermeticHost, command: &Command<'a>) -> HostResult<Optio
     let Some(entry) = entry_point(command) else {
         return Ok(None);
     };
-    let local = |value: &[u8]| command.cwd.join(path::to_native(value));
     let args = command.args;
     match (entry, args.first().map(|arg| arg.as_slice())) {
         ("wefti" | "cmake", Some(b"-E")) => {
             check_tool(host, command, args.get(1..).unwrap_or_default())
         }
         ("wefti", Some(name)) if SUBCOMMANDS.contains(&name) => {
-            // A native subcommand reads options and files that this check does not
-            // parse, and it can start other processes.
-            unchecked(
+            check_subcommand(
                 host,
-                ViolationKind::UnapprovedProcess,
+                command,
                 &[b"wefti ", name].concat(),
+                args.get(1..).unwrap_or_default(),
             )?;
             if matches!(name, b"self-update" | b"shim") {
                 host.guard_write_path(&command.executable)?;
-            }
-            host.guard_write_path(&command.cwd)?;
-            for arg in args.iter().skip(1).filter(|arg| !arg.starts_with(b"-")) {
-                host.guard_write_path(&local(arg))?;
             }
             Ok(None)
         }
@@ -260,12 +254,37 @@ fn check_one<'a>(host: &HermeticHost, command: &Command<'a>) -> HostResult<Optio
             check_options(host, command)?;
             Ok(None)
         }
-        (_, Some(b"--version" | b"--help")) | (_, None) => Ok(None),
-        _ => {
-            host.guard_write_path(&command.cwd)?;
+        // A direct `ctest`, `cpack`, or `ccmake` is the same program as
+        // `wefti ctest`, `wefti cpack`, or `wefti ccmake`.
+        (name, _) => {
+            check_subcommand(host, command, name.as_bytes(), args)?;
             Ok(None)
         }
     }
+}
+
+/// Check a native subcommand, for example `wefti ctest` or a direct `ctest`.
+///
+/// A native subcommand reads options and files that this check does not parse,
+/// and it can start other processes. Only a sole `--version` or `--help`
+/// argument is safe.
+fn check_subcommand(
+    host: &HermeticHost,
+    command: &Command<'_>,
+    operation: &[u8],
+    args: &[BString],
+) -> HostResult<()> {
+    if let [only] = args
+        && matches!(only.as_slice(), b"--version" | b"--help")
+    {
+        return Ok(());
+    }
+    unchecked(host, ViolationKind::UnapprovedProcess, operation)?;
+    host.guard_write_path(&command.cwd)?;
+    for arg in args.iter().filter(|arg| !arg.starts_with(b"-")) {
+        host.guard_write_path(&command.cwd.join(path::to_native(arg)))?;
+    }
+    Ok(())
 }
 
 fn check_options(host: &HermeticHost, command: &Command<'_>) -> HostResult<()> {

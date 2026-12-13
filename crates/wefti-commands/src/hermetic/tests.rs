@@ -1876,7 +1876,7 @@ fn child_run(
 ) -> HostResult<(Result<RunRequest, String>, HermeticRuntime)> {
     // PureHost reports PureOS by default. The child uses native file URLs.
     let (inner, runtime) = setup_on(mode, cfg!(windows))?;
-    for name in ["cmake", "curl", "wefti"] {
+    for name in ["cmake", "curl", "wefti", "ctest", "cpack", "ccmake"] {
         inner.symlink(&absolute("/bin/approved"), &absolute("/bin").join(name))?;
     }
     inner.seed_file(&absolute("/outside/evil"), b"")?;
@@ -2144,6 +2144,33 @@ fn strict_denies_child_operations_that_the_policy_cannot_check() -> HostResult<(
             *expected != "allowed",
             "{program} {args:?}"
         );
+    }
+    Ok(())
+}
+
+#[test]
+fn strict_checks_a_direct_ctest_cpack_or_ccmake_as_the_wefti_subcommand() -> HostResult<()> {
+    for name in ["ctest", "cpack", "ccmake"] {
+        let cases: &[(&[&str], &str)] = &[
+            (&[], "WEFTI_HERMETIC_PROCESS"),
+            (&["-S", "x.cmake"], "WEFTI_HERMETIC_PROCESS"),
+            (&["--version"], "allowed"),
+            (&["--help"], "allowed"),
+            (&["--version", "-S", "x.cmake"], "WEFTI_HERMETIC_PROCESS"),
+        ];
+        for (args, expected) in cases {
+            let wefti_args: Vec<&str> = std::iter::once(name).chain(args.iter().copied()).collect();
+            for (program, args) in [(name, *args), ("wefti", wefti_args.as_slice())] {
+                let (child, runtime) = child_run(HermeticMode::Strict, program, args)?;
+                let code = child.map_or_else(|code| code, |_| "allowed".into());
+                assert_eq!(code, *expected, "{program} {args:?}");
+                assert_eq!(
+                    runtime.denied(),
+                    *expected != "allowed",
+                    "{program} {args:?}"
+                );
+            }
+        }
     }
     Ok(())
 }
