@@ -1465,9 +1465,17 @@ pub(super) fn compile(
     };
     all_flags.extend(extra_flags.iter().map(encode));
     let flags = if ninja {
-        // Ninja trims the `FLAGS` binding; the rule adds the dependency flags after it.
+        // Ninja trims the `FLAGS` binding. The rule adds a space and the
+        // dependency flags after `$FLAGS`, also when `FLAGS` is empty.
         let flags = BString::from(join_words(all_flags).trim_ascii());
-        BString::from(join_words([flags].into_iter().chain(expanded_dep_flags)).trim_ascii())
+        match expanded_dep_flags
+            .as_deref()
+            .map(|dep_flags| dep_flags.trim_ascii())
+            .filter(|dep_flags| !dep_flags.is_empty())
+        {
+            Some(dep_flags) => BString::from([flags.as_slice(), b" ", dep_flags].concat()),
+            None => flags,
+        }
     } else {
         all_flags.extend(expanded_dep_flags.iter().map(encode));
         join_words(all_flags)
@@ -2397,6 +2405,43 @@ fn ninja_writes_dollar_by_its_origin_in_the_build_and_database_commands()
                 .into()
         )
     );
+    Ok(())
+}
+
+#[test]
+fn ninja_keeps_the_space_before_the_dependency_flags() -> Result<(), Box<dyn std::error::Error>> {
+    // The CMake 4.5.1 rule is `<DEFINES> <INCLUDES> $FLAGS -MD ...`, so empty
+    // `DEFINES`, `INCLUDES`, and `FLAGS` leave four spaces after the compiler.
+    for (flags, expected) in [
+        ("", "/usr/bin/cc    -MD -MT "),
+        ("-g", "/usr/bin/cc   -g -MD -MT "),
+    ] {
+        let (mut model, host) = dollar_project(GeneratorKind::Ninja, "Linux", "a.c", |_| {})?;
+        model.global.props.set("CMAKE_C_FLAGS".into(), flags.into());
+        let result = crate::pipeline::resolve_project(
+            &model,
+            &host,
+            &[],
+            &crate::ResolveOptions::default(),
+            true,
+            None,
+            &crate::CompileDbSelection::All,
+        )?;
+        let graph = result.graphs.first().ok_or("missing graph")?;
+        let (index, shell) = only_compile(graph)?;
+        assert!(shell.starts_with(expected), "{flags:?}: {shell:?}");
+        // The compilation database has no dependency flags and no empty fields.
+        let database = graph
+            .compile_db_commands
+            .get(&index)
+            .map(ToString::to_string)
+            .ok_or("missing database command")?;
+        let flags = if flags.is_empty() { "" } else { " -g" };
+        assert_eq!(
+            database,
+            format!("/usr/bin/cc{flags} -o CMakeFiles/app.dir/a.c.o -c /src/a.c")
+        );
+    }
     Ok(())
 }
 
