@@ -6,6 +6,7 @@ import argparse
 import ctypes
 from ctypes.util import find_library
 import hashlib
+import itertools
 import json
 import os
 from pathlib import Path
@@ -83,7 +84,7 @@ def run(command, cwd, env, data=None, *, control=False):
     return result
 
 
-def fuzz_file(path, exercise, options, *, mutation=mutate, protected=False):
+def fuzz_file(path, exercise, options, *, mutation=mutate):
     seed = path.read_bytes()
     rng = random.Random(options.seed)
     for index in range(options.iterations):
@@ -93,19 +94,62 @@ def fuzz_file(path, exercise, options, *, mutation=mutate, protected=False):
             exercise()
         except (ValueError, OSError, subprocess.SubprocessError) as error:
             raise ValueError(f"{path.name}, seed {options.seed}, iteration {index}. {error}") from error
-        if protected and index % 2 == 0 and path.is_file() and path.read_bytes() == changed:
-            raise ValueError(f"{path.name} kept a changed frame at iteration {index}.")
     path.write_bytes(seed)
 
 
-def configure(options, root, env, content, *flags):
+def configure(options, root, env, content, *flags, files=None):
     src = root / "src"
     src.mkdir()
-    (src / "CMakeLists.txt").write_text(content, encoding="utf-8")
+    for name, text in {"CMakeLists.txt": content, **(files or {})}.items():
+        (src / name).parent.mkdir(parents=True, exist_ok=True)
+        (src / name).write_text(text, encoding="utf-8")
     build = root / "build"
     command = [options.wefti, "-S", src, "-B", build, "-G", "Ninja", *flags]
     run(command, root, env, control=True)
     return src, build, command
+
+
+def replay_journal(options, root, env, content):
+    """Corrupt the journal before each configure that must decode it.
+
+    An unchanged project takes the no-op fast path, which does not read the journal.
+    Each configure therefore edits the top listfile, so that Wefti decodes the journal
+    to replay the unchanged child directory.
+    """
+    env = {**env, "WEFTI_MEASURE_REPLAY": "1"}
+    src, build, command = configure(options, root, env, content + "add_subdirectory(child)\n",
+                                    files={"child/CMakeLists.txt": "add_library(codec INTERFACE)\n"})
+    state = build / "CMakeFiles/wefti"
+    journal = state / "configure.v1.bin"
+    child = (src / "child/CMakeLists.txt").as_posix()
+    edits = itertools.count()
+
+    def edit_and_configure():
+        with (src / "CMakeLists.txt").open("a", encoding="utf-8") as listfile:
+            listfile.write(f"set(CODEC_EDIT {next(edits)})\n")
+        (state / "replay-result.v1.json").unlink(missing_ok=True)
+        run(command, root, env, control=True)
+        report = json.loads((state / "replay-result.v1.json").read_bytes())
+        return child in report.get("replayed", ())
+
+    def outputs():
+        return {path.relative_to(build).as_posix(): path.read_bytes() for path in sorted(build.rglob("*"))
+                if path.is_file() and not path.is_relative_to(state)}
+
+    if not edit_and_configure():
+        raise ValueError("The control configure did not replay the child directory from the journal.")
+    expected = outputs()
+
+    def exercise():
+        frame = journal.read_bytes()
+        if edit_and_configure() and checksum(frame[:-32]) != frame:
+            raise ValueError("Wefti replayed the child directory from a journal with a wrong checksum.")
+        if outputs() != expected:
+            raise ValueError("A changed journal changed the generated files.")
+        if not edit_and_configure():
+            raise ValueError("Wefti did not write a valid journal after a changed journal.")
+
+    fuzz_file(journal, exercise, options, mutation=replay_mutation)
 
 
 def project_surface(surface, options, root, env):
@@ -114,10 +158,7 @@ def project_surface(surface, options, root, env):
         _, build, _ = configure(options, root, env, content)
         fuzz_file(build / "CMakeCache.txt", lambda: run([options.wefti, "-N", "-B", build], root, env), options)
     elif surface == "replay-journal":
-        _, build, command = configure(options, root, env, content + "add_library(codec INTERFACE)\n")
-        snapshot = build / "CMakeFiles/wefti/configure.v1.bin"
-        fuzz_file(snapshot, lambda: run(command, root, env, control=True), options,
-                  mutation=replay_mutation, protected=True)
+        replay_journal(options, root, env, content)
     elif surface == "probe-cache":
         content = content.replace("Codec NONE", "Codec C")
         content += 'try_compile(OK SOURCE_FROM_CONTENT probe.c "int main(void) { return 0; }")\n'
@@ -180,10 +221,19 @@ def lsp(options, root, env):
         run(command, root, env, frame)
 
 
+def executable_path(value):
+    """Make a path absolute but keep its final name.
+
+    Wefti selects its persona from the name of the executable, so do not resolve a
+    `wefti-lsp` or `cmake` symlink to `wefti`.
+    """
+    return Path(os.path.abspath(value))
+
+
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
-    parser.add_argument("--wefti", type=lambda path: Path(path).resolve(), required=True)
-    parser.add_argument("--lsp", type=lambda path: Path(path).resolve())
+    parser.add_argument("--wefti", type=executable_path, required=True)
+    parser.add_argument("--lsp", type=executable_path)
     parser.add_argument("--surface", choices=SURFACES, action="append")
     parser.add_argument("--seed", type=int, default=1)
     parser.add_argument("--iterations", type=int, default=16)
