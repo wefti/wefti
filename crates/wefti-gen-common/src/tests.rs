@@ -807,6 +807,70 @@ mod differential {
     }
 
     #[test]
+    fn reinstalled_export_removes_stale_configuration_files() {
+        let host = NativeHost::new().unwrap();
+        let tools = [
+            b"WEFTI_TEST_REFERENCE_CMAKE".as_slice(),
+            b"WEFTI_TEST_EXECUTABLE",
+        ];
+        for tool in tools.into_iter().filter_map(|key| host.env_get(key)) {
+            let fixture = Fixture::new(&host);
+            fixture.file("prefix/lib/cmake/Foo/FooTargets.cmake", b"# old targets\n");
+            fixture.file(
+                "prefix/lib/cmake/Foo/FooTargets-release.cmake",
+                b"# stale\n",
+            );
+            let main = fixture.file("b/Export/FooTargets.cmake", b"# new targets\n");
+            let configuration =
+                fixture.file("b/Export/FooTargets-noconfig.cmake", b"# new noconfig\n");
+            let prefix = fixture.root.join("prefix");
+            let installed = prefix.join("lib/cmake/Foo");
+            let mut export = action(
+                "lib/cmake/Foo".into(),
+                InstallActionKind::Export { plan: 0 },
+            );
+            export.configurations.clear();
+            let mut per_configuration = export.clone();
+            per_configuration.kind = InstallActionKind::Export { plan: 1 };
+            let manifest = InstallManifest {
+                directories: Default::default(),
+                target_installers: Vec::new(),
+                actions: vec![export, per_configuration],
+            };
+            let build = fixture.root.join("b");
+            let prefix = from_native(&prefix);
+            let options = InstallScriptOptions {
+                prefix: prefix.as_slice(),
+                export_files: &[main, configuration],
+                ..InstallScriptOptions::default()
+            };
+            write_install_script(&manifest, &build, &options, &host).unwrap();
+            let output = fixture.run(
+                tool,
+                vec!["-P".into(), from_native(&build.join("cmake_install.cmake"))],
+            );
+            let stale = from_native(&installed.join("FooTargets-release.cmake"));
+            let message = format!(
+                "-- Old export file \"{}\" will be replaced.  Removing files [{}].",
+                from_native(&installed.join("FooTargets.cmake")),
+                stale
+            );
+            assert!(
+                String::from_utf8_lossy(&output.stdout).contains(&message),
+                "{output:?}"
+            );
+            assert!(
+                host.metadata(&to_native(&stale), wefti_host::Follow::Yes)
+                    .is_err()
+            );
+            assert_eq!(
+                read(&host, &installed.join("FooTargets-noconfig.cmake")),
+                b"# new noconfig\n"
+            );
+        }
+    }
+
+    #[test]
     fn install_script_runs_with_cmake_and_wefti() {
         let host = NativeHost::new().unwrap();
         let tools = [

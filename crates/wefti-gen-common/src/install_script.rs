@@ -7,6 +7,8 @@ mod strip;
 mod supplementary;
 
 #[cfg(test)]
+mod export_tests;
+#[cfg(test)]
 mod file_set_tests;
 #[cfg(test)]
 mod strip_tests;
@@ -311,6 +313,10 @@ fn render_payload(
                 .get(*plan)
                 .filter(|file| !file.is_empty())
                 .ok_or(GenError::MissingExport(*plan))?;
+            if let Some(stem) = main_export_stem(file, options.export_files) {
+                remove_stale_export_files(out, action, indent, file, stem);
+                out.extend_from_slice(indent);
+            }
             install_command(out, action, b"FILE");
             out.extend_from_slice(b" FILES ");
             raw_quote(out, file);
@@ -318,6 +324,94 @@ fn render_payload(
         }
     }
     Ok(())
+}
+
+/// Return the name stem of the main export file `file`, or `None` for a
+/// per-configuration export file.
+///
+/// The export files of one `install(EXPORT)` rule share one directory. The
+/// main file is `<stem>.cmake`, and each per-configuration file is
+/// `<stem>-<config>.cmake`.
+fn main_export_stem<'a>(file: &'a [u8], export_files: &[BString]) -> Option<&'a [u8]> {
+    let (directory, name) = split_export_file(file);
+    let stem = name.strip_suffix(b".cmake")?;
+    let is_configuration_file = export_files.iter().any(|other| {
+        let (other_directory, other_name) = split_export_file(other);
+        other.as_slice() != file
+            && other_directory == directory
+            && other_name
+                .strip_suffix(b".cmake")
+                .and_then(|other_stem| name.strip_prefix(other_stem))
+                .is_some_and(|rest| rest.starts_with(b"-"))
+    });
+    (!is_configuration_file).then_some(stem)
+}
+
+fn split_export_file(file: &[u8]) -> (&[u8], &[u8]) {
+    file.iter()
+        .rposition(|&byte| byte == b'/')
+        .and_then(|slash| Some((file.get(..slash)?, file.get(slash + 1..)?)))
+        .unwrap_or((b"", file))
+}
+
+/// Append the block that CMake 4.5.1 writes before it installs a main export
+/// file: if the installed `<stem>.cmake` differs from the new file, remove the
+/// installed `<stem>-*.cmake` files, because they can name stale targets.
+fn remove_stale_export_files(
+    out: &mut BString,
+    action: &InstallAction,
+    indent: &[u8],
+    file: &[u8],
+    stem: &[u8],
+) {
+    let mut installed = BString::from("$ENV{DESTDIR}");
+    if !wefti_host::path::to_native(&action.destination).is_absolute() {
+        installed.extend_from_slice(b"${CMAKE_INSTALL_PREFIX}/");
+    }
+    installed.extend_from_slice(&action.destination);
+    installed.push(b'/');
+    let mut pattern = installed.clone();
+    pattern.extend_from_slice(stem);
+    pattern.extend_from_slice(b"-*.cmake");
+    installed.extend_from_slice(stem);
+    installed.extend_from_slice(b".cmake");
+    // `render_payload` already wrote the indent of the first line.
+    let mut first = true;
+    let mut line = |parts: &[&[u8]]| {
+        if !std::mem::take(&mut first) {
+            out.extend_from_slice(indent);
+        }
+        for part in parts {
+            out.extend_from_slice(part);
+        }
+        out.push(b'\n');
+    };
+    line(&[b"if(EXISTS \"", &installed, b"\")"]);
+    line(&[b"  file(DIFFERENT _cmake_export_file_changed FILES"]);
+    line(&[b"       \"", &installed, b"\""]);
+    line(&[b"       \"", file, b"\")"]);
+    line(&[b"  if(_cmake_export_file_changed)"]);
+    line(&[
+        b"    file(GLOB _cmake_old_config_files \"",
+        &pattern,
+        b"\")",
+    ]);
+    line(&[b"    if(_cmake_old_config_files)"]);
+    line(&[
+        br#"      string(REPLACE ";" ", " _cmake_old_config_files_text "${_cmake_old_config_files}")"#,
+    ]);
+    line(&[
+        br#"      message(STATUS "Old export file \""#,
+        &installed,
+        br#"\" will be replaced.  Removing files [${_cmake_old_config_files_text}].")"#,
+    ]);
+    line(&[b"      unset(_cmake_old_config_files_text)"]);
+    line(&[b"      file(REMOVE ${_cmake_old_config_files})"]);
+    line(&[b"    endif()"]);
+    line(&[b"    unset(_cmake_old_config_files)"]);
+    line(&[b"  endif()"]);
+    line(&[b"  unset(_cmake_export_file_changed)"]);
+    line(&[b"endif()"]);
 }
 
 fn install_command(out: &mut BString, action: &InstallAction, file_type: &[u8]) {
