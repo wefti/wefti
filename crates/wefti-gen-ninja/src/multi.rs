@@ -123,6 +123,7 @@ pub(super) fn generate_multi(
         BString::default()
     };
     prepare_directory(host, build_dir)?;
+    crate::write_target_directories(result, host, build_dir, model, true)?;
     crate::write_swift_output_maps(&graphs, host, build_dir)?;
     let verify_globs = wefti_gen_common::glob::write_verification(model, build_dir, host)?;
     let exports = model

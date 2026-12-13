@@ -22,6 +22,7 @@ pub mod ide;
 pub mod install_script;
 pub mod link_response;
 pub mod sbom;
+pub mod target_directories;
 
 pub use install_script::write_supplementary_outputs;
 

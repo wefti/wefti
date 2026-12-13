@@ -41,7 +41,11 @@ use std::path::{Path, PathBuf};
 use wefti_base::BString;
 use wefti_gen_common::compile_commands_native::MultiConfigCompileDatabase;
 use wefti_gen_common::export::write_module_exports;
-use wefti_gen_common::{GenError, write_if_changed};
+use wefti_gen_common::{
+    GenError,
+    target_directories::{self, GlobalTargets},
+    write_if_changed,
+};
 use wefti_host::{FileKind, Follow, Host, WriteMode, path};
 use wefti_model::{DirId, ProjectModel, TargetId};
 use wefti_resolve::{ArtifactSet, BuildGraph, BuildStep, GenerationResult};
@@ -340,6 +344,7 @@ fn generate_single_with(
         BString::default()
     };
     prepare_directory(host, build_dir)?;
+    write_target_directories(result, host, build_dir, model, false)?;
     write_swift_output_maps(&[input], host, build_dir)?;
     graph.prepare_custom_scripts(host)?;
     let verify_globs = wefti_gen_common::glob::write_verification(model, build_dir, host)?;
@@ -634,6 +639,22 @@ fn prepare_directory(host: &dyn Host, build_dir: &Path) -> Result<(), GenError> 
     let directory = build_dir.join("CMakeFiles");
     host.create_dir_all(&directory)
         .map_err(|error| generation_error(&directory, error.to_string()))
+}
+
+/// Write `CMakeFiles/TargetDirectories.txt`, which lists the target
+/// directories for `ctest_coverage_collect_gcov()`.
+fn write_target_directories(
+    result: &GenerationResult,
+    host: &dyn Host,
+    build_dir: &Path,
+    model: Option<&ProjectModel>,
+    multi_config: bool,
+) -> Result<(), GenError> {
+    let Some(model) = model else {
+        return Ok(());
+    };
+    let global = GlobalTargets::new(result, model, build_dir, host, multi_config);
+    target_directories::write(model, global, build_dir, host)
 }
 
 #[allow(clippy::too_many_arguments)]
@@ -1233,6 +1254,8 @@ fn insert_rerun_input(buf: &mut Vec<u8>, start: usize, node: &BString) {
 #[cfg(test)]
 mod manifest_tests;
 
+#[cfg(test)]
+mod target_directories_tests;
 #[cfg(test)]
 mod tests;
 

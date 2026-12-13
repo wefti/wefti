@@ -23,7 +23,10 @@ use std::path::Path;
 
 use wefti_base::{BString, ByteSlice, ByteVec, path_lex::Lexical, shell::quote_always};
 use wefti_diag::{PolicyId, PolicyStatus};
-use wefti_gen_common::GenError;
+use wefti_gen_common::{
+    GenError,
+    target_directories::{self, GlobalTargets},
+};
 use wefti_host::{Host, WriteMode, path};
 use wefti_model::{DirId, ProjectModel};
 use wefti_resolve::{BuildGraph, BuildStep, GenerationResult};
@@ -200,6 +203,8 @@ pub fn generate_with_dialect(
     write_makefile(host, &build_dir, b"Makefile", &top)?;
     if let Some(model) = model {
         directory_info::write(host, model, dialect)?;
+        let global = GlobalTargets::new(result, model, &build_dir, host, false);
+        target_directories::write(model, global, &build_dir, host)?;
     }
     if !result.metadata.listfiles.is_empty() {
         let stamp = build_dir.join(path::to_native(REGEN_STAMP));

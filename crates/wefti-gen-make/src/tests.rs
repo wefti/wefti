@@ -1273,3 +1273,74 @@ fn framework_content_has_one_copy_rule_per_file_headers_first()
     assert!(!rules.contains("framework resources"), "{rules}");
     Ok(())
 }
+
+#[test]
+fn writes_target_directories() -> Result<(), Box<dyn std::error::Error>> {
+    let root = Path::new("/build");
+    let host = PureHost::new(root.into(), "/tools/wefti".into());
+    let mut model = ProjectModel::default();
+    model.set_root_dirs("/src".into(), "/build".into());
+    model
+        .dir_mut(DirId::ROOT)
+        .vars
+        .insert("CMAKE_STRIP".into(), "/usr/bin/strip".into());
+    let sub = model.add_directory(
+        DirId::ROOT,
+        "/src/sub".into(),
+        "/build/sub".into(),
+        Default::default(),
+    )?;
+    for (name, kind, dir) in [
+        ("app", wefti_model::TargetKind::Executable, DirId::ROOT),
+        (
+            "headers",
+            wefti_model::TargetKind::InterfaceLibrary,
+            DirId::ROOT,
+        ),
+        ("tool", wefti_model::TargetKind::Utility, sub),
+    ] {
+        model.add_target(wefti_model::Target::new(
+            name.into(),
+            kind,
+            wefti_model::TargetOrigin::Normal,
+            dir,
+            Default::default(),
+            Default::default(),
+        ))?;
+    }
+    let mut result = GenerationResult {
+        graphs: vec![BuildGraph::default()],
+        ..GenerationResult::default()
+    };
+    result.install.actions.push(wefti_resolve::InstallAction {
+        all_components: false,
+        exclude_from_all: false,
+        component: "Unspecified".into(),
+        destination: "share".into(),
+        configurations: Vec::new(),
+        kind: wefti_resolve::InstallActionKind::Code("message(STATUS installed)".into()),
+        optional: false,
+        message: BString::default(),
+    });
+    generate_with_model(&result, &host, root, &model)?;
+    let mut expected = String::new();
+    // An interface library without sources has no directory.
+    for (dir, target) in [("/build", "app"), ("/build/sub", "tool")] {
+        for name in [
+            target,
+            "edit_cache",
+            "rebuild_cache",
+            "list_install_components",
+            "install",
+            "install/local",
+            "install/strip",
+        ] {
+            expected.push_str(&format!("{dir}/CMakeFiles/{name}.dir\n"));
+        }
+    }
+    assert_eq!(
+        read(&host, &root.join("CMakeFiles/TargetDirectories.txt")),
+        expected
+    );
+    Ok(())
+}
