@@ -6,7 +6,7 @@ use std::path::Path;
 
 use wefti_base::BString;
 use wefti_host::path;
-use wefti_json::Value;
+use wefti_json::{Value, write_styled_expanded};
 
 use crate::{InstrumentError, invalid};
 
@@ -81,9 +81,25 @@ impl Event {
     }
 }
 
-pub(crate) fn trace_value(
+/// Serialize trace events in the CMake trace file layout.
+///
+/// CMake writes each event at the top level and joins the events with `,`
+/// inside `[` and `]`, for example `[{\n\t"args" : ...\n},{\n...\n}]\n`.
+pub(crate) fn trace_bytes(events: &[Value]) -> BString {
+    let mut out = BString::from("[");
+    for (index, event) in events.iter().enumerate() {
+        if index != 0 {
+            out.push(b',');
+        }
+        out.extend_from_slice(&write_styled_expanded(event, "\t"));
+    }
+    out.extend_from_slice(b"]\n");
+    out
+}
+
+pub(crate) fn trace_events(
     snippets: impl IntoIterator<Item = Value>,
-) -> Result<Value, InstrumentError> {
+) -> Result<Vec<Value>, InstrumentError> {
     let mut events = snippets
         .into_iter()
         .map(Event::from_snippet)
@@ -118,5 +134,26 @@ pub(crate) fn trace_value(
             event.json(thread)
         })
         .collect();
-    Ok(Value::Array(events))
+    Ok(events)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn trace_bytes_join_top_level_events() {
+        // CMake 4.5.1 writes `[{` ... `},{` ... `}]` and expands each non-empty array.
+        let event = |tid| {
+            Value::object_from([
+                ("outputs", Value::Array(vec![Value::string("libfoo.a")])),
+                ("tid", Value::UInt(tid)),
+            ])
+        };
+        assert_eq!(
+            trace_bytes(&[event(1), event(2)]).as_slice(),
+            b"[{\n\t\"outputs\" : \n\t[\n\t\t\"libfoo.a\"\n\t],\n\t\"tid\" : 1\n},{\n\t\"outputs\" : \n\t[\n\t\t\"libfoo.a\"\n\t],\n\t\"tid\" : 2\n}]\n"
+        );
+        assert_eq!(trace_bytes(&[]).as_slice(), b"[]\n");
+    }
 }

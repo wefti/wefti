@@ -10,11 +10,13 @@ use wefti_base::BString;
 use wefti_host::{FileTime, Follow, Host, Stream, path};
 use wefti_json::Value;
 
-use crate::files::{absolute, api_dir, file_stem, json_files, publish_at, read_json, timestamp};
+use crate::files::{
+    absolute, api_dir, file_stem, json_files, publish_at, publish_bytes_at, read_json, timestamp,
+};
 use crate::launcher::execute;
 use crate::query::read_queries;
 use crate::snippet::index_value;
-use crate::trace::trace_value;
+use crate::trace::{trace_bytes, trace_events};
 use crate::{Hook, IndexFile, InstrumentError, InstrumentOption, invalid};
 
 static NEXT_BATCH: AtomicU64 = AtomicU64::new(0);
@@ -146,8 +148,8 @@ fn write_batch(
             .iter()
             .map(|name| read_json(host, &data.join(path::to_native(name))))
             .collect::<Result<Vec<_>, _>>()?;
-        let trace = trace_value(snippets)?;
-        let file = publish_at(
+        let trace = trace_bytes(&trace_events(snippets)?);
+        let file = publish_bytes_at(
             host,
             &data.join("trace"),
             &format!("trace-{suffix}"),

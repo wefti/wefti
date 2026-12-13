@@ -6,7 +6,7 @@ use std::sync::atomic::{AtomicU64, Ordering};
 
 use wefti_base::{BString, hash::HashAlgo};
 use wefti_host::{FileKind, Follow, Host, HostError, HostResult, ReadRange, WriteMode, path};
-use wefti_json::{ReadOptions, Value, parse, write_styled};
+use wefti_json::{ReadOptions, Value, parse, write_styled_expanded};
 
 use crate::{InstrumentError, invalid};
 
@@ -86,6 +86,16 @@ pub(crate) fn command_hash(host: &dyn Host, command: &[u8], test_index: Option<u
     digest
 }
 
+/// Serialize one instrumentation JSON file.
+///
+/// CMake writes each non-empty array across lines, also a short array such as
+/// `[ 0 ]`, and ends the file with a newline.
+pub(crate) fn json_bytes(value: &Value) -> BString {
+    let mut bytes = write_styled_expanded(value, "\t");
+    bytes.push(b'\n');
+    bytes
+}
+
 /// Publish a staged file without replacing an existing file.
 pub(crate) fn publish(
     host: &dyn Host,
@@ -93,10 +103,20 @@ pub(crate) fn publish(
     value: &Value,
     filename: impl Fn(u64) -> String,
 ) -> Result<PathBuf, InstrumentError> {
+    publish_bytes(host, dir, &json_bytes(value), filename)
+}
+
+/// Publish staged bytes without replacing an existing file.
+fn publish_bytes(
+    host: &dyn Host,
+    dir: &Path,
+    data: &[u8],
+    filename: impl Fn(u64) -> String,
+) -> Result<PathBuf, InstrumentError> {
     publish_with(
         host,
         dir,
-        value,
+        data,
         filename,
         |from, to| host.rename_noreplace(from, to),
         |from, to| host.hard_link(from, to),
@@ -106,18 +126,17 @@ pub(crate) fn publish(
 fn publish_with(
     host: &dyn Host,
     dir: &Path,
-    value: &Value,
+    data: &[u8],
     filename: impl Fn(u64) -> String,
     rename: impl Fn(&Path, &Path) -> HostResult<()>,
     link: impl Fn(&Path, &Path) -> HostResult<()>,
 ) -> Result<PathBuf, InstrumentError> {
     host.create_dir_all(dir)?;
-    let data = write_styled(value, "\t");
     let staged = (0..FILE_NAME_ATTEMPTS)
         .find_map(|_| {
             let serial = NEXT_TEMP.fetch_add(1, Ordering::Relaxed);
             let temp = dir.join(format!(".instrument-{}-{serial}.tmp", host.system().pid));
-            match host.write(&temp, &data, WriteMode::CreateNew) {
+            match host.write(&temp, data, WriteMode::CreateNew) {
                 Ok(()) => Some(Ok(temp)),
                 Err(error) if error.kind == ErrorKind::AlreadyExists => None,
                 Err(error) => Some(Err(error.into())),
@@ -135,7 +154,7 @@ fn publish_with(
             let result = rename(&staged, &path)
                 .or_else(|error| publication_fallback(error, || link(&staged, &path)))
                 .or_else(|error| {
-                    publication_fallback(error, || host.write(&path, &data, WriteMode::CreateNew))
+                    publication_fallback(error, || host.write(&path, data, WriteMode::CreateNew))
                 });
             match result {
                 Ok(()) => Some(Ok(path)),
@@ -164,7 +183,17 @@ pub(crate) fn publish_at(
     stem: &str,
     value: &Value,
 ) -> Result<PathBuf, InstrumentError> {
-    publish(host, dir, value, |n| {
+    publish_bytes_at(host, dir, stem, &json_bytes(value))
+}
+
+/// Publish serialized bytes at `<stem>.json`, or at a numbered name if that file exists.
+pub(crate) fn publish_bytes_at(
+    host: &dyn Host,
+    dir: &Path,
+    stem: &str,
+    data: &[u8],
+) -> Result<PathBuf, InstrumentError> {
+    publish_bytes(host, dir, data, |n| {
         if n == 0 {
             format!("{stem}.json")
         } else {
@@ -200,19 +229,33 @@ mod tests {
         let existing = dir.join("0.json");
         host.write(&existing, b"existing", WriteMode::CreateNew)?;
         let unsupported = |_: &Path, _: &Path| Err(HostError::unsupported("Not supported."));
-        let value = Value::string("new");
         let file = publish_with(
             &host,
             dir,
-            &value,
+            b"new",
             |n| format!("{n}.json"),
             unsupported,
             unsupported,
         )?;
         assert_eq!(file, dir.join("1.json"));
-        assert_eq!(read_bytes(&host, &file)?, write_styled(&value, "\t"));
+        assert_eq!(read_bytes(&host, &file)?, b"new");
         assert_eq!(read_bytes(&host, &existing)?, b"existing");
         assert_eq!(host.read_dir(dir)?.len(), 2);
+        Ok(())
+    }
+
+    #[test]
+    fn json_files_write_each_non_empty_array_across_lines() -> Result<(), InstrumentError> {
+        // CMake 4.5.1 writes `"outputSizes" : [ 504 ]` across lines and ends with a newline.
+        let value = parse(
+            br#"{"outputSizes":[504],"targetLabels":[]}"#,
+            &ReadOptions::default(),
+        )
+        .map_err(|error| invalid(error.to_string()))?;
+        assert_eq!(
+            json_bytes(&value).as_slice(),
+            b"{\n\t\"outputSizes\" : \n\t[\n\t\t504\n\t],\n\t\"targetLabels\" : []\n}\n"
+        );
         Ok(())
     }
 }
