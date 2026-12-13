@@ -295,6 +295,51 @@ class FootprintTests(unittest.TestCase):
             self.assertEqual(footprint["total_install_bytes"], 100)
             self.assertEqual(footprint["total_install_measurement"], "wefti with embedded CMake data")
 
+    def _identity_run(self, *extra: str) -> tuple[Path, dict[str, object]]:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        binary = Path(temporary.name).resolve() / "wefti"
+        binary.write_bytes(b"release binary")
+        args = bench.parse_arguments(["--targets", "3", "--tools", "wefti", "--wefti", str(binary), *extra])
+
+        def run(argv, cwd, timeout, env, **kwargs):
+            if argv[1] == "doctor":
+                return mock.Mock(returncode=0, stdout=f"CMAKE_ROOT: {cwd / 'cache/data'}\n")
+            return mock.Mock(returncode=0, stdout="wefti 1.0.0\n", stderr="")
+
+        with mock.patch.object(bench.shutil, "which", return_value="/tools/ninja"), \
+                mock.patch.object(bench, "find_tool", return_value=binary), \
+                mock.patch.object(bench, "run_process", side_effect=run), \
+                mock.patch.object(bench, "git_commit", return_value="a" * 40), \
+                mock.patch.object(bench, "bench_size"):
+            return binary, bench.run_benchmark(args, lambda _: None)
+
+    def test_the_report_records_an_explicit_release_commit(self) -> None:
+        commit = "0123456789ABCDEF0123456789abcdef01234567"
+        binary, report = self._identity_run("--release-commit", commit,
+                                            "--binary-sha256", hashlib.sha256(b"release binary").hexdigest())
+        self.assertEqual(report["commit"], commit.lower())
+        self.assertEqual(report["release_commit"], commit.lower())
+        self.assertEqual(report["binary_sha256"], bench.file_sha256(binary))
+        _, alias = self._identity_run("--wefti-sha", commit[:12])
+        self.assertEqual((alias["commit"], alias["release_commit"]), (commit[:12].lower(),) * 2)
+
+    def test_without_a_release_commit_the_report_records_the_checkout_head(self) -> None:
+        _, report = self._identity_run()
+        self.assertEqual(report["commit"], "a" * 40)
+        self.assertNotIn("release_commit", report)
+
+    def test_another_binary_digest_stops_the_run_before_measurements(self) -> None:
+        with self.assertRaisesRegex(ValueError, "not --binary-sha256"):
+            self._identity_run("--binary-sha256", "0" * 64)
+
+    def test_release_identity_arguments_are_validated(self) -> None:
+        for bad in (["--release-commit", "not-a-sha"], ["--release-commit", "abc"],
+                    ["--binary-sha256", "short"], ["--tools", "cmake", "--binary-sha256", "0" * 64]):
+            with self.subTest(bad=bad), self.assertRaises(SystemExit), \
+                    contextlib.redirect_stderr(io.StringIO()):
+                bench.parse_arguments(bad)
+
     def test_wefti_footprint_falls_back_to_checkout_data(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
             checkout = Path(temporary).resolve()

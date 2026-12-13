@@ -28,7 +28,9 @@ The JSON report feeds the peer comparison of the public dashboard. Pass it to
 `build_dashboard_json.py --peer-benchmarks`, or save it as `peer-benchmarks.json`
 in the receipts directory of `assemble_release_receipts.py`. The report records
 the release commit and the SHA-256 digest of the Wefti executable, so the
-release identity checks apply to it.
+release identity checks apply to it. Set `--release-commit` to record the commit
+of the measured binary. Without it, the report records the checkout `HEAD`. Set
+`--binary-sha256` to stop the run when the Wefti executable has another digest.
 """
 
 from __future__ import annotations
@@ -53,9 +55,11 @@ import tempfile
 if __package__:
     from ._proc import run_process, warm_xcrun
     from .bench_giants import ORACLE_RELATIVE, RSS_CONFIG, benchmark_env, checkout_roots, parse_rss_output
+    from .oracle_prop_test import validate_sha, validate_sha256
 else:
     from _proc import run_process, warm_xcrun
     from bench_giants import ORACLE_RELATIVE, RSS_CONFIG, benchmark_env, checkout_roots, parse_rss_output
+    from oracle_prop_test import validate_sha, validate_sha256
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA = "wefti.bench-alternatives.v1"
@@ -1174,9 +1178,18 @@ def parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
     parser.add_argument("--work-dir", type=Path, help="Parent of the temporary work directory.")
     parser.add_argument("--out-json", type=Path, help="Write the JSON receipt.")
     parser.add_argument("--out-md", type=Path, help="Write the Markdown report.")
+    parser.add_argument("--release-commit", "--wefti-sha", "--commit", dest="release_commit",
+                        help="Record this commit of the Wefti binary (default: the checkout HEAD).")
+    parser.add_argument("--binary-sha256", help="Require this SHA-256 digest for the Wefti executable.")
     args = parser.parse_args(argv)
     try:
         args.targets = parse_targets(args.targets)
+        if args.release_commit is not None:
+            args.release_commit = validate_sha(args.release_commit, "--release-commit")
+        if args.binary_sha256 is not None:
+            args.binary_sha256 = validate_sha256(args.binary_sha256, "--binary-sha256")
+            if "wefti" not in args.tools.split(","):
+                raise ValueError("--binary-sha256 needs the wefti tool.")
     except ValueError as exc:
         parser.error(str(exc))
     if args.runs < 1:
@@ -1270,6 +1283,12 @@ def run_benchmark(args: argparse.Namespace, log: Callable[[str], None]) -> dict[
         entry["footprint"] = measure_footprint(spec.tool_id, path, data)
         log(f"{spec.label}: {entry['version']} at {path}")
 
+    digest = file_sha256(executables["wefti"].resolve()) if "wefti" in executables else None
+    if args.binary_sha256 is not None and digest != args.binary_sha256:
+        found = f"SHA-256 {digest}" if digest else "no readable Wefti executable"
+        raise ValueError(f"The Wefti executable has {found}, not --binary-sha256 {args.binary_sha256}.")
+    commit = args.release_commit or git_commit()
+
     load_at_start = load_average()
     sizes: list[dict[str, object]] = []
     with tempfile.TemporaryDirectory(prefix="wefti-bench-alt-", dir=args.work_dir) as temporary:
@@ -1298,8 +1317,9 @@ def run_benchmark(args: argparse.Namespace, log: Callable[[str], None]) -> dict[
     return {
         "schema": SCHEMA,
         "generated_at": datetime.now(timezone.utc).isoformat(timespec="seconds"),
-        "commit": git_commit(),
-        "binary_sha256": file_sha256(executables["wefti"].resolve()) if "wefti" in executables else None,
+        "commit": commit,
+        **({"release_commit": commit} if args.release_commit else {}),
+        "binary_sha256": digest,
         "host": {"system": platform.system(), "release": platform.release(), "machine": platform.machine(),
                  "cpu_count": os.cpu_count(), "load_average_start": load_at_start,
                  "load_average_end": load_average()},
