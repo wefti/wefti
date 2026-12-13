@@ -1279,9 +1279,6 @@ impl<'a> ConfigureSession<'a> {
             );
             return Ok(());
         }
-        if let Some(graph) = &self.opts.graphviz {
-            write_graphviz(Arc::clone(&phase_host), graph, interp)?;
-        }
         if self.opts.debug_output {
             options::out(
                 host,
@@ -1335,6 +1332,11 @@ impl<'a> ConfigureSession<'a> {
                 host,
                 &format!("-- Generating done ({:.1}s)\n", elapsed.as_secs_f64()),
             );
+        }
+        // CMake 4.5.1 writes the graph after the generate step, also after an
+        // error that the generate step reports.
+        if let Some(graph) = &self.opts.graphviz {
+            write_graphviz(Arc::clone(&phase_host), graph, interp)?;
         }
         let generated = matches!(outcome, Outcome::Complete(_) | Outcome::Skipped(_));
         let f0_decision = match &outcome {

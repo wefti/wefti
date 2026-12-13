@@ -392,9 +392,14 @@ fn legend(out: &mut String) {
     ));
 }
 
+/// Write one graph file. As in CMake 4.5.1, a missing parent directory is
+/// created first.
 fn save(host: &dyn Host, path: &Path, mut graph: String) -> Result<(), Exit> {
     graph.push_str("}\n");
-    host.write(path, graph.as_bytes(), WriteMode::Truncate)
+    path.parent()
+        .filter(|parent| !parent.as_os_str().is_empty())
+        .map_or(Ok(()), |parent| host.create_dir_all(parent))
+        .and_then(|()| host.write(path, graph.as_bytes(), WriteMode::Truncate))
         .map_err(|err| Exit::Message(format!("Could not write Graphviz output: {err}")))
 }
 

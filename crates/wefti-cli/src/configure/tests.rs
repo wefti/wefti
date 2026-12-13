@@ -1906,3 +1906,28 @@ fn log_level_keeps_the_summary_lines() -> HostResult<()> {
     }
     Ok(())
 }
+
+/// `--graphviz=<path>` creates the missing parent directories of `<path>`,
+/// as CMake 4.5.1 does.
+#[test]
+fn graphviz_creates_the_missing_output_directory() -> HostResult<()> {
+    let host = crate::driver_tests::project_host();
+    host.seed_file(
+        Path::new("/work/CMakeLists.txt"),
+        b"cmake_minimum_required(VERSION 4.5)\nproject(demo NONE)\nadd_custom_target(t)\n",
+    )?;
+    let args = ["cmake", "-S", ".", "-B", "out", "--graphviz=g/h/deps.dot"].map(BString::from);
+    assert_eq!(
+        crate::run(&args, host.clone()),
+        0,
+        "{}",
+        host.stream_bytes(Stream::Stderr)
+    );
+    let graph = BString::from(host.read(
+        Path::new("/work/g/h/deps.dot"),
+        ReadRange::All { limit: 1 << 20 },
+    )?)
+    .to_string();
+    assert!(graph.starts_with("digraph \"demo\" {\n"), "{graph}");
+    Ok(())
+}
