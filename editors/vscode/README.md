@@ -23,15 +23,15 @@ This extension adds Wefti's CMake support to Visual Studio Code, Cursor, VSCodiu
    irm https://wefti.dev/install.ps1 | iex
    ```
 
-2. Download the VSIX from GitHub Releases. [v0.4.1 VSIX](https://github.com/wefti/wefti/releases/download/v0.4.1/wefti-0.4.1.vsix)
+2. Download the VSIX from GitHub Releases. [v0.4.2 VSIX](https://github.com/wefti/wefti/releases/download/v0.4.2/wefti-0.4.2.vsix)
 
 3. Install the package. For Cursor, VSCodium, or Windsurf, use `cursor`, `codium`, or `windsurf` in place of `code`.
 
    ```sh
-   code --install-extension wefti-0.4.1.vsix
+   code --install-extension wefti-0.4.2.vsix
    ```
 
-Publishing to the Visual Studio Marketplace and Open VSX is pending for v0.4.1. The release also provides a SHA-256 file for the VSIX. [v0.4.1 VSIX checksum](https://github.com/wefti/wefti/releases/download/v0.4.1/wefti-0.4.1.vsix.sha256)
+Publishing to the Visual Studio Marketplace and Open VSX is pending for v0.4.2. The release also provides a SHA-256 file for the VSIX. [v0.4.2 VSIX checksum](https://github.com/wefti/wefti/releases/download/v0.4.2/wefti-0.4.2.vsix.sha256)
 
 The extension needs no configuration. It looks for `wefti-lsp` and `wefti` in this order.
 
@@ -70,7 +70,7 @@ The extension is the default CMake formatter. To format on save, add this to you
 "[cmake]": { "editor.formatOnSave": true }
 ```
 
-The `[fmt]` table in `.wefti.toml` controls the format. [Project configuration](https://github.com/wefti/wefti/blob/v0.4.1/docs/TOOLING.md#project-configuration-in-weftitoml)
+The `[fmt]` table in `.wefti.toml` controls the format. [Project configuration](https://github.com/wefti/wefti/blob/v0.4.2/docs/TOOLING.md#project-configuration-in-weftitoml)
 
 ## Debug
 
@@ -123,7 +123,7 @@ When an entry has no `preset` and no `buildDirectory`, the extension uses the `w
 | `wefti.dimInactiveBranches` | `true` | Dim `if()` branches that do not run. |
 | `wefti.syncCompileCommandsOnSave` | `true` | Refresh `compile_commands.json` on save. |
 
-The extension sends the last four settings to the language server when you set them. An explicit editor setting has priority over the `[lsp]` table in `.wefti.toml`. The language server uses its own default when neither has a value. In an untrusted workspace, the extension always turns off `compile_commands.json` sync. [Language server settings](https://github.com/wefti/wefti/blob/v0.4.1/crates/wefti-lsp/README.md#settings)
+The extension sends the last four settings to the language server when you set them. An explicit editor setting has priority over the `[lsp]` table in `.wefti.toml`. The language server uses its own default when neither has a value. In an untrusted workspace, the extension always turns off `compile_commands.json` sync. [Language server settings](https://github.com/wefti/wefti/blob/v0.4.2/crates/wefti-lsp/README.md#settings)
 
 ## Configure on every save
 
@@ -171,7 +171,7 @@ npm run compile
 
 To try a change, open this directory in VS Code and run `code --extensionDevelopmentPath="$PWD"`.
 
-Run `npm run package -- --out wefti-0.4.1.vsix` to build the VSIX for a local install.
+Run `npm run package -- --out wefti-0.4.2.vsix` to build the VSIX for a local install.
 
 ## Licence
 

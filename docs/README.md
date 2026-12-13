@@ -10,7 +10,7 @@ Wefti is a drop-in replacement for CMake 4.5.1. Start with the README, then pick
 
 ## Set up your tools
 
-- [Wefti v0.4.1](https://github.com/wefti/wefti/releases/tag/v0.4.1). Release archives, checksums, and the VS Code extension package.
+- [Wefti v0.4.2](https://github.com/wefti/wefti/releases/tag/v0.4.2). Release archives, checksums, and the VS Code extension package.
 - [Install packages](../packaging/README.md). Install scripts, Homebrew, Scoop, Nix, `cargo-binstall`, and Python wheels.
 - [GitHub Action](../actions/setup-wefti/README.md). Install Wefti in CI with `setup-wefti`.
 - [Editors and pre-commit](../editors/README.md). VS Code, Zed, Neovim, Helix, Emacs, Sublime Text, and CLion.

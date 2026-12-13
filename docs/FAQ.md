@@ -129,7 +129,7 @@ When nothing changed at all, the no-op configure skips the evaluation of every l
 | `wefti self-update` | Updates an install from the script or an archive to the newest release, after it checks the SHA-256 digest |
 | `wefti shim` | Makes `cmake`, `ctest`, `cpack`, and `ccmake` run Wefti through links in one directory that you put on `PATH` |
 
-Wefti v0.4.1 can show animated progress on a terminal during native builds and tests. Use `WEFTI_PROGRESS=train wefti build build` to select the train. Use `wefti test build --no-motion` for plain output. For scene choices and terminal requirements, see [Terminal progress](TOOLING.md#terminal-progress).
+Wefti v0.4.2 can show animated progress on a terminal during native builds and tests. Use `WEFTI_PROGRESS=train wefti build build` to select the train. Use `wefti test build --no-motion` for plain output. For scene choices and terminal requirements, see [Terminal progress](TOOLING.md#terminal-progress).
 
 Native mode also adds `--profile` flame graphs, `--hermetic` checks, `--fetch-lock` lockfiles, and rich diagnostics. The tooling guide also covers `new`, `init`, `env`, `add`, `remove`, `modernize`, `sbom`, and `audit`. [Tooling](TOOLING.md)
 
@@ -154,7 +154,7 @@ It checks `CMakeLists.txt`, `*.cmake`, and the presets files every 300 ms, runs 
 Yes.
 
 - **Language server.** Run `wefti-lsp` or `wefti lsp`. It gives completion (installed packages in `find_package()`, targets in `target_link_libraries()`, and keys, preset names, and macros in `CMakePresets.json`), go to definition, references, rename, formatting, and all 12 lint rules with quick fixes. Release builds can also configure your project in memory. That adds hover with real values, dims `if()` branches that did not run, and writes `compile_commands.json` for `clangd` after each save. See [Language server](TOOLING.md#language-server).
-- **Editors.** The VS Code extension includes a preset picker and configure debugging. Install the v0.4.1 VSIX from GitHub Releases. Zed uses a development extension. The [editor guide](../editors/README.md) also covers Neovim, Helix, Emacs, Sublime Text, and CLion.
+- **Editors.** The VS Code extension includes a preset picker and configure debugging. Install the v0.4.2 VSIX from GitHub Releases. Zed uses a development extension. The [editor guide](../editors/README.md) also covers Neovim, Helix, Emacs, Sublime Text, and CLion.
 - **Browser playground.** The [playground](https://wefti.dev/playground.html) runs Wefti as WebAssembly with no backend server.
 - **Rust API.** `wefti-api` runs configure and `explain` inside your own program. It also builds for `wasm32-unknown-unknown` and `wasm32-wasip1` with `default-features = false`, with no C dependencies. See [wefti-api](../crates/wefti-api/README.md).
 
@@ -164,9 +164,9 @@ On GitHub Actions, use [`setup-wefti`](../actions/setup-wefti/README.md). It ins
 
 ```yaml
 - id: wefti
-  uses: wefti/wefti/actions/setup-wefti@v0.4.1
+  uses: wefti/wefti/actions/setup-wefti@v0.4.2
   with:
-    version: v0.4.1
+    version: v0.4.2
 - run: wefti -S . -B build
   env:
     ACTIONS_RUNTIME_TOKEN: ${{ steps.wefti.outputs.cache-token }}
@@ -178,10 +178,10 @@ For [pre-commit](https://pre-commit.com), the `.pre-commit-hooks.yaml` file of t
 For a Python project that builds with `scikit-build-core`, install the `wefti-cmake` wheel. It adds `cmake`, `ctest`, `cpack`, and `ccmake`. It installs the same version of `wefti` as a dependency.
 
 ```sh
-pip install wefti-cmake==0.4.1
+pip install wefti-cmake==0.4.2
 ```
 
-GitHub Container Registry (GHCR) denies anonymous access to `ghcr.io/wefti/wefti:0.4.1`. See the container instructions for use with a GitHub account that has package access. [Packaging](../packaging/README.md#container-image)
+GitHub Container Registry (GHCR) denies anonymous access to `ghcr.io/wefti/wefti:0.4.2`. See the container instructions for use with a GitHub account that has package access. [Packaging](../packaging/README.md#container-image)
 
 ## Does wefti use unsafe Rust or copied CMake C++ code, and what is the licence?
 
@@ -211,20 +211,20 @@ The installer adds `wefti`, `wefti-lsp`, `wefti-verify`, the CMake data in `shar
 - **Verify a download.** Run `gh attestation verify wefti-<version>-<target>.tar.gz --repo wefti/wefti`.
 - **Uninstall.** Run `scripts/install.sh --uninstall` or `install.ps1 -Uninstall`. Delete the cache directory yourself if you want the space back.
 
-Use a release archive or one of these package managers to install v0.4.1.
+Use a release archive or one of these package managers to install v0.4.2.
 
 | Method | Command |
 | --- | --- |
-| GitHub | [Download a v0.4.1 archive](https://github.com/wefti/wefti/releases/tag/v0.4.1) |
+| GitHub | [Download a v0.4.2 archive](https://github.com/wefti/wefti/releases/tag/v0.4.2) |
 | Homebrew | `brew install wefti/tap/wefti` |
 | Scoop | `scoop bucket add wefti https://github.com/wefti/scoop-bucket`, then `scoop install wefti/wefti` |
-| WinGet | Use the Windows installer or Scoop for v0.4.1. The [first WinGet submission](https://github.com/microsoft/winget-pkgs/pull/495618) is for v0.3.1. |
+| WinGet | Use the Windows installer or Scoop for v0.4.2. The [first WinGet submission](https://github.com/microsoft/winget-pkgs/pull/495618) is for v0.3.1. |
 | Nix | `nix profile install github:wefti/wefti` |
 | `cargo-binstall` | `cargo binstall --git https://github.com/wefti/wefti wefti-cli` |
-| PyPI | `pip install wefti==0.4.1` |
+| PyPI | `pip install wefti==0.4.2` |
 | From source | `git clone https://github.com/wefti/wefti.git && cd wefti && scripts/install.sh --from-source` |
 
-Homebrew, Scoop, and the default Nix package keep `cmake`, `ctest`, `cpack`, and `ccmake` in a private directory. Use `github:wefti/wefti#wefti-dropin` with Nix to put those commands on `PATH`. `cargo-binstall` installs only `wefti`. The v0.4.1 release binary can unpack its bundled CMake data on first use. A source build needs Rust 1.99.1 and Python 3.
+Homebrew, Scoop, and the default Nix package keep `cmake`, `ctest`, `cpack`, and `ccmake` in a private directory. Use `github:wefti/wefti#wefti-dropin` with Nix to put those commands on `PATH`. `cargo-binstall` installs only `wefti`. The v0.4.2 release binary can unpack its bundled CMake data on first use. A source build needs Rust 1.99.1 and Python 3.
 
 From version 0.3.0, releases cover `aarch64-apple-darwin`, `x86_64-apple-darwin`, `x86_64-unknown-linux-gnu`, `aarch64-unknown-linux-gnu`, `x86_64-pc-windows-msvc`, and `aarch64-pc-windows-msvc`. Releases up to 0.2.2 have no Intel macOS or Windows ARM64 archive. See [Packaging](../packaging/README.md).
 
@@ -248,7 +248,7 @@ Build tree data now lives in `CMakeFiles/wefti/` and the shared cache in a `weft
 - **GPU and Swift testing.** Wefti generates CUDA, HIP, and Swift builds, but standard CI runners have no GPU and no full Swift or HIP toolchain.
 - **Reproducible archives.** `cmake -E tar` and CPack record user and group 0, so the output is the same every time.
 - **`try_compile`.** Wefti builds probes itself instead of calling Ninja, Make, MSBuild, or xcodebuild. Settings that only those IDE tools read (`CMAKE_GENERATOR_TOOLSET`, `CMAKE_XCODE_ATTRIBUTE_*`) do not affect probes.
-- **`--version`.** Line 1 reads `<tool> version 4.5.1` and line 2 names the Wefti version, such as `wefti 0.4.1`.
+- **`--version`.** Line 1 reads `<tool> version 4.5.1` and line 2 names the Wefti version, such as `wefti 0.4.2`.
 - **`cmake --install --strip`.** The strip step appears only when `CMAKE_STRIP` is not a false value.
 
 ## How do I check parity on my project or report a bug?
