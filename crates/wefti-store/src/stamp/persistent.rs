@@ -15,9 +15,10 @@
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{Mutex, PoisonError};
 
-use wefti_host::{FileTime, Host, ReadRange, WriteMode};
+use wefti_host::{FileTime, Host, WriteMode};
 
 use super::{FastStat, FileKey};
 use crate::Digest;
@@ -45,14 +46,10 @@ pub(super) struct PersistentDigests {
 
 impl PersistentDigests {
     /// Load the entries of `file`. A missing or damaged file gives no entries.
+    /// A link at `file` gives no entries also.
     pub(super) fn load(host: &dyn Host, file: PathBuf) -> Self {
         let loaded = host
-            .read(
-                &file,
-                ReadRange::All {
-                    limit: MAX_FILE_BYTES,
-                },
-            )
+            .read_regular(&file, MAX_FILE_BYTES)
             .ok()
             .and_then(|bytes| decode(&bytes))
             .unwrap_or_default();
@@ -175,15 +172,38 @@ pub(super) fn put_path(out: &mut Vec<u8>, path: &Path) {
     out.extend_from_slice(&path);
 }
 
+/// Number of temporary names that [`replace_file`] tries.
+const TEMP_ATTEMPTS: u32 = 8;
+
+/// Sequence number of the next temporary file of this process.
+static TEMP_SEQUENCE: AtomicU64 = AtomicU64::new(0);
+
+/// Replace `file` with `bytes`. Write a new temporary sibling and rename it.
+///
+/// The temporary name holds the process ID and a sequence number, so two
+/// threads or two processes do not write the same file. The write creates a new
+/// file and does not follow a link, so a link at the temporary name stops the
+/// write and does not redirect it. A failure keeps the old file.
 pub(super) fn replace_file(host: &dyn Host, file: &Path, bytes: &[u8]) {
     let Some(name) = file.file_name() else {
         return;
     };
-    let mut temp_name = name.to_os_string();
-    temp_name.push(format!(".tmp-{}", std::process::id()));
-    let temp = file.with_file_name(temp_name);
-    if host.write(&temp, bytes, WriteMode::Truncate).is_ok() && host.rename(&temp, file).is_err() {
-        let _ = host.remove_file(&temp);
+    let pid = host.system().pid;
+    for _ in 0..TEMP_ATTEMPTS {
+        let sequence = TEMP_SEQUENCE.fetch_add(1, Ordering::Relaxed);
+        let mut temp_name = name.to_os_string();
+        temp_name.push(format!(".tmp-{pid}-{sequence}"));
+        let temp = file.with_file_name(temp_name);
+        match host.write(&temp, bytes, WriteMode::CreateNew) {
+            Ok(()) => {
+                if host.rename(&temp, file).is_err() {
+                    let _ = host.remove_file(&temp);
+                }
+                return;
+            }
+            Err(error) if error.kind == std::io::ErrorKind::AlreadyExists => {}
+            Err(_) => return,
+        }
     }
 }
 
@@ -282,6 +302,74 @@ mod tests {
             third.get(Path::new(ROOT), &key(4)),
             Some(Digest::from_bytes([2; 32]))
         );
+        Ok(())
+    }
+
+    #[test]
+    fn load_does_not_follow_a_link_at_the_file() -> wefti_host::HostResult<()> {
+        let host = wefti_host::PureHost::default();
+        let cache = Path::new(CACHE);
+        host.create_dir_all(cache)?;
+        let mut entries = Entries::new();
+        entries.insert((PathBuf::from(ROOT), key(3)), Digest::from_bytes([9; 32]));
+        let planted = cache.join("planted");
+        host.write(&planted, &encode(&entries), WriteMode::Truncate)?;
+        let file = cache.join("digests");
+        host.symlink(&planted, &file)?;
+        let loaded = PersistentDigests::load(&host, file);
+        assert_eq!(loaded.get(Path::new(ROOT), &key(3)), None);
+        Ok(())
+    }
+
+    #[test]
+    fn replace_file_does_not_write_through_a_link_at_a_temporary_name() -> wefti_host::HostResult<()>
+    {
+        let host = wefti_host::PureHost::default();
+        let cache = Path::new(CACHE);
+        host.create_dir_all(cache)?;
+        let victim = cache.join("victim");
+        host.write(&victim, b"keep", WriteMode::Truncate)?;
+        let file = cache.join("digests");
+        let pid = host.system().pid;
+        // Plant a link at each temporary name that the next calls can use.
+        let next = TEMP_SEQUENCE.load(Ordering::Relaxed);
+        for sequence in next..next + 64 * u64::from(TEMP_ATTEMPTS) {
+            host.symlink(
+                &victim,
+                &cache.join(format!("digests.tmp-{pid}-{sequence}")),
+            )?;
+        }
+        replace_file(&host, &file, b"new");
+        assert_eq!(
+            host.read(&victim, wefti_host::ReadRange::All { limit: 16 })?,
+            b"keep"
+        );
+        assert!(host.metadata(&file, wefti_host::Follow::No).is_err());
+        Ok(())
+    }
+
+    #[test]
+    fn replace_file_gives_each_thread_its_own_temporary_file() -> wefti_host::HostResult<()> {
+        let host = std::sync::Arc::new(wefti_host::PureHost::default());
+        let cache = Path::new(CACHE);
+        host.create_dir_all(cache)?;
+        let file = cache.join("digests");
+        let contents: Vec<Vec<u8>> = (0..8u8).map(|n| vec![n; 4096]).collect();
+        std::thread::scope(|scope| {
+            for bytes in &contents {
+                let host = std::sync::Arc::clone(&host);
+                let file = file.clone();
+                scope.spawn(move || replace_file(host.as_ref(), &file, bytes));
+            }
+        });
+        let result = host.read(&file, wefti_host::ReadRange::All { limit: 1 << 20 })?;
+        assert!(contents.contains(&result));
+        let names: Vec<_> = host
+            .read_dir(cache)?
+            .into_iter()
+            .map(|entry| entry.name)
+            .collect();
+        assert_eq!(names.len(), 1, "{names:?}");
         Ok(())
     }
 }

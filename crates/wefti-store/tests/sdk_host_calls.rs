@@ -101,6 +101,7 @@ impl Host for Counting {
     wefti_host::forward_host!(@ base, read);
     wefti_host::forward_host!(@ base, read_with_origin);
     wefti_host::forward_host!(@ base, read_chunks);
+    wefti_host::forward_host!(@method base, read_regular(p: &Path, limit: u64) -> HostResult<Vec<u8>>);
     wefti_host::forward_host!(@method base, write(p: &Path, data: &[u8], mode: wefti_host::WriteMode) -> HostResult<()>);
     wefti_host::forward_host!(@method base, create_dir_all(p: &Path) -> HostResult<()>);
     wefti_host::forward_host!(@method base, create_private_dir(p: &Path) -> HostResult<()>);

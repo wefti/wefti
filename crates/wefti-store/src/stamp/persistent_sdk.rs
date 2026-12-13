@@ -3,7 +3,7 @@
 use std::path::PathBuf;
 use std::sync::{Arc, PoisonError};
 
-use wefti_host::{FileKind, FileTime, Host, ReadRange};
+use wefti_host::{FileKind, FileTime, Host};
 
 use super::persistent::{Reader, put_path, replace_file};
 use super::tree::{DirStamp, MAX_DIR_STAMPS, SdkLink};
@@ -27,14 +27,7 @@ pub(super) struct ListingFile {
 
 impl TraceMemo {
     pub(super) fn load_sdk_listings(&self, host: &dyn Host, file: PathBuf) {
-        let bytes = host
-            .read(
-                &file,
-                ReadRange::All {
-                    limit: MAX_FILE_BYTES,
-                },
-            )
-            .ok();
+        let bytes = host.read_regular(&file, MAX_FILE_BYTES).ok();
         let loaded = bytes.as_deref().map(Digest::hash);
         let listings = bytes
             .as_deref()
@@ -143,7 +136,10 @@ fn decode(bytes: &[u8], uid: u32) -> Option<Vec<(PathBuf, SdkListing)>> {
     for _ in 0..count {
         let canonical = input.absolute_path()?;
         let digest = Digest::from_bytes(input.array()?);
-        let write_denied = flag(&mut input)?;
+        // The file can change between processes, so a saved write denial is
+        // not evidence. Each loaded listing checks write access again before
+        // it skips the stamps of the protected directories.
+        let _saved_write_denied = flag(&mut input)?;
         let dirs = (0..bounded(&mut input, MAX_DIR_STAMPS)?)
             .map(|_| stamp(&mut input))
             .collect::<Option<Vec<_>>>()?;
@@ -153,7 +149,7 @@ fn decode(bytes: &[u8], uid: u32) -> Option<Vec<(PathBuf, SdkListing)>> {
         let links = (0..bounded(&mut input, MAX_LINKS)?)
             .map(|_| link(&mut input))
             .collect::<Option<Vec<_>>>()?;
-        let listing = SdkListing::new(&canonical, digest, links, dirs, write_denied);
+        let listing = SdkListing::new(&canonical, digest, links, dirs, false);
         listings.push((canonical, listing));
     }
     input.0.is_empty().then_some(listings)
@@ -258,8 +254,20 @@ mod tests {
             .map(|(canonical, listing)| (canonical, Arc::new(listing)))
             .collect();
         assert_eq!(decoded.len(), 1);
-        assert_eq!(encode(501, &decoded.iter().collect::<Vec<_>>()), bytes);
-        assert!(decoded.iter().all(|(_, listing)| listing.write_denied));
+        // A saved write denial is not trusted. The rest of the listing round-trips.
+        assert!(decoded.iter().all(|(_, listing)| !listing.write_denied));
+        let (root, saved) = listing();
+        let unchecked = SdkListing::new(
+            &root,
+            saved.digest,
+            saved.links.clone(),
+            saved.dirs.clone(),
+            false,
+        );
+        assert_eq!(
+            encode(501, &decoded.iter().collect::<Vec<_>>()),
+            encode(501, &[&(root, Arc::new(unchecked))])
+        );
         for len in 0..bytes.len() {
             assert!(decode(bytes.get(..len).unwrap_or_default(), 501).is_none());
         }
@@ -279,5 +287,34 @@ mod tests {
         dirs.retain(|stamp| stamp.path != root);
         let rootless = SdkListing::new(&root, listing.digest, Vec::new(), dirs, false);
         assert!(decode(&encode(501, &[&(root, Arc::new(rootless))]), 501).is_none());
+    }
+
+    #[test]
+    fn load_does_not_follow_a_link_at_the_listing_file() -> wefti_host::HostResult<()> {
+        let host = wefti_host::PureHost::default();
+        let uid = 501;
+        host.set_effective_uid(Some(uid))?;
+        let cache = PathBuf::from(if cfg!(windows) { "C:/cache" } else { "/cache" });
+        host.create_dir_all(&cache)?;
+        let entry = listing();
+        let bytes = encode(uid, &[&entry]);
+        let planted = cache.join("planted");
+        host.write(&planted, &bytes, wefti_host::WriteMode::Truncate)?;
+        let file = cache.join(SDK_LISTINGS);
+        host.symlink(&planted, &file)?;
+        let memo = TraceMemo::default();
+        memo.load_sdk_listings(&host, file);
+        let sdk = memo.sdk.lock().unwrap_or_else(PoisonError::into_inner);
+        assert!(sdk.done.is_empty());
+        drop(sdk);
+        // The same bytes at a regular file load, without the write denial.
+        let regular = cache.join("regular");
+        host.write(&regular, &bytes, wefti_host::WriteMode::Truncate)?;
+        let memo = TraceMemo::default();
+        memo.load_sdk_listings(&host, regular);
+        let sdk = memo.sdk.lock().unwrap_or_else(PoisonError::into_inner);
+        assert_eq!(sdk.done.len(), 1);
+        assert!(sdk.done.values().all(|listing| !listing.write_denied));
+        Ok(())
     }
 }
