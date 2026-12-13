@@ -1477,7 +1477,7 @@ fn native_cache_commands_report_and_remove_cache_data() -> wefti_host::HostResul
 }
 
 #[test]
-fn doctor_and_cache_keep_source_directory_dispatch() -> wefti_host::HostResult<()> {
+fn doctor_and_cache_dispatch_by_persona() -> wefti_host::HostResult<()> {
     for command in ["doctor", "cache"] {
         let host = project_host();
         assert_eq!(invoke(&host, &["cmake", command]), 1);
@@ -1494,17 +1494,27 @@ fn doctor_and_cache_keep_source_directory_dispatch() -> wefti_host::HostResult<(
                 &script,
                 b"cmake_minimum_required(VERSION 4.5)\nproject(Example NONE)\nmessage(STATUS \"Source directory selected\")\n",
             )?;
-            assert_eq!(
-                invoke(&host, &[persona, command, "-G", "Ninja"]),
-                0,
-                "{}",
-                host.stream_bytes(Stream::Stderr)
-            );
-            assert!(
-                host.stream_bytes(Stream::Stdout)
-                    .to_string()
-                    .contains("Source directory selected")
-            );
+            let code = invoke(&host, &[persona, command, "-G", "Ninja"]);
+            let configured = host
+                .stream_bytes(Stream::Stdout)
+                .to_string()
+                .contains("Source directory selected");
+            if persona == "cmake" {
+                // The CMake persona configures the directory operand.
+                assert_eq!(code, 0, "{}", host.stream_bytes(Stream::Stderr));
+                assert!(configured);
+            } else {
+                // The native persona runs the subcommand, which rejects `-G`.
+                assert_ne!(code, 0);
+                assert!(!configured);
+                assert!(
+                    host.stream_bytes(Stream::Stderr)
+                        .to_string()
+                        .contains(&format!("wefti {command}: Unknown ")),
+                    "{}",
+                    host.stream_bytes(Stream::Stderr)
+                );
+            }
         }
     }
     Ok(())

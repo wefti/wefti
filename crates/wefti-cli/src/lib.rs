@@ -302,11 +302,6 @@ pub(crate) fn version_text(tool: Tool, json: bool) -> Vec<u8> {
     text.into()
 }
 
-fn is_existing_dir_operand(host: &dyn Host, operand: &[u8]) -> bool {
-    host.metadata(&resolve_cli_path(host, operand), Follow::Yes)
-        .is_ok_and(|meta| meta.kind == FileKind::Dir)
-}
-
 fn sibling_tool_argv0(argv0: Option<&BString>, tool: &str, host: &dyn Host) -> BString {
     if let Some(raw) = argv0 {
         let p = wefti_host::path::to_native(raw);
@@ -334,11 +329,11 @@ fn run_cmake(
     if persona == persona::Persona::Native
         && let [command, args @ ..] = rest
     {
-        // Native Cargo/uv-style workflow commands (`build`, `test`, `env`, `new`,
-        // `init`, `add`, `remove`, `modernize`, `sbom`, `audit`) collide with common
-        // project directories (`./build`, `./test`, `./env`). Always treat bare
-        // `wefti <cmd>` as the native subcommand; users who want configure on a
-        // directory can pass `./build`, `-B build`, or invoke via `cmake <dir>`.
+        // Native subcommand names collide with common project directories
+        // (`./build`, `./test`, `./cache`). `wefti <cmd>` always runs the native
+        // subcommand, so a directory in the working directory cannot change what
+        // a command does. To configure such a directory, pass `./build` or
+        // `-B build`, or run `cmake <dir>`.
         match command.as_slice() {
             b"add" => return add_cmd::run_add(argv.first(), args, host),
             b"audit" => return audit_cmd::run(argv.first(), args, host),
@@ -350,36 +345,31 @@ fn run_cmake(
             b"remove" => return add_cmd::run_remove(argv.first(), args, host),
             b"sbom" => return sbom_cmd::run(argv.first(), args, host),
             b"test" => return test_cmd::run(argv.first(), args, host),
-            _ => {}
-        }
-        if !is_existing_dir_operand(host.as_ref(), command) {
-            match command.as_slice() {
-                b"doctor" => return probe_cache::doctor(argv.first(), args, host.as_ref()),
-                b"cache" => return probe_cache::cache(args, host.as_ref()),
-                b"diff-config" => return diff_config_cmd::run(argv.first(), args, host),
-                b"explain" => return explain_cmd::run(argv.first(), args, host),
-                b"fmt" => return fmt_cmd::run(argv.first(), args, host),
-                b"graph" => return graph_cmd::run(argv.first(), args, host),
-                b"lint" => return lint_cmd::run(argv.first(), args, host),
-                b"preset" => return preset_cmd::run(args, host.as_ref()),
-                b"self-update" => return self_update_cmd::run(argv.first(), args, host.as_ref()),
-                b"shim" => return shim_cmd::run(argv.first(), args, host.as_ref()),
-                b"unused" => return unused_cmd::run(argv.first(), args, host),
-                b"verify" => return verify_cmd::run(argv.first(), args, host),
-                b"watch" => return watch_cmd::run(argv.first(), args, host),
-                b"ctest" | b"cpack" | b"ccmake" => {
-                    let (tool_name, tool) = match command.as_slice() {
-                        b"ctest" => ("ctest", Tool::Ctest),
-                        b"cpack" => ("cpack", Tool::Cpack),
-                        _ => ("ccmake", Tool::Ccmake),
-                    };
-                    let mut sub_argv = Vec::with_capacity(args.len() + 1);
-                    sub_argv.push(sibling_tool_argv0(argv.first(), tool_name, host.as_ref()));
-                    sub_argv.extend_from_slice(args);
-                    return run_tool(&sub_argv, tool, persona, false, host);
-                }
-                _ => {}
+            b"doctor" => return probe_cache::doctor(argv.first(), args, host.as_ref()),
+            b"cache" => return probe_cache::cache(args, host.as_ref()),
+            b"diff-config" => return diff_config_cmd::run(argv.first(), args, host),
+            b"explain" => return explain_cmd::run(argv.first(), args, host),
+            b"fmt" => return fmt_cmd::run(argv.first(), args, host),
+            b"graph" => return graph_cmd::run(argv.first(), args, host),
+            b"lint" => return lint_cmd::run(argv.first(), args, host),
+            b"preset" => return preset_cmd::run(args, host.as_ref()),
+            b"self-update" => return self_update_cmd::run(argv.first(), args, host.as_ref()),
+            b"shim" => return shim_cmd::run(argv.first(), args, host.as_ref()),
+            b"unused" => return unused_cmd::run(argv.first(), args, host),
+            b"verify" => return verify_cmd::run(argv.first(), args, host),
+            b"watch" => return watch_cmd::run(argv.first(), args, host),
+            b"ctest" | b"cpack" | b"ccmake" => {
+                let (tool_name, tool) = match command.as_slice() {
+                    b"ctest" => ("ctest", Tool::Ctest),
+                    b"cpack" => ("cpack", Tool::Cpack),
+                    _ => ("ccmake", Tool::Ccmake),
+                };
+                let mut sub_argv = Vec::with_capacity(args.len() + 1);
+                sub_argv.push(sibling_tool_argv0(argv.first(), tool_name, host.as_ref()));
+                sub_argv.extend_from_slice(args);
+                return run_tool(&sub_argv, tool, persona, false, host);
             }
+            _ => {}
         }
     }
     if let Some(sub_args) = rest.strip_prefix(&[BString::from("-E")]) {
@@ -1230,7 +1220,7 @@ mod tests {
     }
 
     #[test]
-    fn native_subcommand_names_configure_existing_directories_under_both_personas() {
+    fn native_subcommands_win_over_directories_and_compat_configures_them() {
         let subcommands = [
             "doctor",
             "cache",
@@ -1248,7 +1238,7 @@ mod tests {
         ];
 
         for name in subcommands {
-            for (argv0, build_dir) in [("wefti", "out_native"), ("cmake", "out_compat")] {
+            let seed = |argv0: &str| {
                 let host = crate::driver_tests::project_host();
                 host.seed_file(
                     &Path::new("/work").join(name).join("CMakeLists.txt"),
@@ -1258,21 +1248,46 @@ mod tests {
                     .as_bytes(),
                 )
                 .unwrap();
+                host
+            };
 
-                let args = [argv0, name, "-B", build_dir, "-G", "Ninja"].map(BString::from);
-                let code = run(&args, host.clone());
-                assert_eq!(
-                    code,
-                    0,
-                    "argv0={argv0} name={name} stderr={}",
-                    host.stream_bytes(Stream::Stderr)
-                );
-                let stdout = host.stream_bytes(Stream::Stdout).to_string();
-                assert!(
-                    stdout.contains(&format!("-- configured:{name}:{argv0}")),
-                    "argv0={argv0} name={name} stdout={stdout}"
-                );
-            }
+            // The Compat persona configures a directory operand with a subcommand name.
+            let host = seed("cmake");
+            let args = ["cmake", name, "-B", "out_compat", "-G", "Ninja"].map(BString::from);
+            let code = run(&args, host.clone());
+            assert_eq!(
+                code,
+                0,
+                "name={name} stderr={}",
+                host.stream_bytes(Stream::Stderr)
+            );
+            let stdout = host.stream_bytes(Stream::Stdout).to_string();
+            assert!(
+                stdout.contains(&format!("-- configured:{name}:cmake")),
+                "name={name} stdout={stdout}"
+            );
+
+            // The Native persona runs the subcommand, also when the directory exists.
+            let host = seed("wefti");
+            let args = ["wefti", name, "--help"].map(BString::from);
+            let _ = run(&args, host.clone());
+            let stdout = host.stream_bytes(Stream::Stdout).to_string();
+            let stderr = host.stream_bytes(Stream::Stderr).to_string();
+            assert!(
+                !stdout.contains("configured:") && !stderr.contains("The source directory"),
+                "native with dir for {name} fell into configure: stdout={stdout} stderr={stderr}"
+            );
+            assert!(
+                host.metadata(Path::new("/work/CMakeCache.txt"), Follow::Yes)
+                    .is_err()
+                    && host
+                        .metadata(
+                            &Path::new("/work").join(name).join("CMakeCache.txt"),
+                            Follow::Yes
+                        )
+                        .is_err(),
+                "native with dir for {name} wrote a cache"
+            );
 
             // Without a matching directory, Compat persona never dispatches native subcommands.
             let compat_host = crate::driver_tests::project_host();
