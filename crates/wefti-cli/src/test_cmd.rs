@@ -430,4 +430,42 @@ mod tests {
         assert!(!release.contains("config"), "{release}");
         Ok(())
     }
+
+    /// The `wefti test` block of the native usage text names each flag of
+    /// `wefti test --help`, except `--help`.
+    #[test]
+    fn native_usage_lists_each_test_flag() {
+        let usage = String::from_utf8_lossy(include_bytes!("../help/native_usage.txt"));
+        let block: String = usage
+            .lines()
+            .skip_while(|line| !line.starts_with("  wefti test "))
+            .take_while(|line| line.starts_with("  wefti test ") || line.starts_with("     "))
+            .collect::<Vec<_>>()
+            .join("\n");
+        let help = String::from_utf8_lossy(HELP);
+        let flags: Vec<&str> = help
+            .lines()
+            .skip(1)
+            .flat_map(|line| {
+                line.split_whitespace()
+                    .take_while(|word| word.starts_with('-'))
+            })
+            .map(|flag| flag.trim_end_matches(','))
+            .filter(|flag| {
+                !matches!(
+                    *flag,
+                    "-h" | "--help" | "--parallel" | "--config" | "--verbose"
+                )
+            })
+            .collect();
+        assert!(flags.contains(&"--repeat-until-fail"), "{flags:?}");
+        for flag in flags {
+            assert!(
+                block
+                    .split(|c: char| c.is_whitespace() || matches!(c, '[' | ']' | '|'))
+                    .any(|word| word == flag),
+                "{flag} is missing from the wefti test usage:\n{block}"
+            );
+        }
+    }
 }
