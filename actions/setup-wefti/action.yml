@@ -39,6 +39,8 @@ outputs:
     description: The installation directory.
   cache-hit:
     description: Legacy output. The configure step reports the restore result.
+  cache-token:
+    description: "The masked runner token for GitHub Actions Cache v2. Set it as ACTIONS_RUNTIME_TOKEN in the env of each Wefti step."
 
 runs:
   using: node24

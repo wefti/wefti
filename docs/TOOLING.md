@@ -527,7 +527,7 @@ The supplied `wefti.lua` configuration uses an `on_attach` hook to enable inlay 
 
 ## CI and pre-commit
 
-The `actions/setup-wefti` GitHub Action runs on Node.js 24. It installs Wefti, adds the `cmake`, `ctest`, `cpack`, and `ccmake` aliases by default, and enables GitHub Actions Cache v2 for later steps. See [Setup Wefti](../actions/setup-wefti/README.md) and [Caching](CACHING.md#cache-between-ci-jobs).
+The `actions/setup-wefti` GitHub Action runs on Node.js 24. It installs Wefti, adds the `cmake`, `ctest`, `cpack`, and `ccmake` aliases by default, and enables GitHub Actions Cache v2. Its masked `cache-token` output gives the runner token only to the steps that name it. See [Setup Wefti](../actions/setup-wefti/README.md) and [Caching](CACHING.md#cache-between-ci-jobs).
 
 The `.pre-commit-hooks.yaml` file in the repository root supplies the `wefti-fmt`, `wefti-fmt-fix`, and `wefti-lint` hooks. See the [editor guide](../editors/README.md#pre-commit).
 

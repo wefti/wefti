@@ -35,6 +35,13 @@ jobs:
           version: ${{ matrix.version }}
           cache-key-suffix: smoke-${{ github.run_id }}
 
+      - name: Check that later steps do not get the runner token
+        env:
+          CACHE_TOKEN: ${{ steps.wefti.outputs.cache-token }}
+        run: |
+          set -euo pipefail
+          [[ -n "$CACHE_TOKEN" && -z "${ACTIONS_RUNTIME_TOKEN:-}" ]]
+
       - name: Check outputs and aliases
         env:
           INSTALLED: ${{ steps.wefti.outputs.version }}
@@ -73,6 +80,8 @@ jobs:
 
       - name: Check that a C configure fills the probe cache
         if: runner.os != 'Windows'
+        env:
+          ACTIONS_RUNTIME_TOKEN: ${{ steps.wefti.outputs.cache-token }}
         run: |
           set -euo pipefail
           mkdir -p "$RUNNER_TEMP/probe"

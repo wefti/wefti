@@ -29,13 +29,16 @@ When you call `wefti`, repeated configures get faster and stale build trees get 
 
 ## Cache between CI jobs
 
-On GitHub Actions, use the setup action to install Wefti and enable GitHub Actions Cache v2 for later steps. [Setup Wefti](../actions/setup-wefti/README.md)
+On GitHub Actions, use the setup action to install Wefti and enable GitHub Actions Cache v2. Give the `cache-token` output to each step that configures with Wefti. [Setup Wefti](../actions/setup-wefti/README.md)
 
 ```yaml
-- uses: wefti/wefti/actions/setup-wefti@v0.4.1
+- id: wefti
+  uses: wefti/wefti/actions/setup-wefti@v0.4.1
   with:
     version: v0.4.1
 - run: wefti -S . -B build
+  env:
+    ACTIONS_RUNTIME_TOKEN: ${{ steps.wefti.outputs.cache-token }}
 - run: wefti cache status
 ```
 
@@ -45,7 +48,7 @@ Wefti can send `try_compile` probes and `ConfigureV1` facts to a remote cache. T
 | --- | --- | --- |
 | HTTP | Set `WEFTI_CACHE_REMOTE` to an HTTPS endpoint. Set `WEFTI_CACHE_REMOTE_AUTH=bearer` to send `WEFTI_CACHE_REMOTE_TOKEN`. | `objects` |
 | S3 | Set the HTTPS endpoint, `WEFTI_CACHE_REMOTE_AUTH=s3`, and `AWS_REGION`. Provide AWS credentials to the runner. | `objects` |
-| GitHub Actions Cache v2 | The setup action supplies the runner credentials. Set `WEFTI_CACHE_GHA=off` to disable detection. | `pack` |
+| GitHub Actions Cache v2 | The setup action supplies `ACTIONS_RESULTS_URL`. Set `ACTIONS_RUNTIME_TOKEN` from its `cache-token` output. Set `WEFTI_CACHE_GHA=off` to disable detection. | `pack` |
 
 Object transport reads and writes individual entries and blobs. Pack transport transfers one bounded archive. Set `WEFTI_CACHE_REMOTE_MODE=pack` to use packs automatically with HTTP or S3. A configure in pack mode with a writable local store restores one pack before it evaluates the project. It saves a pack only after a successful configure writes new entries. The `pull` and `push` commands always use packs.
 

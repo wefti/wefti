@@ -160,13 +160,16 @@ Yes.
 
 ## How do I use wefti in CI, pre-commit, Python builds, and containers?
 
-On GitHub Actions, use [`setup-wefti`](../actions/setup-wefti/README.md). It installs a release, adds `cmake`, `ctest`, `cpack`, and `ccmake` aliases, and keeps the Wefti cache between jobs. The action sets `WEFTI_PROBE_CACHE=on`, so even a plain `cmake` call reuses saved compiler checks.
+On GitHub Actions, use [`setup-wefti`](../actions/setup-wefti/README.md). It installs a release, adds `cmake`, `ctest`, `cpack`, and `ccmake` aliases, and keeps the Wefti cache between jobs. Give its `cache-token` output only to the configure step. The action sets `WEFTI_PROBE_CACHE=on`, so even a plain `cmake` call reuses saved compiler checks.
 
 ```yaml
-- uses: wefti/wefti/actions/setup-wefti@v0.4.1
+- id: wefti
+  uses: wefti/wefti/actions/setup-wefti@v0.4.1
   with:
     version: v0.4.1
 - run: wefti -S . -B build
+  env:
+    ACTIONS_RUNTIME_TOKEN: ${{ steps.wefti.outputs.cache-token }}
 - run: cmake --build build
 ```
 

@@ -39,7 +39,7 @@ class ActionManifestTests(unittest.TestCase):
             "cache-key-suffix",
         ):
             self.assertRegex(text, rf"(?m)^  {re.escape(name)}:\s*$")
-        for output in ("version", "prefix", "cache-hit"):
+        for output in ("version", "prefix", "cache-hit", "cache-token"):
             self.assertRegex(text, rf"(?m)^  {re.escape(output)}:\s*$")
 
     def test_index_js_handles_every_declared_input(self) -> None:
@@ -59,6 +59,12 @@ class ActionManifestTests(unittest.TestCase):
         self.assertIn("pull_request_target", source)
         self.assertIn("workflow_run", source)
         self.assertIn("::add-mask::", source)
+
+    def test_runner_token_never_reaches_github_env(self) -> None:
+        source = INDEX_JS.read_text(encoding="utf-8")
+        self.assertIn("'cache-token=' + token", source)
+        self.assertNotRegex(source, r"exportEnv\([^)]*ACTIONS_RUNTIME_TOKEN")
+        self.assertNotRegex(source, r"\[[^\]]*'ACTIONS_RUNTIME_TOKEN'[^\]]*\]")
 
 
 @unittest.skipUnless(shutil.which("node"), "needs Node.js")

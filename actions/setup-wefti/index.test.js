@@ -11,7 +11,7 @@ const { test } = require('node:test');
 
 const archive = 'release archive data';
 const digest = createHash('sha256').update(archive).digest('hex');
-const token = 'fixture%token';
+const token = 'runner%secret';
 
 const preload = `
 const fs = require('node:fs');
@@ -42,7 +42,7 @@ require('node:child_process').execFileSync = (program, args) => {
 };
 `;
 
-function run(context, event, pin = '') {
+function run(context, event, pin = '', cache = 'true') {
   const tmp = fs.mkdtempSync(path.join(os.tmpdir(), 'wefti-setup-fixture-'));
   context.after(() => fs.rmSync(tmp, { recursive: true, force: true }));
   const mock = path.join(tmp, 'mock.cjs');
@@ -67,7 +67,7 @@ function run(context, event, pin = '') {
       ACTIONS_CACHE_SERVICE_V2: 'true',
       INPUT_VERSION: 'v0.4.0',
       INPUT_SHA256: pin,
-      INPUT_CACHE: 'true',
+      INPUT_CACHE: cache,
       'INPUT_CACHE-WRITE': 'true',
       'INPUT_INSTALL-PREFIX': '',
       FIXTURE_PIN: pin,
@@ -76,7 +76,8 @@ function run(context, event, pin = '') {
       FIXTURE_DIGEST: digest,
     },
   });
-  return { ...result, exported: fs.existsSync(githubEnv) ? fs.readFileSync(githubEnv, 'utf8') : '' };
+  const read = file => (fs.existsSync(file) ? fs.readFileSync(file, 'utf8') : '');
+  return { ...result, exported: read(githubEnv), outputs: read(path.join(tmp, 'output')) };
 }
 
 for (const event of ['pull_request_target', 'workflow_run']) {
@@ -86,18 +87,29 @@ for (const event of ['pull_request_target', 'workflow_run']) {
     assert.match(result.exported, /^WEFTI_CACHE_GHA=off$/m);
     assert.match(result.exported, /^WEFTI_CACHE_REMOTE_WRITE=0$/m);
     assert.doesNotMatch(result.exported, /^ACTIONS_(RUNTIME_TOKEN|RESULTS_URL|CACHE_SERVICE_V2)=/m);
+    assert.doesNotMatch(result.outputs, /cache-token/);
+    assert.doesNotMatch(result.exported + result.outputs, /runner%secret/);
     assert.equal(result.stdout, '');
   });
 }
 
-test('push registers a mask and exports the runner credentials', context => {
+test('push gives the runner token only to steps that name the cache-token output', context => {
   const result = run(context, 'push', digest.toUpperCase());
   assert.equal(result.status, 0, result.stderr);
-  assert.equal(result.stdout, '::add-mask::fixture%25token\n');
+  assert.equal(result.stdout, '::add-mask::runner%25secret\n');
   assert.match(result.exported, /^WEFTI_CACHE_GHA=auto$/m);
-  assert.match(result.exported, /^ACTIONS_RUNTIME_TOKEN=fixture%token$/m);
   assert.match(result.exported, /^ACTIONS_RESULTS_URL=https:\/\/results\.example\/$/m);
   assert.match(result.exported, /^ACTIONS_CACHE_SERVICE_V2=true$/m);
+  assert.doesNotMatch(result.exported, /ACTIONS_RUNTIME_TOKEN|runner%secret/);
+  assert.match(result.outputs, /^cache-token=runner%secret$/m);
+});
+
+test('cache false withholds the runner token and disables the cache', context => {
+  const result = run(context, 'push', '', 'false');
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.exported, 'WEFTI_CACHE_GHA=off\n');
+  assert.doesNotMatch(result.outputs, /cache-token|runner%secret/);
+  assert.equal(result.stdout, '');
 });
 
 test('the action rejects an archive that fails the supplied checksum', context => {

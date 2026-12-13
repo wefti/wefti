@@ -201,13 +201,16 @@ function setupCache(runnerTemp, trust, write, suffix) {
   } else if (write === 'true') {
     exportEnv('WEFTI_CACHE_REMOTE_WRITE', '1');
   }
-  for (const name of ['ACTIONS_RUNTIME_TOKEN', 'ACTIONS_RESULTS_URL', 'ACTIONS_CACHE_SERVICE_V2']) {
+  for (const name of ['ACTIONS_RESULTS_URL', 'ACTIONS_CACHE_SERVICE_V2']) {
     const value = process.env[name];
-    if (!value) continue;
-    if (name === 'ACTIONS_RUNTIME_TOKEN') {
-      process.stdout.write('::add-mask::' + oneLine(value).replace(/%/g, '%25') + '\n');
-    }
-    exportEnv(name, value);
+    if (value) exportEnv(name, value);
+  }
+  // GITHUB_ENV would give the job token to every later step and its child processes.
+  // A step output reaches only the steps whose env names it.
+  const token = process.env.ACTIONS_RUNTIME_TOKEN;
+  if (token) {
+    process.stdout.write('::add-mask::' + oneLine(token).replace(/%/g, '%25') + '\n');
+    append('GITHUB_OUTPUT', 'cache-token=' + token);
   }
 }
 
