@@ -49,7 +49,9 @@ pub(super) fn run(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
     if !upload.progress {
         upload.options.push("--silent".into());
     }
-    upload.options.extend(super::curl_protocol_flags(url));
+    upload
+        .options
+        .extend(super::curl_protocol_flags(url, crate::hermetic::active(cx)));
     let compat_url = super::curl_compat_file_url(url);
     upload
         .config
@@ -375,10 +377,13 @@ mod tests {
                 .any(|pair| pair == ["--config", "-"])
         );
         assert!(
-            command
-                .args
-                .windows(4)
-                .any(|flags| flags == ["--proto", "=https", "--proto-redir", "=https"]),
+            command.args.windows(4).any(|flags| flags
+                == [
+                    "--proto",
+                    "=http,https,ftp,ftps",
+                    "--proto-redir",
+                    "=http,https,ftp,ftps"
+                ]),
             "{:?}",
             command.args
         );

@@ -128,7 +128,9 @@ pub(super) fn run(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
         .config
         .push(CurlOption::Url, &[compat_url.as_slice()])
         .map_err(|failure| error(format!("DOWNLOAD error initializing curl: {failure}")))?;
-    download.flags.extend(super::curl_protocol_flags(url));
+    download
+        .flags
+        .extend(super::curl_protocol_flags(url, crate::hermetic::active(cx)));
     download.flags.extend(["--config".into(), "-".into()]);
     let timeout = match (download.timeout, cx.limits().wall_budget) {
         (Some(timeout), Some(budget)) => Some(timeout.min(budget)),
@@ -528,10 +530,13 @@ mod tests {
                 .any(|pair| pair == ["--config", "-"])
         );
         assert!(
-            command
-                .args
-                .windows(4)
-                .any(|flags| flags == ["--proto", "=https", "--proto-redir", "=https"]),
+            command.args.windows(4).any(|flags| flags
+                == [
+                    "--proto",
+                    "=http,https,ftp,ftps",
+                    "--proto-redir",
+                    "=http,https,ftp,ftps"
+                ]),
             "{:?}",
             command.args
         );

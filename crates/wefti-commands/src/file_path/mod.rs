@@ -78,14 +78,19 @@ fn status(cx: &Cx<'_>, message: &[u8]) {
     }
 }
 
-/// Return the curl options that limit a transfer and its redirects to the
-/// protocol of `url`.
+/// Return the curl options that limit a transfer and its redirects to safe
+/// protocols for `url`.
 ///
-/// Only `http`, `https`, `ftp`, `ftps`, and `file` URLs can use a protocol. An
-/// `http` URL can go to `https`. A URL without a scheme can use `http` or
-/// `https`. A different scheme, which includes the curl keywords `all` and
-/// `default`, disables each protocol, so curl stops with code 1.
-fn curl_protocol_flags(url: &[u8]) -> Vec<BString> {
+/// Only `http`, `https`, `ftp`, `ftps`, and `file` URLs can use a protocol.
+/// CMake 4.5.1 lets a network URL, or a URL without a scheme, redirect to
+/// each of `http`, `https`, `ftp`, and `ftps`. For example, an `https` URL can
+/// redirect to `http`. A `file` URL stays on `file`. A different scheme,
+/// which includes the curl keywords `all` and `default`, disables each
+/// protocol, so curl stops with code 1. No network URL can redirect to `file`.
+///
+/// When `hermetic` is `true`, the hermetic checks examined only `url`. Then a
+/// network transfer keeps its scheme, and an `http` URL can go only to `https`.
+fn curl_protocol_flags(url: &[u8], hermetic: bool) -> Vec<BString> {
     // Without `://`, curl reads `host:port/path` as an address and guesses the protocol.
     let scheme = url
         .find(b"://")
@@ -97,13 +102,14 @@ fn curl_protocol_flags(url: &[u8]) -> Vec<BString> {
                     .all(|&byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
         })
         .map(<[u8]>::to_ascii_lowercase);
-    let protocols = match scheme.as_deref() {
-        None | Some(b"http") => "=http,https",
-        Some(b"https") => "=https",
-        Some(b"ftp") => "=ftp",
-        Some(b"ftps") => "=ftps",
-        Some(b"file") => "=file",
-        Some(_) => "-all",
+    let protocols = match (scheme.as_deref(), hermetic) {
+        (None | Some(b"http" | b"https" | b"ftp" | b"ftps"), false) => "=http,https,ftp,ftps",
+        (None | Some(b"http"), true) => "=http,https",
+        (Some(b"https"), true) => "=https",
+        (Some(b"ftp"), true) => "=ftp",
+        (Some(b"ftps"), true) => "=ftps",
+        (Some(b"file"), _) => "=file",
+        (Some(_), _) => "-all",
     };
     vec![
         "--proto".into(),
@@ -130,42 +136,58 @@ fn curl_compat_file_url(url: &[u8]) -> BString {
 
 #[cfg(test)]
 mod protocol_tests {
+    fn flags(url: &str, hermetic: bool) -> Vec<String> {
+        super::curl_protocol_flags(url.as_bytes(), hermetic)
+            .iter()
+            .map(ToString::to_string)
+            .collect()
+    }
+
     #[test]
-    fn curl_transfers_keep_the_protocol_of_the_url() {
-        let flags = |url: &str| {
-            super::curl_protocol_flags(url.as_bytes())
-                .iter()
-                .map(ToString::to_string)
-                .collect::<Vec<_>>()
-        };
-        assert_eq!(
-            flags("HTTP://example.invalid/a"),
-            ["--proto", "=http,https", "--proto-redir", "=http,https"]
-        );
-        assert_eq!(
-            flags("file:///tmp/a"),
-            ["--proto", "=file", "--proto-redir", "=file"]
-        );
+    fn network_transfers_redirect_across_network_protocols() {
+        const NETWORK: [&str; 4] = [
+            "--proto",
+            "=http,https,ftp,ftps",
+            "--proto-redir",
+            "=http,https,ftp,ftps",
+        ];
         for url in [
+            "HTTP://example.invalid/a",
+            "https://example.invalid/a",
+            "FTP://example.invalid/a",
+            "ftps://example.invalid/a",
             "example.invalid/a",
             "example.invalid:8080/a",
             "example.invalid/a?next=file:///etc/passwd",
         ] {
-            assert_eq!(
-                flags(url),
-                ["--proto", "=http,https", "--proto-redir", "=http,https"],
-                "{url}"
-            );
+            assert_eq!(flags(url, false), NETWORK, "{url}");
         }
+    }
+
+    #[test]
+    fn hermetic_transfers_keep_the_protocol_of_the_url() {
         for (url, protocols) in [
+            ("HTTP://example.invalid/a", "=http,https"),
+            ("example.invalid/a", "=http,https"),
+            ("example.invalid:8080/a", "=http,https"),
             ("https://example.invalid/a", "=https"),
             ("FTP://example.invalid/a", "=ftp"),
             ("ftps://example.invalid/a", "=ftps"),
         ] {
             assert_eq!(
-                flags(url),
+                flags(url, true),
                 ["--proto", protocols, "--proto-redir", protocols],
                 "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn file_transfers_stay_on_file() {
+        for hermetic in [false, true] {
+            assert_eq!(
+                flags("file:///tmp/a", hermetic),
+                ["--proto", "=file", "--proto-redir", "=file"]
             );
         }
     }
@@ -179,14 +201,17 @@ mod protocol_tests {
             "gopher://127.0.0.1:6379/_FLUSHALL",
             "smb://example.invalid/share/a",
             "dict://example.invalid:11211/stat",
+            "tftp://example.invalid/a",
             "ldap://example.invalid/a",
             "scp://example.invalid/a",
         ] {
-            let flags: Vec<_> = super::curl_protocol_flags(url.as_bytes())
-                .iter()
-                .map(ToString::to_string)
-                .collect();
-            assert_eq!(flags, ["--proto", "-all", "--proto-redir", "-all"], "{url}");
+            for hermetic in [false, true] {
+                assert_eq!(
+                    flags(url, hermetic),
+                    ["--proto", "-all", "--proto-redir", "-all"],
+                    "{url}"
+                );
+            }
         }
     }
 }

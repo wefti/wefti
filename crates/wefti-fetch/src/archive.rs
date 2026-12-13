@@ -10,6 +10,9 @@ use crate::{
 
 const DESTINATION_LOCK_TIMEOUT: Duration = Duration::from_secs(10);
 
+/// The curl protocols of an archive transfer and its redirects.
+const NETWORK_PROTOCOLS: &str = "=http,https,ftp,ftps";
+
 /// A validated hash from a CMake `URL_HASH` or `EXPECTED_HASH` argument.
 #[derive(Clone, Debug, PartialEq, Eq, Hash)]
 pub struct ContentHash {
@@ -436,10 +439,15 @@ impl<'a> ArchiveCache<'a> {
 /// Return the curl protocol list for an archive URL, for the transfer and
 /// its redirects.
 ///
-/// An archive comes from `http`, `https`, `ftp`, or `ftps`. An `http` URL can
-/// go to `https`, and a URL without a scheme uses `http` or `https`. Each
-/// other scheme gives an error before curl starts. This includes `file`,
-/// `gopher`, `smb`, and the curl keywords `all` and `default`.
+/// An archive comes from `http`, `https`, `ftp`, or `ftps`, or from a URL
+/// without a scheme. Like CMake 4.5.1, the transfer can redirect across these
+/// four protocols. For example, an `https` URL can redirect to `http`. A
+/// redirect to a different protocol, for example `file`, fails. Each other
+/// scheme gives an error before curl starts. This includes `file`, `gopher`,
+/// `smb`, and the curl keywords `all` and `default`.
+///
+/// Hermetic configure runs do not prefetch, so this download is never part of
+/// a hermetic run.
 fn url_protocols(url: &str) -> Result<&'static str, FetchError> {
     let Some((scheme, _)) = url.split_once("://").filter(|(scheme, _)| {
         scheme.starts_with(|first: char| first.is_ascii_alphabetic())
@@ -447,13 +455,10 @@ fn url_protocols(url: &str) -> Result<&'static str, FetchError> {
                 .bytes()
                 .all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte))
     }) else {
-        return Ok("=http,https");
+        return Ok(NETWORK_PROTOCOLS);
     };
     match scheme.to_ascii_lowercase().as_str() {
-        "http" => Ok("=http,https"),
-        "https" => Ok("=https"),
-        "ftp" => Ok("=ftp"),
-        "ftps" => Ok("=ftps"),
+        "http" | "https" | "ftp" | "ftps" => Ok(NETWORK_PROTOCOLS),
         _ => Err(invalid(format!(
             "Archive URL scheme `{}` is not supported. Use http, https, ftp, or ftps.",
             scheme.escape_debug()

@@ -493,3 +493,127 @@ add_custom_command(TARGET app POST_BUILD
     }
     Ok(())
 }
+
+/// Serve each request on `listener`. A request for `/to/<url>` gets a 302
+/// redirect to `<url>`. Each other request gets the body `payload`.
+fn serve_redirects(listener: std::net::TcpListener) {
+    use std::io::{Read, Write};
+    for stream in listener.incoming() {
+        let Ok(mut stream) = stream else { continue };
+        let mut request = Vec::new();
+        let mut buffer = [0_u8; 1024];
+        while !request.windows(4).any(|end| end == b"\r\n\r\n") {
+            match stream.read(&mut buffer) {
+                Ok(0) | Err(_) => break,
+                Ok(count) => request.extend_from_slice(buffer.get(..count).unwrap_or_default()),
+            }
+        }
+        let request = String::from_utf8_lossy(&request);
+        let target = request.split(' ').nth(1).unwrap_or("/");
+        let response = match target.strip_prefix("/to/") {
+            Some(location) => format!(
+                "HTTP/1.1 302 Found\r\nLocation: {location}\r\nContent-Length: 0\r\nConnection: close\r\n\r\n"
+            ),
+            None => {
+                "HTTP/1.1 200 OK\r\nContent-Length: 8\r\nConnection: close\r\n\r\npayload\n".into()
+            }
+        };
+        let _ = stream.write_all(response.as_bytes());
+    }
+}
+
+#[test]
+fn file_download_redirects_across_network_protocols_but_not_to_others()
+-> Result<(), Box<dyn std::error::Error>> {
+    let listener = std::net::TcpListener::bind("127.0.0.1:0")?;
+    let base = format!("http://{}", listener.local_addr()?);
+    std::thread::spawn(move || serve_redirects(listener));
+    let fixture = Fixture::new()?;
+    // CMake 4.5.1 follows a redirect to `http`, `https`, `ftp`, or `ftps`.
+    // The redirect to `ftp` reaches curl, which cannot connect to port 1.
+    // A redirect to a different protocol fails with "Unsupported protocol".
+    let cases = [
+        (
+            format!("{base}/to/{base}/ok"),
+            "0;\"No error\"",
+            "payload\n",
+        ),
+        (
+            format!("{base}/to/ftp://127.0.0.1:1/x"),
+            "7;\"Couldn't connect to server\"",
+            "",
+        ),
+        (
+            format!("{base}/to/file:///etc/hosts"),
+            "1;\"Unsupported protocol\"",
+            "",
+        ),
+        (
+            format!("{base}/to/gopher://127.0.0.1:1/x"),
+            "1;\"Unsupported protocol\"",
+            "",
+        ),
+        (
+            format!("{base}/to/dict://127.0.0.1:1/x"),
+            "1;\"Unsupported protocol\"",
+            "",
+        ),
+        (
+            format!("{base}/to/tftp://127.0.0.1:1/x"),
+            "1;\"Unsupported protocol\"",
+            "",
+        ),
+        (
+            format!("{base}/to/all://127.0.0.1:1/x"),
+            "1;\"Unsupported protocol\"",
+            "",
+        ),
+        (
+            format!("{base}/to/default://127.0.0.1:1/x"),
+            "1;\"Unsupported protocol\"",
+            "",
+        ),
+        (
+            "gopher://127.0.0.1:1/x".to_owned(),
+            "1;\"Unsupported protocol\"",
+            "",
+        ),
+        (
+            "all://127.0.0.1:1/x".to_owned(),
+            "1;\"Unsupported protocol\"",
+            "",
+        ),
+        (
+            "default://127.0.0.1:1/x".to_owned(),
+            "1;\"Unsupported protocol\"",
+            "",
+        ),
+    ];
+    for (index, (url, status, body)) in cases.iter().enumerate() {
+        let script = format!("download-{index}.cmake");
+        fixture.write(
+            &script,
+            format!(
+                "file(DOWNLOAD \"{url}\" \"${{CMAKE_CURRENT_LIST_DIR}}/out-{index}.txt\" STATUS st)\nfile(WRITE \"${{CMAKE_CURRENT_LIST_DIR}}/status-{index}.txt\" \"${{st}}\")\n"
+            )
+            .as_bytes(),
+        )?;
+        success(&fixture.cmake(&["-P", &script])?);
+        let read = |name: String| {
+            fixture
+                .host
+                .read(&fixture.root.join(name), ReadRange::All { limit: 4096 })
+        };
+        assert_eq!(
+            String::from_utf8_lossy(&read(format!("status-{index}.txt"))?),
+            *status,
+            "{url}"
+        );
+        assert_eq!(
+            String::from_utf8_lossy(&read(format!("out-{index}.txt"))?),
+            *body,
+            "{url}"
+        );
+    }
+    Ok(())
+}

@@ -1122,7 +1122,7 @@ fn archive_download_rejects_other_schemes_before_curl() -> Result<(), Box<dyn st
 }
 
 #[test]
-fn archive_download_limits_redirects_to_the_url_protocol() -> Result<(), Box<dyn std::error::Error>>
+fn archive_download_limits_redirects_to_network_protocols() -> Result<(), Box<dyn std::error::Error>>
 {
     let host = host();
     let store = Store::new(&host, config())?;
@@ -1150,22 +1150,21 @@ fn archive_download_limits_redirects_to_the_url_protocol() -> Result<(), Box<dyn
             stderr: Vec::new(),
         })
     })?;
+    // CMake 4.5.1 follows a redirect from `https` to `http`, but not to `file`.
     let cases = [
-        ("https://example.invalid/a.tar.gz", "=https"),
-        ("HTTPS://example.invalid/b.tar.gz", "=https"),
-        ("http://example.invalid/c.tar.gz", "=http,https"),
-        ("example.invalid/d.tar.gz?next=file://e", "=http,https"),
-        ("ftp://example.invalid/f.tar.gz", "=ftp"),
-        ("FTPS://example.invalid/g.tar.gz", "=ftps"),
+        "https://example.invalid/a.tar.gz",
+        "HTTPS://example.invalid/b.tar.gz",
+        "http://example.invalid/c.tar.gz",
+        "example.invalid/d.tar.gz?next=file://e",
+        "ftp://example.invalid/f.tar.gz",
+        "FTPS://example.invalid/g.tar.gz",
     ];
-    for (url, _) in cases {
+    for url in cases {
         cache.fetch(url, None)?;
     }
     let seen = protocols.lock().map_err(|_| "poisoned")?.clone();
-    let expected: Vec<_> = cases
-        .iter()
-        .map(|(_, list)| (Some((*list).to_owned()), Some((*list).to_owned())))
-        .collect();
+    let network = Some("=http,https,ftp,ftps".to_owned());
+    let expected = vec![(network.clone(), network); cases.len()];
     assert_eq!(seen, expected);
     Ok(())
 }

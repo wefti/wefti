@@ -792,9 +792,14 @@ pub(crate) fn check_upload(cx: &Cx<'_>, url: &str) -> Result<(), CmdError> {
 #[cfg(all(feature = "native", any(unix, windows)))]
 pub(crate) use transfer::local_file;
 
+/// Return `true` if hermetic input checks are active for this run.
+pub(crate) fn active(cx: &Cx<'_>) -> bool {
+    cx.session_data::<Arc<HermeticHost>>().is_some()
+}
+
 /// Return `true` if an audit host checks the filesystem reads of this run.
 pub(crate) fn audits_reads(cx: &Cx<'_>) -> bool {
-    cx.session_data::<Arc<HermeticHost>>().is_some()
+    active(cx)
 }
 
 pub(crate) fn should_probe_speculative_path(cx: &Cx<'_>, path: &Path) -> bool {
