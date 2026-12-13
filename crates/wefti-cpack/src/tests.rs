@@ -572,6 +572,60 @@ file(WRITE "${CMAKE_INSTALL_PREFIX}/${BUILD_TYPE}" "staged")
 
 #[test]
 #[cfg_attr(windows, ignore = "the expected paths are POSIX paths")]
+fn makefile_preinstall_runs_without_a_cache_and_logs_a_failure() {
+    let host = memory_host();
+    write(
+        host.as_ref(),
+        "/work/CPackConfig.cmake",
+        br#"
+set(CPACK_GENERATOR TGZ)
+set(CPACK_PACKAGE_NAME demo)
+set(CPACK_PACKAGE_VERSION 1)
+set(CPACK_PACKAGE_FILE_NAME demo)
+set(CPACK_CMAKE_GENERATOR "Unix Makefiles")
+set(CPACK_INSTALL_CMAKE_PROJECTS "/work/build;demo;ALL;/")
+set(CPACK_BUILD_CONFIG Release)
+"#,
+    );
+    // The build directory has an install script but no `CMakeCache.txt`.
+    write(host.as_ref(), "/work/build/cmake_install.cmake", b"");
+    host.set_command_handler(|_, request, _| {
+        assert_eq!(request.cwd, Path::new("/work/build"));
+        Ok(RunOutput {
+            results: vec![ProcessResult::Exited(1)],
+            stdout: b"Error: not a CMake build directory (missing CMakeCache.txt)\n".to_vec(),
+            ..Default::default()
+        })
+    })
+    .unwrap();
+    assert_eq!(invoke(host.clone(), &[]), 1);
+    let command = "/bin/cmake --build . --config \"Release\" --target \"preinstall\"";
+    let log = "/work/_CPack_Packages/TGZ/PreinstallOutput.log";
+    let stdout = host.stream_bytes(Stream::Stdout).to_string();
+    assert!(
+        stdout.contains("CPack: - Run preinstall target for: demo\n"),
+        "{stdout}"
+    );
+    assert!(!stdout.contains("- Install project:"), "{stdout}");
+    let stderr = host.stream_bytes(Stream::Stderr).to_string();
+    assert!(
+        stderr.contains(&format!(
+            "CPack Error: Problem running install command: {command}\nPlease check {log} for errors\n"
+        )),
+        "{stderr}"
+    );
+    assert_eq!(
+        read(host.as_ref(), Path::new(log)),
+        format!(
+            "# Run command: {command}\n# Directory: /work/build\n# Output:\n\
+             Error: not a CMake build directory (missing CMakeCache.txt)\n\n"
+        )
+        .as_bytes()
+    );
+}
+
+#[test]
+#[cfg_attr(windows, ignore = "the expected paths are POSIX paths")]
 fn install_scripts_and_projects_see_the_text_prefix_and_any_case_all_component() {
     let host = memory_host();
     write(

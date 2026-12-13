@@ -11,6 +11,7 @@ use wefti_eval::{CmdError, CmdResult, Cx, Interp};
 use wefti_host::path::{from_native, from_native_cmake, to_native};
 use wefti_host::{
     CommandSpec, FileKind, Follow, Host, HostResult, Input, Output, ProcessResult, RunRequest,
+    WriteMode,
 };
 
 use crate::archive_gen::ArchiveKind;
@@ -201,7 +202,13 @@ fn install_projects(
         let build = absolute(cwd, build);
         for config in &configs {
             if stage_project {
-                preinstall(host.as_ref(), cfg, build_generator, &build, config, project)?;
+                let target = Preinstall {
+                    generator: build_generator,
+                    build: &build,
+                    config,
+                    project,
+                };
+                preinstall(host.as_ref(), cfg, staging, &target)?;
             }
             log(
                 host.as_ref(),
@@ -783,17 +790,28 @@ fn build_generator(name: &[u8]) -> Option<&[u8]> {
     }
 }
 
+/// One `preinstall` build of a project in `CPACK_INSTALL_CMAKE_PROJECTS`.
+struct Preinstall<'a> {
+    generator: &'a [u8],
+    build: &'a Path,
+    config: &'a [u8],
+    project: &'a BString,
+}
+
+/// Build the `preinstall` target of a Makefile project before CPack installs it.
+///
+/// CMake 4.5.1 runs the build also when the directory has no `CMakeCache.txt`.
+/// When the build fails, it writes the command and its output to
+/// `PreinstallOutput.log` in the top-level directory and stops.
 fn preinstall(
     host: &dyn Host,
     cfg: &CpackConfig,
-    generator: &[u8],
-    build: &Path,
-    config: &[u8],
-    project: &BString,
+    staging: &Path,
+    target: &Preinstall<'_>,
 ) -> Result<(), CpackError> {
     if cfg.on(b"CPACK_SKIP_PREINSTALL")
         || !matches!(
-            generator,
+            target.generator,
             b"Unix Makefiles"
                 | b"MSYS Makefiles"
                 | b"MinGW Makefiles"
@@ -802,27 +820,33 @@ fn preinstall(
                 | b"Watcom WMake"
                 | b"Borland Makefiles"
         )
-        || host
-            .metadata(&build.join("CMakeCache.txt"), Follow::Yes)
-            .is_err()
     {
         return Ok(());
     }
     let mut args = vec![
         "--build".into(),
-        from_native(build),
+        from_native(target.build),
         "--target".into(),
         "preinstall".into(),
     ];
-    if !config.is_empty() {
-        args.extend(["--config".into(), config.into()]);
+    let mut command = BString::from("--build .");
+    if !target.config.is_empty() {
+        args.extend(["--config".into(), target.config.into()]);
+        command.extend_from_slice(b" --config \"");
+        command.extend_from_slice(target.config);
+        command.push(b'"');
     }
+    command.extend_from_slice(b" --target \"preinstall\"");
     let program = from_native(&cmake_executable(host)?);
-    log(host, format!("- Run preinstall target for: {project}"));
+    let command = BString::from([program.as_slice(), b" ", &command].concat());
+    log(
+        host,
+        format!("- Run preinstall target for: {}", target.project),
+    );
     let output = host.run(
         &RunRequest {
             pipeline: vec![CommandSpec { program, args }],
-            cwd: build.to_owned(),
+            cwd: target.build.to_owned(),
             env: host.env_all(),
             stdin: Input::Null,
             stdout: Output::Capture,
@@ -837,18 +861,27 @@ fn preinstall(
         return Ok(());
     }
     let details = BString::from(output.stdout);
-    if details
-        .windows(b"No rule to make target".len())
-        .any(|text| text == b"No rule to make target")
-        && details
-            .windows(b"preinstall".len())
-            .any(|text| text == b"preinstall")
-    {
+    if details.contains_str("No rule to make target") && details.contains_str("preinstall") {
         return Ok(());
     }
+    let toplevel = cfg
+        .get(b"CPACK_TOPLEVEL_DIRECTORY")
+        .map(to_native)
+        .or_else(|| staging.parent().map(Path::to_path_buf))
+        .unwrap_or_else(|| staging.to_path_buf());
+    let log_file = toplevel.join("PreinstallOutput.log");
+    let mut text = BString::from("# Run command: ");
+    text.extend_from_slice(&command);
+    text.extend_from_slice(b"\n# Directory: ");
+    text.extend_from_slice(&from_native_cmake(target.build));
+    text.extend_from_slice(b"\n# Output:\n");
+    text.extend_from_slice(&details);
+    text.push(b'\n');
+    host.create_dir_all(&toplevel)?;
+    host.write(&log_file, &text, WriteMode::Truncate)?;
     Err(error(format!(
-        "Problem running preinstall in {}\n{details}",
-        build.display()
+        "Problem running install command: {command}\nPlease check {} for errors",
+        from_native_cmake(&log_file)
     )))
 }
 
