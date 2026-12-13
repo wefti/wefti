@@ -824,3 +824,244 @@ fn caret_target_builds_the_first_output_of_the_first_consuming_edge() -> Result<
     }
     Ok(())
 }
+
+const DESCRIBED: &str = "rule cc\n  command = touch $out\n  description = CC $out\n";
+
+fn dry_run_output(
+    manifest: &str,
+    jobs: usize,
+    files: &[(&str, &str)],
+) -> Result<String, NinjaError> {
+    let (host, mut options) = sandbox(&format!("{DESCRIBED}{manifest}"))?;
+    for (path, bytes) in files {
+        host.seed_file(&Path::new("/b").join(path), bytes.as_bytes())?;
+    }
+    options.dry_run = true;
+    options.jobs = Some(jobs);
+    run_build(&options, &host)?;
+    let stdout = host.stream_bytes(wefti_host::Stream::Stdout);
+    Ok(String::from_utf8_lossy(stdout.as_slice()).into_owned())
+}
+
+fn assert_dry_run_order(
+    manifest: &str,
+    files: &[(&str, &str)],
+    expected: &[&str],
+) -> Result<(), NinjaError> {
+    let total = expected.len();
+    let lines = expected
+        .iter()
+        .enumerate()
+        .map(|(index, output)| format!("[{}/{total}] CC {output}\n", index + 1))
+        .collect::<String>();
+    for jobs in [1, 8] {
+        assert_eq!(dry_run_output(manifest, jobs, files)?, lines, "-j {jobs}");
+    }
+    Ok(())
+}
+
+#[test]
+fn dry_run_starts_the_edge_with_the_longest_chain_first() -> Result<(), NinjaError> {
+    assert_dry_run_order(
+        "build b1: cc\nbuild a1: cc\nbuild a2: cc a1\nbuild a3: cc a2\nbuild c1: cc\nbuild c2: cc c1\nbuild all: phony a3 b1 c2\ndefault all\n",
+        &[],
+        &["a1", "c1", "b1", "a2", "c2", "a3"],
+    )
+}
+
+#[test]
+fn dry_run_breaks_equal_weights_by_manifest_order() -> Result<(), NinjaError> {
+    assert_dry_run_order(
+        "build z: cc\nbuild y: cc\nbuild x: cc\nbuild w2: cc w1\nbuild w1: cc\n",
+        &[],
+        &["w1", "z", "y", "x", "w2"],
+    )
+}
+
+#[test]
+fn phony_edges_add_no_weight_to_the_critical_path() -> Result<(), NinjaError> {
+    assert_dry_run_order(
+        "build a1: cc\nbuild p: phony a1\nbuild a3: cc p\nbuild d1: cc\nbuild d2: cc d1\nbuild d3: cc d2\n",
+        &[],
+        &["d1", "a1", "d2", "a3", "d3"],
+    )
+}
+
+#[test]
+fn order_only_inputs_extend_the_critical_path() -> Result<(), NinjaError> {
+    assert_dry_run_order(
+        "build e1: cc\nbuild e2: cc e1\nbuild o1: cc\nbuild o2: cc || o1\nbuild o3: cc o2\n",
+        &[],
+        &["o1", "e1", "o2", "e2", "o3"],
+    )
+}
+
+#[test]
+fn build_log_durations_do_not_change_the_order() -> Result<(), NinjaError> {
+    assert_dry_run_order(
+        "build b: cc in\nbuild c: cc in\nbuild a: cc in\nbuild y1: cc in\nbuild y2: cc y1\n",
+        &[
+            ("in", "source"),
+            (
+                ".ninja_log",
+                "# ninja log v7\n0\t31\t0\ty1\t1\n32\t68\t0\tb\t2\n68\t105\t0\tc\t3\n105\t9737\t0\ta\t4\n9737\t9788\t0\ty2\t5\n",
+            ),
+        ],
+        &["y1", "b", "c", "a", "y2"],
+    )
+}
+
+#[test]
+fn pool_releases_its_highest_priority_waiting_edge() -> Result<(), NinjaError> {
+    assert_dry_run_order(
+        "pool p\n  depth = 1\nbuild q1: cc\n  pool = p\nbuild q2: cc\n  pool = p\nbuild q3: cc\n  pool = p\nbuild h1: cc q3\nbuild h2: cc h1\nbuild r1: cc\n",
+        &[],
+        &["q3", "r1", "h1", "q1", "h2", "q2"],
+    )
+}
+
+#[test]
+fn pool_slot_goes_to_the_first_consumer_that_becomes_ready() -> Result<(), NinjaError> {
+    assert_dry_run_order(
+        "pool p\n  depth = 1\nbuild n: cc\nbuild qa: cc n\n  pool = p\nbuild qb: cc n\n  pool = p\nbuild hb: cc qb\nbuild hb2: cc hb\nbuild s1: cc\nbuild s2: cc s1\nbuild s3: cc s2\n",
+        &[],
+        &["n", "s1", "qa", "s2", "qb", "s3", "hb", "hb2"],
+    )
+}
+
+#[test]
+fn phony_edge_without_inputs_never_waits_in_the_queue() -> Result<(), NinjaError> {
+    assert_dry_run_order(
+        "build d: cc p\nbuild x: cc\nbuild p: phony\n",
+        &[],
+        &["d", "x"],
+    )
+}
+
+#[test]
+fn clean_phony_edge_never_waits_in_the_queue() -> Result<(), NinjaError> {
+    assert_dry_run_order(
+        "build d: cc || p\nbuild x: cc\nbuild p: phony s\n",
+        &[("s", "source")],
+        &["d", "x"],
+    )
+}
+
+#[test]
+fn consumers_of_the_first_output_take_the_pool_slot_first() -> Result<(), NinjaError> {
+    assert_dry_run_order(
+        "pool p1\n  depth = 1\nbuild m | m2: cc\nbuild y: cc m2\n  pool = p1\nbuild z: cc m\n  pool = p1\n",
+        &[],
+        &["m", "z", "y"],
+    )
+}
+
+#[test]
+fn clean_edge_does_not_hold_a_pool_slot() -> Result<(), NinjaError> {
+    let (host, mut options) = sandbox(&format!(
+        "{DESCRIBED}pool p1\n  depth = 1\nbuild c: cc s\n  pool = p1\nbuild a: cc c\n  pool = p1\nbuild b: cc\n  pool = p1\nbuild a2: cc a\n"
+    ))?;
+    host.seed_file(Path::new("/b/s"), b"source")?;
+    host.set_command_handler(|host, request, _| {
+        let output = command(request).trim_start_matches("touch ");
+        host.seed_file(&request.cwd.join(output), b"object")?;
+        Ok(exited(0))
+    })?;
+    assert_eq!(run_build(&options, &host)?.edges_built, 4);
+    for output in ["a", "b", "a2"] {
+        host.remove_file(&Path::new("/b").join(output))?;
+    }
+    let before = host.stream_bytes(wefti_host::Stream::Stdout).len();
+    options.dry_run = true;
+    assert_eq!(run_build(&options, &host)?.edges_built, 3);
+    let stdout = host.stream_bytes(wefti_host::Stream::Stdout);
+    assert_eq!(
+        String::from_utf8_lossy(stdout.as_slice().get(before..).unwrap_or_default()),
+        "[1/3] CC a\n[2/3] CC b\n[3/3] CC a2\n"
+    );
+    Ok(())
+}
+
+#[test]
+fn console_edge_keeps_only_the_last_status_line_while_it_runs() -> Result<(), NinjaError> {
+    let manifest = "build a1: cc\nbuild k: cc a0\n  pool = console\nbuild a0: cc\nbuild b1: cc\nbuild b2: cc b1\n";
+    for jobs in [1, 8] {
+        assert_eq!(
+            dry_run_output(manifest, jobs, &[])?,
+            "[1/5] CC a0\n[1/5] CC k\n[3/5] CC a1\n[5/5] CC b2\n",
+            "-j {jobs}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn build_runs_the_critical_path_first() -> Result<(), NinjaError> {
+    let (host, options) = sandbox(
+        "rule r\n  command = $out\nbuild b1: r\nbuild a1: r\nbuild a2: r a1\nbuild a3: r a2\nbuild c1: r\nbuild c2: r c1\n",
+    )?;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    host.set_command_handler(move |host, request, _| {
+        observed.lock().unwrap().push(command(request).to_owned());
+        host.seed_file(&request.cwd.join(command(request)), b"object")?;
+        Ok(exited(0))
+    })?;
+    assert_eq!(run_build(&options, &host)?.edges_built, 6);
+    assert_eq!(*calls.lock().unwrap(), ["a1", "a2", "c1", "b1", "a3", "c2"]);
+    Ok(())
+}
+
+#[test]
+fn pool_with_depth_two_keeps_two_edges_scheduled() -> Result<(), NinjaError> {
+    assert_dry_run_order(
+        "pool p\n  depth = 2\nbuild a: cc\n  pool = p\nbuild b: cc\n  pool = p\nbuild c: cc\n  pool = p\nbuild d: cc a\nbuild e: cc d\nbuild f: cc\n",
+        &[],
+        &["a", "b", "f", "d", "c", "e"],
+    )
+}
+
+#[test]
+fn consumers_of_a_multiple_output_edge_start_by_priority() -> Result<(), NinjaError> {
+    assert_dry_run_order(
+        "build m1 m2: cc\nbuild c2: cc m2\nbuild c1: cc m1\nbuild z: cc\n",
+        &[],
+        &["m1 m2", "z", "c2", "c1"],
+    )
+}
+
+#[test]
+fn console_edge_that_starts_first_shows_no_finished_edges() -> Result<(), NinjaError> {
+    let manifest = "build k1: cc\n  pool = console\nbuild k2: cc\n  pool = console\nbuild a: cc\nbuild b: cc a\n";
+    for jobs in [1, 8] {
+        assert_eq!(
+            dry_run_output(manifest, jobs, &[])?,
+            "[0/4] CC k1\n[1/4] CC a\n[2/4] CC k2\n[3/4] CC b\n",
+            "-j {jobs}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn keep_going_runs_independent_edges_in_priority_order() -> Result<(), NinjaError> {
+    let (host, mut options) = sandbox(
+        "rule r\n  command = $out\nbuild f: r\nbuild a: r f\nbuild b: r\nbuild c: r b\nbuild d: r c\n",
+    )?;
+    options.keep_going = 0;
+    let calls = Arc::new(Mutex::new(Vec::new()));
+    let observed = calls.clone();
+    host.set_command_handler(move |host, request, _| {
+        let output = command(request).to_owned();
+        observed.lock().unwrap().push(output.clone());
+        if output == "f" {
+            return Ok(exited(1));
+        }
+        host.seed_file(&request.cwd.join(output), b"object")?;
+        Ok(exited(0))
+    })?;
+    let outcome = run_build(&options, &host)?;
+    assert_eq!((outcome.edges_built, outcome.failed), (3, 1));
+    assert_eq!(*calls.lock().unwrap(), ["b", "f", "c", "d"]);
+    Ok(())
+}

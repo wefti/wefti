@@ -232,7 +232,7 @@ impl<'a> Phase<'a> {
 
     fn run(&mut self, session: &mut Session<'_>, mut roots: Vec<NodeId>) -> Result<(), NinjaError> {
         let mut root_set = roots.iter().copied().collect::<HashSet<_>>();
-        let mut jobs = Jobs::new(session.jobs, self.graph.pools.len());
+        let mut jobs = Jobs::new(session.jobs);
         let plan = self.plan(session, &mut roots, &mut root_set, &mut jobs)?;
         self.pass(session, plan, &mut roots, &mut root_set, &mut jobs)
     }
@@ -258,12 +258,9 @@ impl<'a> Phase<'a> {
                 roots.push(node);
             }
         }
-        plan.ready.retain(|id| !jobs.running.contains(id));
-        for pool in &mut jobs.pools {
-            pool.waiting.clear();
-        }
         session.status.total =
             session.status.started + self.estimate(session.host, &mut plan, &jobs.running)?;
+        plan.start(&jobs.running);
         Ok(plan)
     }
 
@@ -293,12 +290,11 @@ impl<'a> Phase<'a> {
                     continue;
                 }
                 if edge.rule.is_none() {
-                    if edge
-                        .inputs()
-                        .any(|input| self.scan.changed.contains(&input))
-                    {
-                        self.scan.changed.extend(edge.outputs());
-                    }
+                    self.scan.phony(host, self.graph, edge)?;
+                    task.settled = (edge.inputs().next().is_none() && edge.order_only.is_empty())
+                        || !edge
+                            .outputs()
+                            .any(|output| self.scan.changed.contains(&output));
                     continue;
                 }
                 let check =
@@ -308,6 +304,8 @@ impl<'a> Phase<'a> {
                 } else if check.dirty {
                     count += 1;
                     self.scan.changed.extend(edge.outputs());
+                } else {
+                    task.settled = true;
                 }
             }
             Ok(count)
@@ -344,6 +342,7 @@ impl<'a> Phase<'a> {
             limit: MAX_OUTPUT.min(OUTPUT_BUDGET / session.jobs),
         };
         let (send, receive) = mpsc::channel();
+        let mut pending = VecDeque::new();
         std::thread::scope(|scope| {
             loop {
                 while !session.stop()
@@ -351,7 +350,11 @@ impl<'a> Phase<'a> {
                     && !generator_running
                     && !jobs.slots.is_empty()
                 {
-                    let Some(id) = plan.ready.pop_front() else {
+                    if let Err(err) = self.settle(session, &mut plan) {
+                        error = Some(err);
+                        break;
+                    }
+                    let Some(id) = plan.pop() else {
                         break;
                     };
                     let prepared = (|| {
@@ -361,14 +364,14 @@ impl<'a> Phase<'a> {
                             .edges
                             .get(id)
                             .ok_or_else(|| invalid("Unknown scheduled edge"))?;
-                        if !self.graph.binding(edge, "generator", false)?.is_empty() {
+                        if !session.options.dry_run
+                            && !self.graph.binding(edge, "generator", false)?.is_empty()
+                        {
                             if !jobs.running.is_empty() {
-                                plan.ready.push_front(id);
+                                plan.requeue(id);
                                 return Ok(Ready::Wait);
                             }
-                            if !session.options.dry_run {
-                                self.logs.save(host, self.graph)?;
-                            }
+                            self.logs.save(host, self.graph)?;
                         }
                         self.prepare(session, &mut plan, id, jobs)
                     })();
@@ -381,12 +384,9 @@ impl<'a> Phase<'a> {
                                     return Err(invalid("Too many Ninja dyndep planning passes"));
                                 }
                                 let files = std::iter::once(file).chain(
-                                    plan.ready.iter().filter_map(|id| {
-                                        plan.tasks
-                                            .get(id)
-                                            .filter(|task| !task.blocked)
-                                            .and_then(|task| task.dyndep)
-                                    }),
+                                    plan.queued()
+                                        .filter(|task| !task.blocked)
+                                        .filter_map(|task| task.dyndep),
                                 );
                                 for file in files {
                                     if !self.loaded.insert(file) {
@@ -415,6 +415,10 @@ impl<'a> Phase<'a> {
                             }
                         }
                         Ok(Ready::Skip) => {}
+                        Ok(Ready::Dry(dry)) => {
+                            jobs.running.insert(dry.id);
+                            pending.push_back(dry);
+                        }
                         Ok(Ready::Command(job)) => {
                             let sender = send.clone();
                             let graph = &*self.graph;
@@ -446,6 +450,13 @@ impl<'a> Phase<'a> {
                         Err(err) => error = Some(err),
                     }
                 }
+                if let Some(dry) = pending.pop_front() {
+                    jobs.running.remove(&dry.id);
+                    if error.is_none() && !session.stop() {
+                        self.finish_dry(session, &mut plan, dry);
+                    }
+                    continue;
+                }
                 if jobs.running.is_empty() {
                     break;
                 }
@@ -467,7 +478,7 @@ impl<'a> Phase<'a> {
                         }
                     }
                 }
-                jobs.release(&mut plan, result.job.pool, result.job.slot);
+                jobs.slots.push_back(result.job.slot);
                 self.complete(session, &mut plan, result);
             }
         });
@@ -498,26 +509,16 @@ impl<'a> Phase<'a> {
         if let Some(file) = task.dyndep {
             return Ok(Ready::Dyndep(file));
         }
+        if edge.rule.is_none() {
+            self.skip(session, plan, id)?;
+            plan.finish(id, Done::Success);
+            return Ok(Ready::Skip);
+        }
         let previous = self.previous(session, plan, id);
         if let Some(previous) = previous {
             self.critical.insert(id, previous);
         }
         self.scan.require_inputs(session.host, self.graph, edge)?;
-        if edge.rule.is_none() {
-            self.scan.phony(session.host, self.graph, edge)?;
-            self.done.insert(id, Done::Success);
-            plan.finish(id, Done::Success);
-            return Ok(Ready::Skip);
-        }
-        if let Some(pool) = edge.pool
-            && let (Some(limit), Some(state)) =
-                (self.graph.pools.get(pool), jobs.pools.get_mut(pool))
-            && limit.depth != 0
-            && state.running >= limit.depth
-        {
-            state.waiting.push_back(id);
-            return Ok(Ready::Skip);
-        }
         let task = plan
             .tasks
             .get_mut(&id)
@@ -531,7 +532,6 @@ impl<'a> Phase<'a> {
         if !check.dirty {
             self.done.insert(id, Done::Success);
             plan.finish(id, Done::Success);
-            jobs.promote(plan, edge.pool);
             return Ok(Ready::Skip);
         }
         let console = edge
@@ -540,15 +540,13 @@ impl<'a> Phase<'a> {
             .is_some_and(|pool| pool.name == "console");
         if session.options.dry_run {
             let label = dirty::label(self.graph, edge, session.options.verbose)?;
-            session.status.start(&label, false);
-            session.status.finish(&label, false, b"");
-            for (node, time) in check.before {
-                self.scan.set(node, time, true);
-            }
-            self.done.insert(id, Done::Success);
-            plan.finish(id, Done::Success);
-            session.outcome.edges_built += 1;
-            return Ok(Ready::Skip);
+            session.status.start(&label, console);
+            return Ok(Ready::Dry(Dry {
+                id,
+                label,
+                console,
+                outputs: check.before,
+            }));
         }
         let command = dirty::command(self.graph, edge, &self.logs.build)?;
         let label = if session.options.verbose || command.description.is_empty() {
@@ -561,9 +559,6 @@ impl<'a> Phase<'a> {
             .slots
             .pop_front()
             .ok_or_else(|| invalid("No Ninja worker slot is free"))?;
-        if let Some(state) = edge.pool.and_then(|pool| jobs.pools.get_mut(pool)) {
-            state.running += 1;
-        }
         session.status.start(&label, console);
         let logged_mtimes = if command.generator {
             edge.outputs()
@@ -595,12 +590,45 @@ impl<'a> Phase<'a> {
             check,
             slot,
             console,
-            pool: edge.pool,
             label,
             previous,
             logged_mtimes,
             msvc_sources,
         })))
+    }
+
+    fn settle(&mut self, session: &Session<'_>, plan: &mut Plan) -> Result<(), NinjaError> {
+        for id in plan.take_settled() {
+            self.skip(session, plan, id)?;
+        }
+        Ok(())
+    }
+
+    fn skip(&mut self, session: &Session<'_>, plan: &Plan, id: EdgeId) -> Result<(), NinjaError> {
+        let edge = self
+            .graph
+            .edges
+            .get(id)
+            .ok_or_else(|| invalid("Unknown scheduled edge"))?;
+        if let Some(previous) = self.previous(session, plan, id) {
+            self.critical.insert(id, previous);
+        }
+        self.scan.require_inputs(session.host, self.graph, edge)?;
+        if edge.rule.is_none() {
+            self.scan.phony(session.host, self.graph, edge)?;
+        }
+        self.done.insert(id, Done::Success);
+        Ok(())
+    }
+
+    fn finish_dry(&mut self, session: &mut Session<'_>, plan: &mut Plan, dry: Dry) {
+        session.status.finish(&dry.label, dry.console, b"");
+        for (node, time) in dry.outputs {
+            self.scan.set(node, time, true);
+        }
+        self.done.insert(dry.id, Done::Success);
+        plan.finish(dry.id, Done::Success);
+        session.outcome.edges_built += 1;
     }
 
     fn complete(&mut self, session: &mut Session<'_>, plan: &mut Plan, completion: Completion) {
@@ -827,42 +855,17 @@ fn millis(duration: Duration) -> u64 {
     u64::try_from(duration.as_millis()).unwrap_or(u64::MAX)
 }
 
-#[derive(Default)]
-struct PoolJobs {
-    running: usize,
-    waiting: VecDeque<EdgeId>,
-}
-
 struct Jobs {
     slots: VecDeque<usize>,
     running: HashSet<EdgeId>,
-    pools: Vec<PoolJobs>,
 }
 
 impl Jobs {
-    fn new(jobs: usize, pools: usize) -> Self {
+    fn new(jobs: usize) -> Self {
         Self {
             slots: (0..jobs).collect(),
             running: HashSet::new(),
-            pools: (0..pools).map(|_| PoolJobs::default()).collect(),
         }
-    }
-
-    fn promote(&mut self, plan: &mut Plan, pool: Option<usize>) {
-        if let Some(waiting) = pool
-            .and_then(|pool| self.pools.get_mut(pool))
-            .and_then(|state| state.waiting.pop_front())
-        {
-            plan.ready.push_front(waiting);
-        }
-    }
-
-    fn release(&mut self, plan: &mut Plan, pool: Option<usize>, slot: usize) {
-        self.slots.push_back(slot);
-        if let Some(state) = pool.and_then(|pool| self.pools.get_mut(pool)) {
-            state.running -= 1;
-        }
-        self.promote(plan, pool);
     }
 }
 
@@ -870,7 +873,15 @@ enum Ready {
     Skip,
     Wait,
     Dyndep(NodeId),
+    Dry(Dry),
     Command(Box<Job>),
+}
+
+struct Dry {
+    id: EdgeId,
+    label: String,
+    console: bool,
+    outputs: Vec<(NodeId, Option<i64>)>,
 }
 
 struct Job {
@@ -879,7 +890,6 @@ struct Job {
     check: Check,
     slot: usize,
     console: bool,
-    pool: Option<usize>,
     label: String,
     previous: Option<usize>,
     logged_mtimes: HashMap<NodeId, Option<i64>>,

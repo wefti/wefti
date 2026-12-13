@@ -22,6 +22,7 @@ pub(crate) struct Status<'a> {
     running: usize,
     console: bool,
     live: bool,
+    held: Option<(String, bool)>,
     buffered: Vec<u8>,
     overflow: bool,
 }
@@ -58,6 +59,7 @@ impl<'a> Status<'a> {
             running: 0,
             console: false,
             live: false,
+            held: None,
             buffered: Vec::new(),
             overflow: false,
         }
@@ -140,13 +142,13 @@ impl<'a> Status<'a> {
         if console {
             self.line(label, false);
             self.console = true;
-        } else if self.terminal && !self.console {
+        } else if self.terminal {
             self.line(label, true);
         }
     }
 
     pub(crate) fn finish(&mut self, label: &str, console: bool, output: &[u8]) {
-        self.running -= 1;
+        self.running = self.running.saturating_sub(1);
         self.finished += 1;
         if self.label == label {
             self.label.clear();
@@ -165,7 +167,15 @@ impl<'a> Status<'a> {
     fn line(&mut self, label: &str, live: bool) {
         let mut line = self.prefix();
         line.push_str(label);
-        if live && !self.console {
+        if self.console {
+            self.held = Some((line, live));
+        } else {
+            self.write_line(line, live);
+        }
+    }
+
+    fn write_line(&mut self, mut line: String, live: bool) {
+        if live {
             let length = line.chars().count();
             let line = if length > self.width {
                 let mut short = line
@@ -190,6 +200,10 @@ impl<'a> Status<'a> {
 
     fn emit(&mut self, bytes: &[u8]) {
         if self.console {
+            if let Some((mut line, _)) = self.held.take() {
+                line.push('\n');
+                self.emit(line.as_bytes());
+            }
             if !self.overflow {
                 let left = BUFFER_LIMIT.saturating_sub(self.buffered.len());
                 if let Some(bytes) = bytes.get(..left.min(bytes.len())) {
@@ -217,6 +231,9 @@ impl<'a> Status<'a> {
         }
         if std::mem::take(&mut self.overflow) {
             self.emit(b"\nninja: warning: The console output buffer reached its size limit.\n");
+        }
+        if let Some((line, live)) = self.held.take() {
+            self.write_line(line, live);
         }
     }
 
