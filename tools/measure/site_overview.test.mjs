@@ -57,12 +57,19 @@ test("Missing memory does not create a zero reading or remove time measurements"
   assert.equal(benchmarkSeries(partial, "unknown", "time"), null);
 });
 
-test("The release strip matches the workspace and release builds", () => {
+test("The release strip names the published release and the release builds", () => {
+  // The workspace version changes before the tag. The strip links to the published release.
+  const { version } = JSON.parse(read("data/facts.json")).currentRelease;
   const workspace = read("../Cargo.toml").split("[workspace.package]")[1];
-  const version = workspace.match(/^version = "([^"]+)"/m)[1];
+  const parts = text => text.split(".").map(Number);
+  const published = parts(version);
+  const next = parts(workspace.match(/^version = "([^"]+)"/m)[1]);
+  const first = published.findIndex((part, i) => part !== next[i]);
+  assert.ok(first === -1 || published[first] < next[first], `v${version} is newer than the workspace`);
   const targets = read("../.github/workflows/release.yml").match(/^\s+target: \S+$/gm);
   const page = read("index.html");
   assert.ok(page.includes(`id="release-title">v${version}</h2>`));
+  assert.ok(page.includes(`releases/tag/v${version}">Release notes`));
   assert.ok(page.includes(`>${targets.length}</span> release builds`));
 });
 
