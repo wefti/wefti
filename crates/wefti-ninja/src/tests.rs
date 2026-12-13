@@ -1065,3 +1065,42 @@ fn keep_going_runs_independent_edges_in_priority_order() -> Result<(), NinjaErro
     assert_eq!(*calls.lock().unwrap(), ["b", "f", "c", "d"]);
     Ok(())
 }
+
+#[test]
+fn failures_print_the_ninja_failure_lines_and_stop_reason() -> Result<(), NinjaError> {
+    // Ninja 1.13.2 lists each output, with a space after each one, after the
+    // exit code. It prints no other line about the exit code.
+    for (keep_going, reason) in [
+        (1, "subcommand failed"),
+        (2, "subcommands failed"),
+        (3, "cannot make progress due to previous errors"),
+        (0, "cannot make progress due to previous errors"),
+    ] {
+        let (host, mut options) =
+            sandbox("rule r\n  command = $out\nbuild a b | c: r\nbuild d: r\nbuild e: r a\n")?;
+        options.keep_going = keep_going;
+        host.set_command_handler(|_, _, _| {
+            Ok(RunOutput {
+                results: vec![ProcessResult::Exited(3)],
+                stdout: b"diagnostic\n".to_vec(),
+                ..RunOutput::default()
+            })
+        })?;
+        let outcome = run_build(&options, &host)?;
+        let first = "FAILED: [code=3] a b c \na b\ndiagnostic\n";
+        let second = "FAILED: [code=3] d \nd\ndiagnostic\n";
+        let expected = if keep_going == 1 {
+            format!("[1/3] a b\n{first}ninja: build stopped: {reason}.\n")
+        } else {
+            format!("[1/3] a b\n{first}[2/3] d\n{second}ninja: build stopped: {reason}.\n")
+        };
+        assert_eq!(
+            host.stream_bytes(wefti_host::Stream::Stdout).to_string(),
+            expected,
+            "-k {keep_going}"
+        );
+        assert!(host.stream_bytes(wefti_host::Stream::Stderr).is_empty());
+        assert_eq!(outcome.failed, if keep_going == 1 { 1 } else { 2 });
+    }
+    Ok(())
+}

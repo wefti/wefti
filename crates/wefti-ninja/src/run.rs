@@ -99,7 +99,9 @@ pub fn run_build(options: &BuildOptions, host: &dyn Host) -> Result<BuildOutcome
     result?;
     if session.outcome.interrupted {
         report_interrupted(host);
-    } else if session.outcome.edges_built == 0 && session.outcome.failed == 0 {
+    } else if session.outcome.failed != 0 {
+        report_failed(host, options.keep_going, session.outcome.failed);
+    } else if session.outcome.edges_built == 0 {
         host.write_out(Stream::Stdout, b"ninja: no work to do.\n");
     }
     Ok(session.outcome)
@@ -109,9 +111,27 @@ fn cancelled(options: &BuildOptions) -> bool {
     options.cancel.as_ref().is_some_and(|cancel| cancel())
 }
 
+/// Write the Ninja 1.13.2 summary of a build that a failed command stopped.
+///
+/// A build that reached its `-k` limit "failed". A build that has failures
+/// below the limit, or `-k 0`, stopped because no remaining edge could run.
+fn report_failed(host: &dyn Host, keep_going: usize, failed: usize) {
+    let reason = if keep_going == 0 || failed < keep_going {
+        "cannot make progress due to previous errors"
+    } else if keep_going > 1 {
+        "subcommands failed"
+    } else {
+        "subcommand failed"
+    };
+    host.write_out(
+        Stream::Stdout,
+        format!("ninja: build stopped: {reason}.\n").as_bytes(),
+    );
+}
+
 fn report_interrupted(host: &dyn Host) {
     host.write_out(
-        Stream::Stderr,
+        Stream::Stdout,
         b"ninja: build stopped: interrupted by user.\n",
     );
 }
@@ -645,6 +665,8 @@ impl<'a> Phase<'a> {
         let mut stdout = Vec::new();
         let mut stderr = Vec::new();
         let mut code = 1;
+        // Ninja reports only the exit code of a command that exits with an error.
+        let mut exited = false;
         let result = result
             .and_then(|output| {
                 stdout = output.stdout;
@@ -664,6 +686,7 @@ impl<'a> Phase<'a> {
                     Some(ProcessResult::Exited(0)) => Ok(()),
                     Some(ProcessResult::Exited(value)) => {
                         code = *value;
+                        exited = true;
                         Err(invalid(format!("Command exited with status {value}")))
                     }
                     Some(ProcessResult::Signaled(value)) => {
@@ -718,13 +741,15 @@ impl<'a> Phase<'a> {
                         .remove(self.graph.path(node))
                         .is_some();
                 }
-                let path = edge
-                    .outputs()
-                    .next()
-                    .map_or("", |node| self.graph.path(node));
-                output.extend_from_slice(
-                    format!("FAILED: {path}\n{}\n{error}\n", job.command.line).as_bytes(),
-                );
+                output.extend_from_slice(format!("FAILED: [code={code}] ").as_bytes());
+                for node in edge.outputs() {
+                    output.extend_from_slice(self.graph.path(node).as_bytes());
+                    output.push(b' ');
+                }
+                output.extend_from_slice(format!("\n{}\n", job.command.line).as_bytes());
+                if !exited {
+                    output.extend_from_slice(format!("{error}\n").as_bytes());
+                }
                 Done::Failed
             }
         };
