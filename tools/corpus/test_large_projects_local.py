@@ -131,6 +131,47 @@ class LargeProjectTests(unittest.TestCase):
         self.assertEqual(runner.model_data(reply, Normalizer(self.root)), {"targets": [{"name": "app", "data": {
             "name": "app", "sources": [{"path": "a.c"}], "dependencies": [{"id": "a"}, {"id": "b"}]}}]})
 
+    def lane_model(self, lane, paths):
+        """Write one lane's reply with the interface sources `paths` and read it."""
+        reply = self.root / lane / "reply"
+        reply.mkdir(parents=True)
+        source = self.root / "source"
+        (reply / "index-1.json").write_text(json.dumps({"reply": {"codemodel-v2": {"jsonFile": "m.json"}}}))
+        # The generated header is in file set 1 and group 1. The others are in file set 0 and group 0.
+        group = [1 if path.startswith(str(self.root)) else 0 for path in paths]
+        target = {"name": "lib", "interfaceSources": [
+            {"path": path, "fileSetIndex": index, "sourceGroupIndex": index} for path, index in zip(paths, group)
+        ], "sourceGroups": [
+            {"name": name, "interfaceSourceIndexes": [entry for entry, index in enumerate(group) if index == number]}
+            for number, name in enumerate(("Header Files", "Generated Files"))
+        ]}
+        (reply / "t.json").write_text(json.dumps(target))
+        (reply / "m.json").write_text(json.dumps({
+            "paths": {"source": str(source), "build": str(self.root / lane / "build")},
+            "targets": [{"name": "lib", "jsonFile": "t.json"}],
+        }))
+        normalizer = Normalizer(self.root / lane / "build", source, {self.root / lane: "<lane>"})
+        return runner.model_data(reply, normalizer)["targets"][0]["data"]
+
+    def test_model_data_orders_path_sorted_interface_sources_by_normalized_path(self):
+        # CMake sorts by absolute path. "oracle/build" sorts before "source",
+        # and "wefti/build" sorts after it.
+        oracle = self.lane_model("oracle", [str(self.root / "oracle/build/gen.h"), "a.h", "b.h"])
+        wefti = self.lane_model("wefti", ["a.h", "b.h", str(self.root / "wefti/build/gen.h")])
+        self.assertEqual(oracle, wefti)
+        self.assertEqual([entry["path"] for entry in oracle["interfaceSources"]],
+                         ["<build>/gen.h", "a.h", "b.h"])
+        # Each entry keeps its own fields, and the group indexes follow the entries.
+        self.assertEqual([entry["fileSetIndex"] for entry in wefti["interfaceSources"]], [1, 0, 0])
+        self.assertEqual([group["interfaceSourceIndexes"] for group in wefti["sourceGroups"]], [[1, 2], [0]])
+
+    def test_model_data_keeps_an_unsorted_interface_source_list(self):
+        oracle = self.lane_model("oracle", [str(self.root / "oracle/build/gen.h"), "a.h", "b.h"])
+        wefti = self.lane_model("wefti", ["b.h", "a.h", str(self.root / "wefti/build/gen.h")])
+        self.assertNotEqual(oracle, wefti)
+        self.assertEqual([entry["path"] for entry in wefti["interfaceSources"]],
+                         ["b.h", "a.h", "<build>/gen.h"])
+
     def test_model_data_normalizes_equal_name_abstract_target_ties_and_remaps_indexes(self):
         import unseen_eval
 

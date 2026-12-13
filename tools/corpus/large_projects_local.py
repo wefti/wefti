@@ -20,6 +20,7 @@ import json
 import os
 from pathlib import Path
 import platform
+import posixpath
 import re
 import shutil
 import signal
@@ -359,6 +360,41 @@ def configure(log: Path, label: str, build: Path, source: Path, args: list[str],
         save_configure(evidence, build)
 
 
+def sort_interface_sources(target: dict, source: str, normalizer: Normalizer) -> dict:
+    """Put path-sorted interface sources in the order of their normalized paths.
+
+    CMake sorts the interface sources of a target by absolute path. The two
+    lanes build in different folders, so a build-tree file can sort before a
+    source-tree file in one lane and after it in the other. Only a list that
+    the lane sorted changes, so an unsorted list still shows a difference.
+    """
+    entries = target.get("interfaceSources")
+    if not isinstance(entries, list) or not all(
+        isinstance(entry, dict) and isinstance(entry.get("path"), str) for entry in entries
+    ):
+        return target
+    absolute = [posixpath.join(source, entry["path"]) for entry in entries]
+    if absolute != sorted(absolute):
+        return target
+    order = sorted(range(len(entries)), key=lambda index: normalizer.text(entries[index]["path"]))
+    position = {old: new for new, old in enumerate(order)}
+    groups = target.get("sourceGroups", [])
+    if not isinstance(groups, list):
+        return target
+    indexes = [group.get("interfaceSourceIndexes", []) for group in groups if isinstance(group, dict)]
+    if not all(isinstance(values, list) and all(isinstance(index, int) and index in position for index in values)
+               for values in indexes):
+        return target
+    result = target | {"interfaceSources": [entries[index] for index in order]}
+    if "sourceGroups" in target:
+        result["sourceGroups"] = [
+            group | {"interfaceSourceIndexes": sorted(position[index] for index in group["interfaceSourceIndexes"])}
+            if isinstance(group, dict) and "interfaceSourceIndexes" in group else group
+            for group in groups
+        ]
+    return result
+
+
 def model_data(reply: Path, normalizer: Normalizer) -> dict:
     """Read the codemodel and expand its references to other reply files."""
     indexes = list(reply.glob("index-*.json"))
@@ -378,7 +414,7 @@ def model_data(reply: Path, normalizer: Normalizer) -> dict:
             row = {key: expand(item) for key, item in value.items()
                    if key not in MODEL_IGNORED_KEYS}
             if "jsonFile" in value:
-                row["data"] = expand(read(value["jsonFile"]))
+                row["data"] = expand(sort_interface_sources(read(value["jsonFile"]), source, normalizer))
             for key in ("dependencies", "orderDependencies"):
                 if key in row:
                     row[key].sort(key=lambda item: item["id"])
@@ -386,9 +422,10 @@ def model_data(reply: Path, normalizer: Normalizer) -> dict:
         return normalizer.text(value) if isinstance(value, str) else value
 
     index = read(indexes[0].name)
-    return normalize_codemodel_abstract_target_ties(
-        expand(read(index["reply"]["codemodel-v2"]["jsonFile"]))
-    )
+    codemodel = read(index["reply"]["codemodel-v2"]["jsonFile"])
+    paths = codemodel.get("paths")
+    source = str(paths.get("source", "")) if isinstance(paths, dict) else ""
+    return normalize_codemodel_abstract_target_ties(expand(codemodel))
 
 
 def verify_configure(log: Path, build: Path, bin_dir: Path, peer: Path,
