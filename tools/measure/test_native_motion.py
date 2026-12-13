@@ -5,7 +5,7 @@ Standard error goes to a pseudo-terminal (PTY), so that the binary sees a real t
 Standard output goes to a pipe, so that the test can check that it holds no escape sequences.
 
 The assertions look for terminal control sequences and for changes in the live rows.
-They do not look for message wording.
+They also check the state and the count on the result line.
 The scene tests check the art size, the art colors, and the step counts of each `WEFTI_PROGRESS` scene.
 Set `WEFTI_BIN` to test a binary other than `target/stage/bin/wefti`.
 """
@@ -124,10 +124,13 @@ class Run:
         )
 
 
-def run_on_tty(argv: list[str], env: dict[str, str], cwd: Path) -> Run:
+def run_on_tty(
+    argv: list[str], env: dict[str, str], cwd: Path,
+    *, size: tuple[int, int] = (ROWS, COLS), resize: tuple[tuple[bytes, int, int], ...] = (),
+) -> Run:
     """Run argv with standard error on a new PTY and standard output on a pipe."""
     master, slave = pty.openpty()
-    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", ROWS, COLS, 0, 0))
+    fcntl.ioctl(slave, termios.TIOCSWINSZ, struct.pack("HHHH", *size, 0, 0))
     # Keep the bytes as the program writes them: no "\n" to "\r\n" change.
     attrs = termios.tcgetattr(slave)
     attrs[1] &= ~termios.OPOST
@@ -148,6 +151,7 @@ def run_on_tty(argv: list[str], env: dict[str, str], cwd: Path) -> Run:
     reader = threading.Thread(target=lambda: stdout.extend(pipe.read()), daemon=True)
     reader.start()
 
+    pending = bytearray()
     start = time.monotonic()
     chunks: list[tuple[float, bytes]] = []
     try:
@@ -166,6 +170,13 @@ def run_on_tty(argv: list[str], env: dict[str, str], cwd: Path) -> Run:
                 if not data:
                     break
                 chunks.append((elapsed, data))
+                if resize:
+                    pending.extend(data)
+                    marker, rows, cols = resize[0]
+                    if marker in pending:
+                        fcntl.ioctl(master, termios.TIOCSWINSZ, struct.pack("HHHH", rows, cols, 0, 0))
+                        resize = resize[1:]
+                        pending.clear()
             elif proc.poll() is not None:
                 # The child exited and no more bytes are ready.
                 break
@@ -545,6 +556,47 @@ class NativeMotionTest(unittest.TestCase):
         for name, run in runs.items():
             with self.subTest(stdout=name or "default"):
                 self.assertEqual(runs[None].stdout, run.stdout)
+
+    def test_weaver_resizes_during_a_live_build(self) -> None:
+        self.fresh_build_dir()
+        (self.bld / "build.ninja").write_text(SLOW_STEPS, encoding="utf-8")
+        argv = [str(WEFTI), "build", str(self.bld), "-j", "1"]
+        run = run_on_tty(
+            argv, self.env(WEFTI_PROGRESS="weaver", NO_COLOR="1", LC_ALL="en_US.UTF-8"),
+            self.root, resize=((b"0/3", 6, 28), (b"1/3", 3, 19), (b"2/3", ROWS, COLS)),
+        )
+        self.assertEqual(run.returncode, 0, run.describe())
+        self.assert_clean_stdout(run)
+        self.assertFalse(color_sequences(run.stderr))
+        live = [f for f in frames(run.stderr) if "running" in frame_text(f)]
+        self.assertTrue(any(len({c.row for c in art_of(f)}) > 2 for f in live))
+        self.assertTrue(any("1/3" in frame_text(f) and max(c.row for c in f) == 3 for f in live))
+        self.assertTrue(any(frame_text(f) == "Build running  2/3" for f in live))
+        self.assertTrue(any("2/3" in frame_text(f) and max(c.row for c in f) == 12 for f in live))
+        self.assertTrue(run.stderr.endswith("=(^)> (•▾•)  Build done  3/3\n".encode()), run.describe())
+
+    def test_ascii_failure_retains_the_partial_count_and_output(self) -> None:
+        self.fresh_build_dir()
+        (self.bld / "build.ninja").write_text(
+            "rule slow\n  command = sleep 1 && echo diagnostic && false\n"
+            "  description = Compile 混合\n"
+            "build one: slow\nbuild two: slow one\nbuild three: slow two\ndefault three\n",
+            encoding="utf-8",
+        )
+        argv = [str(WEFTI), "build", str(self.bld), "-j", "1"]
+        modes = [self.env(WEFTI_PROGRESS="ascii"), self.env(LC_ALL="C", WEFTI_PROGRESS="cat")]
+        for env in modes:
+            with self.subTest(scene=env["WEFTI_PROGRESS"]):
+                run = run_on_tty(argv, {**env, "NO_COLOR": "1"}, self.root, size=(8, 33))
+                self.assertNotEqual(run.returncode, 0, run.describe())
+                self.assert_clean_stdout(run)
+                self.assertIn(b"diagnostic", run.stdout)
+                self.assertIn("混合".encode(), run.stdout)
+                self.assertTrue(run.stderr.isascii(), run.describe())
+                self.assertFalse(color_sequences(run.stderr))
+                self.assertIn(b"Build running  0/3", run.stderr)
+                self.assertTrue(run.stderr.endswith(b"Build failed  1/3\n"), run.describe())
+                self.assertNotIn(b"100%", run.stderr)
 
     def test_progress_scenes_stay_out_of_pipes(self) -> None:
         self.fresh_build_dir()

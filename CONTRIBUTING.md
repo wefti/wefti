@@ -216,6 +216,18 @@ Some differential tools do not run in CI. Run the tool that fits your change. Ea
 | Language activation fixtures | `conformance/cases/languages/verify.py` |
 | Archive and compression codecs | `tools/measure/codec_fuzz.py` |
 
+### Update the terminal previews
+
+The website uses the terminal renderer in `crates/wefti-cli/src/motion/`. After you change a scene, generate `site/data/scenes.json` from Rust. Then check the terminal output and preview controls.
+
+```sh
+cargo test -p wefti-cli --lib motion::export::write_scenes -- --ignored --exact
+cargo test -p wefti-cli --lib motion::
+scripts/stage.sh
+python3 -m unittest discover -s tools/measure -p 'test_native_motion.py'
+node --test tools/measure/site_scenes.test.mjs
+```
+
 ## Add a dependency
 
 Add a third-party crate only when the standard library and existing dependencies cannot do the work. Complete these steps before adding one.

@@ -454,6 +454,7 @@
 #scene-command { font: 13px/1.4 var(--mono); background: none; overflow-wrap: anywhere; }
 .scene-foot { font: 12px var(--mono); }
 .scene-foot input { accent-color: var(--accent); width: 100%; min-width: 0; cursor: pointer; }
+#scene-count { min-width: 13ch; text-align: right; white-space: nowrap; }
 #play-scene { flex: 0 0 32px; }
 #scene-error { background: none; font: inherit; border: 0; padding: 8px; color: var(--ink-2); cursor: pointer; }
 #scene-error:is(:hover,[aria-pressed=true]) { color: var(--fail); }

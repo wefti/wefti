@@ -1,8 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use std::fmt::Write as _;
-
-use super::frame::Style;
+use super::canvas::Canvas;
 
 pub(super) const WIDTH: usize = 52;
 pub(super) const ROWS: usize = 10;
@@ -71,41 +69,23 @@ impl Pixels {
         }
     }
 
-    pub(super) fn lines(&self, style: &Style) -> Vec<String> {
-        self.0
-            .iter()
-            .map(|row| {
-                let mut line = String::new();
-                let mut active = (0, 0);
-                for &samples in row {
-                    let (glyph, fg, bg) = cell(samples, style.color);
-                    if style.color {
-                        if fg != 0 && fg != active.0 {
-                            select(&mut line, style, fg, false);
-                            active.0 = fg;
-                        }
-                        if bg != active.1 {
-                            select(&mut line, style, bg, true);
-                            active.1 = bg;
-                        }
-                    }
-                    line.push(glyph);
-                }
-                if active != (0, 0) {
-                    line.push_str("\x1b[0m");
-                }
-                line
-            })
-            .collect()
+    pub(super) fn canvas(&self, color: bool) -> Canvas {
+        Canvas::from_pixels(
+            WIDTH,
+            self.0.iter().flatten().map(|&samples| cell(samples, color)),
+        )
     }
 }
 
 // Each block can show two colors. Preserve the silhouette against the terminal
 // background. On the inside, choose the pair with the least color error.
 fn cell(samples: [u8; 8], color: bool) -> (char, u8, u8) {
+    if !color {
+        return monochrome(samples);
+    }
     let [first, ..] = samples;
     if samples.iter().all(|&s| s == first) {
-        return solid(first, color);
+        return solid(first);
     }
     let mut shades = 0u32;
     for c in samples {
@@ -138,11 +118,50 @@ fn cell(samples: [u8; 8], color: bool) -> (char, u8, u8) {
         }
     }
     let (_, fg, bg, mask) = best;
+    shape(mask, fg, bg)
+}
+
+// In a monochrome terminal a block on a dark background always looks bright.
+// Shade flat surfaces by their average intensity. Keep high contrast edges,
+// such as a lit window against the wall, as shapes.
+fn monochrome(samples: [u8; 8]) -> (char, u8, u8) {
+    let levels = samples.map(|c| match c {
+        11..=15 => c - 6,
+        16 | 17 => 10,
+        _ => c,
+    });
+    let low = levels.iter().copied().min().unwrap_or_default();
+    let high = levels.iter().copied().max().unwrap_or_default();
+    if high < 5 || (low > 0 && high - low <= 5) {
+        let mean = (levels.iter().sum::<u8>() + 4) / 8;
+        let glyph = match mean {
+            0..=1 => ' ',
+            2..=3 => '░',
+            4..=5 => '▒',
+            6..=7 => '▓',
+            _ => '█',
+        };
+        return (glyph, mean, 0);
+    }
+    let mut mask = 0;
+    for (bit, level) in levels.into_iter().enumerate() {
+        if 2 * level >= low + high {
+            mask |= 1 << bit;
+        }
+    }
+    shape(mask, 10, 0)
+}
+
+fn solid(c: u8) -> (char, u8, u8) {
+    (if c == 0 { ' ' } else { '█' }, c, 0)
+}
+
+fn shape(mask: u8, fg: u8, bg: u8) -> (char, u8, u8) {
     if mask == 0 {
-        return solid(bg, color);
+        return solid(bg);
     }
     if mask == 255 {
-        return solid(fg, color);
+        return solid(fg);
     }
     if mask == 0b11000000 {
         return ('▂', fg, bg);
@@ -150,7 +169,7 @@ fn cell(samples: [u8; 8], color: bool) -> (char, u8, u8) {
     if mask == 0b11111100 {
         return ('▆', fg, bg);
     }
-    if bg != 0 && color {
+    if bg != 0 {
         if mask == 0b00000011 {
             return ('▆', bg, fg);
         }
@@ -186,22 +205,7 @@ fn cell(samples: [u8; 8], color: bool) -> (char, u8, u8) {
         ' ', '▘', '▝', '▀', '▖', '▌', '▞', '▛', '▗', '▚', '▐', '▜', '▄', '▙', '▟', '█',
     ];
     let glyph = BLOCKS.get(bits).copied().unwrap_or(' ');
-    if !color && bg != 0 && distance(fg, bg) < 12 {
-        return solid(fg, color);
-    }
     (glyph, fg, bg)
-}
-
-fn solid(c: u8, color: bool) -> (char, u8, u8) {
-    let glyph = match c {
-        0 => ' ',
-        _ if color => '█',
-        1..=3 => '░',
-        4..=5 | 11 => '▒',
-        6..=7 | 12..=13 => '▓',
-        _ => '█',
-    };
-    (glyph, c, 0)
 }
 
 fn distance(a: u8, b: u8) -> u16 {
@@ -225,26 +229,30 @@ fn distance(a: u8, b: u8) -> u16 {
         }
 }
 
-fn select(out: &mut String, style: &Style, color: u8, background: bool) {
-    let base = if background { 40 } else { 30 };
-    if color == 0 {
-        let _ = write!(out, "\x1b[{}m", base + 9);
-    } else if style.basic {
-        let code = match color {
-            1..=2 => base + if style.light { 7 } else { 0 },
-            3..=6 => base + 60,
-            7..=10 => base + if style.light { 0 } else { 7 },
-            17 => base + 1,
-            _ => base + 3,
-        };
-        let _ = write!(out, "\x1b[{code}m");
-    } else {
-        let [r, g, b] = rgb(color, style.light);
-        let _ = write!(out, "\x1b[{};2;{r};{g};{b}m", base + 8);
+pub(super) fn ansi16(color: u8, light: bool) -> u8 {
+    match color {
+        1..=2 => {
+            if light {
+                7
+            } else {
+                0
+            }
+        }
+        3..=6 => 8,
+        7..=10 => {
+            if light {
+                0
+            } else {
+                7
+            }
+        }
+        17 => 1,
+        16 if !light => 11,
+        _ => 3,
     }
 }
 
-fn rgb(c: u8, light: bool) -> [u16; 3] {
+pub(super) fn rgb(c: u8, light: bool) -> [u8; 3] {
     let (paper, ink, gold, alert) = if light {
         ([245, 241, 232], [19, 23, 29], [154, 91, 19], [174, 56, 37])
     } else {
@@ -267,6 +275,7 @@ fn rgb(c: u8, light: bool) -> [u16; 3] {
         16 => blend(gold, ink, 42),
         _ => alert,
     }
+    .map(|v| v as u8)
 }
 
 #[cfg(test)]
@@ -281,6 +290,17 @@ mod tests {
         assert_eq!(cell([9, 0, 0, 0, 0, 0, 0, 9], true), ('⢁', 9, 0));
         assert_eq!(cell([4; 8], false).0, '▒');
         assert_eq!(cell([0; 8], false).0, ' ');
+    }
+
+    #[test]
+    fn monochrome_preserves_the_contrast_of_window_panes() {
+        let dark = cell([1, 1, 3, 3, 3, 3, 3, 3], false);
+        let lit = cell([1, 1, 16, 16, 16, 16, 16, 16], false);
+        assert_eq!(dark.0, '░');
+        assert_eq!(lit.0, '▆');
+        // Every strand of the ball must remain visible against the background.
+        assert_eq!(cell([11, 16, 14, 14, 16, 11, 14, 14], false).0, '█');
+        assert_eq!(cell([0, 0, 9, 0, 0, 0, 0, 0], false).0, '⠂');
     }
 
     #[test]

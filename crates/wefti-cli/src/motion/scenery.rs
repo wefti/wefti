@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use super::pixels::Pixels;
+use super::{State, frame::Frame, pixels::Pixels};
 
-pub(super) fn cabin(p: &mut Pixels, tick: i32, progress: i32, ending: Option<bool>) {
-    let storm = ending == Some(true);
-    let lit = if storm { 0 } else { progress * 12 / 100 };
-    sky(p, tick, storm);
+pub(super) fn cabin(p: &mut Pixels, tick: i32, frame: &Frame<'_>) {
+    let storm = frame.state == State::Failed;
+    let lit = frame.scaled(12) as i32;
+    sky(p, tick, frame);
     for (x, y, w) in [
         (2, 16, 18),
         (24, 5, 25),
@@ -33,22 +33,35 @@ pub(super) fn cabin(p: &mut Pixels, tick: i32, progress: i32, ending: Option<boo
         p.rect(x, y, 1, 40 - y, 3);
         p.rect(x, y, 1, 2, 7);
     }
-    house(p, tick, lit, storm);
+    house(p, tick, lit, frame.state);
     for (x, h) in [(4, 17), (16, 26), (84, 16), (96, 24)] {
         pine(p, x, 36, h, 1, 9);
+    }
+    // Flakes drift in front of the trees. Keep the windows clear.
+    if frame.state == State::Running {
+        for i in 0..9 {
+            let y = (tick % 70 + i * 17) % 70 / 2;
+            let x = (i * 29 + y / 4) % 104;
+            if y < 12 || !(25..80).contains(&x) {
+                p.rect(x, y, 2, 1, 10);
+            }
+        }
     }
     p.line(28, 35, 75, 35, 9);
     for i in 0..12 {
         let x = 8 + i * 8;
         let y = 38;
-        p.rect(x, y, 4, 2, if i < lit { 15 } else { 2 });
+        p.rect(x, y, 4, 2, 1);
         if i < lit {
-            p.rect(x, y, 2, 2, 16);
+            p.rect(x, y - 1, 4, 3, 15);
+            p.rect(x + 1, y - 2, 2, 3, 16);
+        } else if i == lit && storm {
+            p.rect(x, y - 2, 4, 4, 17);
         }
     }
 }
 
-fn sky(p: &mut Pixels, tick: i32, storm: bool) {
+fn sky(p: &mut Pixels, tick: i32, frame: &Frame<'_>) {
     for (x, y) in [
         (4, 7),
         (13, 3),
@@ -62,15 +75,18 @@ fn sky(p: &mut Pixels, tick: i32, storm: bool) {
         let pulse = (tick % 31 + x + y) % 31;
         p.sparkle(x, y, i32::from(pulse < 6), if pulse < 6 { 16 } else { 6 });
     }
-    if storm {
+    if frame.state == State::Failed {
         for d in 0..3 {
             p.line(86 + d, 1, 78 + d, 9, 17);
             p.line(78 + d, 9, 84 + d, 9, 17);
             p.line(84 + d, 9, 78 + d, 16, 17);
         }
     } else {
-        p.oval(83., 6., 6., 6., 16);
-        p.oval(86., 4., 5.5, 5.5, 0);
+        let moon = 79. + frame.scaled(16) as f64;
+        p.oval(moon, 6., 6., 6., 16);
+        if frame.state != State::Done {
+            p.oval(moon + 2. + frame.scaled(7) as f64, 4., 5.5, 5.5, 0);
+        }
         let age = tick % 78;
         if age < 13 {
             let x = 66 - 2 * age;
@@ -107,8 +123,8 @@ fn pine(p: &mut Pixels, x: i32, y: i32, h: i32, shade: u8, snow: u8) {
     }
 }
 
-fn house(p: &mut Pixels, tick: i32, lit: i32, storm: bool) {
-    if !storm {
+fn house(p: &mut Pixels, tick: i32, lit: i32, state: State) {
+    if state != State::Failed {
         for i in 0..4 {
             let age = f64::from((tick % 32 + 8 * i) % 32) / 32.;
             let x = 64. + age * 8. + 1.7 * (age * 7. + f64::from(tick) * 0.3).sin();
@@ -157,25 +173,25 @@ fn house(p: &mut Pixels, tick: i32, lit: i32, storm: bool) {
     }
     p.rect(58, 21, 21, 3, 2);
     p.rect(58, 20, 21, 2, 10);
-    p.rect(40, 15, 4, 4, if lit >= 9 { 16 } else { 2 });
+    p.rect(40, 15, 4, 4, if lit >= 11 { 16 } else { 2 });
     p.rect(40, 19, 4, 1, 2);
-    window(p, 32, 25, if storm { 2 } else { 16 });
-    window(p, 60, 25, if lit >= 4 { 16 } else { 3 });
+    window(p, 32, 25, lit);
+    window(p, 60, 25, lit - 6);
     p.rect(45, 24, 8, 11, 2);
     p.rect(46, 25, 6, 10, 11);
-    p.rect(47, 26, 4, 4, if lit >= 6 { 15 } else { 2 });
+    p.rect(47, 26, 4, 4, if lit >= 5 { 15 } else { 2 });
     p.rect(50, 31, 2, 2, 16);
     p.rect(44, 34, 10, 2, 7);
-    if lit == 12 {
+    if state == State::Done {
         p.sparkle(42, 6, 2, 16);
     }
 }
 
-fn window(p: &mut Pixels, x: i32, y: i32, light: u8) {
+fn window(p: &mut Pixels, x: i32, y: i32, lit: i32) {
     p.rect(x - 1, y - 1, 12, 10, 1);
-    for dx in [0, 6] {
-        p.rect(x + dx, y, 4, 3, light);
-        p.rect(x + dx, y + 4, 4, 3, light);
+    for i in 0..4 {
+        let light = if i < lit { 16 } else { 3 };
+        p.rect(x + i % 2 * 6, y + i / 2 * 4, 4, 3, light);
     }
     p.rect(x - 1, y + 7, 12, 2, 8);
 }

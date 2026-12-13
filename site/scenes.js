@@ -1,58 +1,77 @@
 import { initRovingGroup } from "./app.js";
 import { prefersReducedMotion } from "./motion.js";
 
-const descriptions = [
-  "A kitten plays with yarn.",
-  "Snow falls on a cabin as its windows light up.",
-  "A steam train moves along a track."
-];
-
-// The terminal uses 52 columns and 10 rows. Each change has a cell number,
-// a glyph mask and two palette indices. Consecutive frames share unchanged cells.
-function decode(frames) {
-  const cells = new Uint32Array(520);
-  return frames.map((frame) => {
-    const bytes = atob(frame);
-    for (let i = 0; i < bytes.length; i += 5) {
-      const index = bytes.charCodeAt(i) * 256 + bytes.charCodeAt(i + 1);
-      cells[index] = bytes.charCodeAt(i + 2) * 65536 + bytes.charCodeAt(i + 3) * 256 + bytes.charCodeAt(i + 4);
-    }
+// Rust exports the same glyphs and color pairs for both themes. Each
+// change packs a cell number, a glyph index and two palette indices.
+function decode(frames, size) {
+  const cells = new Uint32Array(size);
+  return frames.map((changes) => {
+    for (const change of changes) cells[change >>> 20] = change & 0xfffff;
     return cells.slice();
   });
 }
 
+const quadrants = " ▘▝▀▖▌▞▛▗▚▐▜▄▙▟█";
 const dots = [1, 8, 2, 16, 4, 32, 64, 128];
 
-function draw(context, palette, cells) {
+function draw(context, scene, palette, cells) {
+  const { canvas } = context;
+  // Keep the same viewport when a picture has more rows and fewer columns.
+  const height = scene.rows * 36;
+  if (canvas.height !== height) {
+    canvas.height = height;
+    canvas.width = Math.round(height * 26 / 9);
+  }
+  const left = (canvas.width - scene.cols * 20) / 2;
+  context.fillStyle = palette[0];
+  context.fillRect(0, 0, canvas.width, height);
+  context.font = "26px monospace";
+  context.textAlign = "center";
+  context.textBaseline = "middle";
   cells.forEach((cell, i) => {
-    const x = (i % 52) * 20;
-    const y = Math.floor(i / 52) * 36;
-    const mask = cell >> 10;
+    if (!cell) return;
+    const x = left + (i % scene.cols) * 20;
+    const y = Math.floor(i / scene.cols) * 36;
+    const glyph = scene.glyphs[cell >>> 10];
+    const mask = quadrants.indexOf(glyph);
     context.fillStyle = palette[cell & 31];
     context.fillRect(x, y, 20, 36);
-    if (!mask) return;
-    context.fillStyle = palette[(cell >> 5) & 31];
-    if (mask < 16) {
+    context.fillStyle = palette[(cell >>> 5) & 31];
+    if (mask >= 0) {
       for (let q = 0; q < 4; ++q) {
         if (mask & (1 << q)) context.fillRect(x + q % 2 * 10, y + (q >> 1) * 18, 10, 18);
       }
-    } else if (mask < 18) {
-      const height = mask === 16 ? 9 : 27;
-      context.fillRect(x, y + 36 - height, 20, height);
-    } else {
+    } else if (glyph === "▂" || glyph === "▆") {
+      const h = glyph === "▂" ? 9 : 27;
+      context.fillRect(x, y + 36 - h, 20, h);
+    } else if (glyph >= "\u2800" && glyph <= "\u28ff") {
+      const bits = glyph.charCodeAt(0) - 0x2800;
       dots.forEach((bit, j) => {
-        if (!((mask - 18) & bit)) return;
+        if (!(bits & bit)) return;
         context.beginPath();
         context.arc(x + j % 2 * 10 + 5, y + (j >> 1) * 9 + 4.5, 2.7, 0, 2 * Math.PI);
         context.fill();
       });
+    } else {
+      context.fillText(glyph, x + 10, y + 18, 20);
     }
   });
 }
 
-function player(doc, samples) {
+function player(doc, { counts, total, tickMs, scenes }) {
   const dial = doc.getElementById("scene-dial");
-  const choices = [...dial.querySelectorAll("button")];
+  const choices = scenes.map((scene, i) => {
+    const button = doc.createElement("button");
+    button.type = "button";
+    button.dataset.scene = scene.id;
+    button.textContent = scene.title;
+    button.setAttribute("aria-pressed", String(i === 0));
+    dial.append(button);
+    const size = scene.rows * scene.cols;
+    scene.frames = decode(scene.frames, size);
+    scene.failures = decode(scene.failures, size);
+    return button;
+  });
   const command = doc.querySelector("#scene-command [data-line]");
   const play = doc.getElementById("play-scene");
   const failure = doc.getElementById("scene-error");
@@ -60,43 +79,47 @@ function player(doc, samples) {
   const count = doc.getElementById("scene-count");
   const canvas = doc.querySelector(".scene-player canvas");
   const context = canvas.getContext("2d");
-  const themes = samples.map(([palette, scenes]) => ({ palette, scenes: scenes.map(decode) }));
-  let scene = 0;
+  const last = counts.length - 1;
+  scrub.max = last;
+  let scene = scenes[0];
   let playing = !prefersReducedMotion();
-  let position = Number(scrub.value);
+  let position = Math.floor(last / 2);
   let failed = false;
   let visible = true;
   let timer;
 
   function render() {
-    const theme = themes[doc.documentElement.dataset.theme === "light" ? 1 : 0];
-    const frame = failed ? 73 : Math.min(position, 72);
-    draw(context, theme.palette, theme.scenes[scene][frame]);
-    scrub.value = Math.min(frame, 72);
-    count.textContent = Math.floor(frame / 6) + "/12";
+    const index = Math.min(position, last);
+    const done = counts[index];
+    const theme = doc.documentElement.dataset.theme === "light" ? scene.light : scene.dark;
+    const status = failed ? "Failed" : index === last ? "Done" : "Running";
+    draw(context, scene, theme, failed ? scene.failures[done] : scene.frames[index]);
+    scrub.value = index;
+    count.textContent = status + " " + done + "/" + total;
+    scrub.setAttribute("aria-valuetext", count.textContent);
+    canvas.setAttribute("aria-label", scene.description + " " + count.textContent);
   }
   function sync() {
     clearInterval(timer);
     play.setAttribute("aria-label", playing ? "Pause animation" : "Play animation");
     play.querySelector("path").setAttribute("d", playing ? "M7 4v12m6-12v12" : "M6 4l10 6-10 6z");
     failure.setAttribute("aria-pressed", String(failed));
-    canvas.setAttribute("aria-label", descriptions[scene] + (failed ? " The build failed." : ""));
+    command.textContent = "WEFTI_PROGRESS=" + scene.id + " wefti build";
     render();
     if (playing && visible && !doc.hidden) {
       timer = setInterval(() => {
-        position = (position + 1) % 85;
+        position = (position + 1) % (counts.length + Math.round(1200 / tickMs));
         render();
-      }, 100);
+      }, tickMs);
     }
   }
   initRovingGroup(dial, "button", (button) => {
-    scene = choices.indexOf(button);
+    scene = scenes[choices.indexOf(button)];
     for (const item of choices) item.setAttribute("aria-pressed", String(item === button));
-    command.textContent = "WEFTI_PROGRESS=" + button.dataset.scene + " wefti build";
     sync();
   });
   play.addEventListener("click", () => {
-    if (failed || position >= 72 && !playing) position = 0;
+    if (position >= last && !playing) position = 0;
     playing = !playing;
     failed = false;
     sync();
@@ -107,7 +130,7 @@ function player(doc, samples) {
     sync();
   });
   scrub.addEventListener("input", () => {
-    playing = failed = false;
+    playing = false;
     position = Number(scrub.value);
     sync();
   });

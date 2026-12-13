@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
 //! The night train scene.
-//!
+
 use std::f64::consts::TAU;
 
-use super::pixels::Pixels;
+use super::{State, frame::Frame, pixels::Pixels};
 
 const WIDTH: i32 = super::pixels::WIDTH as i32 * 2;
 const ALERT: u8 = 17;
@@ -28,17 +28,16 @@ const STARS: [(i32, i32); 7] = [(6, 4), (19, 9), (37, 2), (52, 7), (67, 3), (81,
 
 /// Draws the train. A build step lays more gold rail, moves the train
 /// forward, and lights another carriage window.
-pub(super) fn draw(p: &mut Pixels, tick: i32, progress: i32, ending: Option<bool>) {
-    let failed = ending == Some(true);
+pub(super) fn draw(p: &mut Pixels, tick: i32, frame: &Frame<'_>) {
+    let failed = frame.state == State::Failed;
     let t = if failed { FROZEN } else { tick.max(0) };
-    let progress = progress.clamp(0, 100);
-    let cab = START + 2 * ((FINISH - START) / 2 * progress / 100);
+    let cab = START + 2 * frame.scaled(((FINISH - START) / 2) as usize) as i32;
 
     sky(p, t);
     land(p, t);
-    track(p, t, progress);
+    track(p, frame.scaled(WIDTH as usize) as i32);
 
-    let lit = if failed { 0 } else { progress * 6 / 100 };
+    let lit = frame.scaled(6) as i32;
     for car in 0..2 {
         carriage(p, cab - 12 - 22 * (car + 1), car * 3, lit);
     }
@@ -46,13 +45,13 @@ pub(super) fn draw(p: &mut Pixels, tick: i32, progress: i32, ending: Option<bool
     smoke(p, t, cab + 25);
     engine(p, t, cab, !failed);
 
-    if ending == Some(false) {
+    if frame.state == State::Done {
         p.sparkle(10, 6, 2, SHINE);
         p.sparkle(88, 4, 1, 12);
         p.sparkle(70, 10, 1, 10);
     }
-    if failed {
-        signal(p);
+    if frame.state != State::Running {
+        signal(p, failed);
     }
 }
 
@@ -64,8 +63,7 @@ fn sky(p: &mut Pixels, t: i32) {
     }
 }
 
-/// Far hills move a quarter as fast as the track, and telegraph poles
-/// pass at track speed.
+/// The distant hills move more slowly than the poles.
 fn land(p: &mut Pixels, t: i32) {
     let drift = t % 256 / 2;
     for x in 0..WIDTH {
@@ -83,21 +81,21 @@ fn land(p: &mut Pixels, t: i32) {
     }
 }
 
-fn track(p: &mut Pixels, t: i32, progress: i32) {
-    let laid = WIDTH * progress / 100;
+fn track(p: &mut Pixels, laid: i32) {
     p.rect(0, RAIL, WIDTH, 2, 5);
     p.rect(0, RAIL, laid, 1, 13);
     p.rect(0, RAIL + 1, laid, 1, 11);
-    let shift = 2 * (t % 4);
-    for k in 0..15 {
-        p.rect(8 * k - shift, RAIL + 2, 4, 2, 4);
-    }
-    for k in 0..27 {
-        p.put(4 * k + 1 - shift / 2, RAIL + 5, 2);
+    for x in (0..WIDTH).step_by(8) {
+        if x < laid {
+            p.rect(x, RAIL + 2, 4, 3, BRONZE);
+            p.rect(x, RAIL + 2, 4, 1, SHINE);
+        } else {
+            p.rect(x + 1, RAIL + 3, 2, 1, 3);
+        }
     }
 }
 
-/// Lights window `first + w` when fewer than `lit` windows are dark.
+/// The windows light up from the engine to the rear of the train.
 fn carriage(p: &mut Pixels, x: i32, first: i32, lit: i32) {
     p.rect(x + 1, 12, 18, 2, RIM);
     p.rect(x, 14, 20, 14, 6);
@@ -238,13 +236,18 @@ fn smoke(p: &mut Pixels, t: i32, x: i32) {
     }
 }
 
-/// A red stop signal right of the engine, never over it.
-fn signal(p: &mut Pixels) {
+/// Raise the signal arm on success. A horizontal arm means stop.
+fn signal(p: &mut Pixels, failed: bool) {
     p.rect(SIGNAL, 14, 2, RAIL - 14, 8);
     p.rect(SIGNAL - 2, RAIL - 2, 6, 2, IRON);
-    p.rect(SIGNAL - 3, 2, 8, 12, IRON);
-    p.oval(f64::from(SIGNAL) + 0.5, 5.5, 2.0, 2.0, ALERT);
-    p.oval(f64::from(SIGNAL) + 0.5, 10.5, 1.5, 1.5, 3);
+    p.rect(SIGNAL - 3, 8, 8, 8, IRON);
+    let lamp = if failed { ALERT } else { SHINE };
+    for dy in 0..3 {
+        let tip = if failed { 10 } else { 1 };
+        p.line(SIGNAL - 10, tip + dy, SIGNAL, 10 + dy, lamp);
+    }
+    p.rect(SIGNAL - 2, 10, 5, 4, lamp);
+    p.rect(SIGNAL, 11, 2, 2, 10);
 }
 
 fn round(v: f64) -> i32 {

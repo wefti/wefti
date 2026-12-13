@@ -1,18 +1,17 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
-use super::pixels::Pixels;
+use super::{State, frame::Frame, pixels::Pixels};
 
-pub(super) fn draw(p: &mut Pixels, tick: i32, ending: Option<(bool, usize)>) {
-    let failed = matches!(ending, Some((true, _)));
-    let resting = matches!(ending, Some((false, 1..)));
+pub(super) fn draw(p: &mut Pixels, tick: i32, frame: &Frame<'_>) {
+    let failed = frame.state == State::Failed;
+    let resting = frame.state == State::Done;
     let t = f64::from(tick) * std::f64::consts::TAU / 10.;
-    let swing = (t * 0.42 + 1.).sin();
-    let x = 46
-        + if ending.is_some() {
-            0
-        } else {
-            2 * swing.round() as i32
-        };
+    let swing = if frame.state == State::Running {
+        (t * 0.42 + 1.).sin()
+    } else {
+        0.
+    };
+    let x = 46 + 2 * swing.round() as i32;
     let y = if resting { 22 } else { 16 };
 
     p.oval(37., 36., 28., 1.6, 2);
@@ -31,43 +30,46 @@ pub(super) fn draw(p: &mut Pixels, tick: i32, ending: Option<(bool, usize)>) {
     p.oval(52., 29., 2., 2., 16);
     p.put(52, 30, 12);
 
-    let reach = if ending.is_some() {
-        57
+    // Each completed step releases more yarn. Only the paw and the
+    // slack between the paw and the ball move while the job runs.
+    let bx = 75 + frame.scaled(23) as i32;
+    let radius = 9 - frame.scaled(6) as i32;
+    let batting = frame.state == State::Running && frame.age() < 3;
+    let reach = if batting {
+        63
     } else {
-        58 + ((1. - swing) * 4.).round() as i32
+        58 - (2. * swing).round() as i32
     };
+    yarn(p, reach, bx, radius, t, failed);
     for j in 0..5 {
         p.line(52, 28 + j, reach, 30 + j, if j == 4 { 6 } else { 9 });
     }
     paw(p, reach, 32);
     paw(p, 42, 34);
-    head(p, x, y, resting || matches!(tick % 33, 4 | 5), failed);
-    let bx = if ending.is_some() {
-        79
-    } else {
-        82 + (9. * swing).round() as i32
-    };
-    let by = if ending.is_some() {
-        29
-    } else {
-        29 - (2. * (1. - swing * swing)).round() as i32
-    };
-    yarn(p, bx, by, t);
-    match ending {
-        Some((false, step)) => {
-            let top = 8 - step.min(2) as i32;
-            for (row, width) in [3, 5, 5, 4, 3, 2, 1].into_iter().enumerate() {
-                let y = top + row as i32;
-                p.line(70 - width, y, 70 + width, y, 15);
+    head(
+        p,
+        x,
+        y,
+        resting || (!failed && matches!(tick % 33, 4 | 5)),
+        failed,
+    );
+    match frame.state {
+        State::Done => {
+            p.oval(67., 9., 4., 4., 15);
+            p.oval(75., 9., 4., 4., 15);
+            for dy in 0..8 {
+                p.line(64 + dy, 10 + dy, 78 - dy, 10 + dy, 15);
             }
-            p.rect(69, top, 3, 2, 0);
-            p.put(67, top + 1, 16);
+            p.rect(66, 7, 2, 2, 16);
         }
-        Some((true, _)) => {
+        State::Failed => {
             p.rect(70, 4, 3, 8, 17);
             p.rect(70, 14, 3, 3, 17);
         }
-        None => {
+        State::Running => {
+            if batting {
+                p.sparkle(bx, 32 - 2 * radius, 2, 16);
+            }
             p.sparkle(15, 7, 1 + i32::from(tick % 21 < 5), 8);
             p.sparkle(84, 10, 1 + i32::from(tick % 23 < 4), 16);
             p.put(78, 5, 6);
@@ -148,26 +150,43 @@ fn head(p: &mut Pixels, x: i32, y: i32, blink: bool, wide: bool) {
     p.rect(x - 1, y + 4, 2, 2, 12);
 }
 
-fn yarn(p: &mut Pixels, x: i32, y: i32, t: f64) {
-    for col in x..103 {
-        let wave = (f64::from(col - x) * 0.48 - t * 0.18).sin();
-        p.put(col, 36 + (wave * 1.8).round() as i32, 14);
+fn yarn(p: &mut Pixels, paw: i32, x: i32, r: i32, t: f64, failed: bool) {
+    let mut last = (paw, 33);
+    for col in paw + 1..=x {
+        let wave = (f64::from(col - paw) * 0.52 - t * 0.24).sin();
+        let y = 35 + (wave * 1.7).round() as i32;
+        if !failed || (col - (x + paw) / 2).abs() > 2 {
+            p.line(last.0, last.1 - 1, col, y - 1, 16);
+            p.line(last.0, last.1, col, y, 15);
+            p.line(last.0, last.1 + 1, col, y + 1, 12);
+        }
+        last = (col, y);
     }
-    p.oval(x.into(), y.into(), 8., 8., 12);
-    p.oval(x.into(), f64::from(y - 1), 7., 6.8, 15);
-    for offset in [-4, 0, 4] {
-        for i in -7..=7 {
-            let j = i + offset;
-            if i * i + j * j < 56 {
-                p.put(x + i, y + j, 11);
-                p.put(x + i, y + j - 1, 16);
+
+    let y = 37 - r;
+    let radius = f64::from(r);
+    p.oval(x.into(), y.into(), radius, radius, 11);
+    p.oval(x.into(), f64::from(y - 1), radius - 1., radius - 1., 15);
+    // Wind two sets of strands across the ball. The diagonal bands
+    // rotate with the distance that the ball has rolled.
+    for i in 1 - r..r {
+        for j in 1 - r..r {
+            if i * i + j * j >= r * r - 1 {
+                continue;
             }
+            let turn = if j < -i / 2 { i - j + x } else { i + j - x };
+            let color = match turn.rem_euclid(5) {
+                0 => 11,
+                1 => 16,
+                _ => 14,
+            };
+            p.put(x + i, y + j, color);
         }
     }
-    for i in -6..=6 {
-        let d = (i * i + 4) / 9;
-        p.line(x + i, y - d, x + i, y - d + 3, 13);
-        p.put(x + i, y - d, 16);
-        p.put(x + i, y - d + 3, 11);
+    for i in 2 - r..=r - 2 {
+        let top = y - (i * i / r + i) / 3;
+        p.line(x + i, top - 1, x + i, top + 1, 13);
+        p.put(x + i, top - 1, 16);
+        p.put(x + i, top + 1, 11);
     }
 }

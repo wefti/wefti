@@ -4,7 +4,6 @@
 from __future__ import annotations
 
 from datetime import date, datetime
-import base64
 import hashlib
 from html import unescape
 from html.parser import HTMLParser
@@ -1402,32 +1401,42 @@ class SiteSeoTests(unittest.TestCase):
         self.assertIn("ADR-067", (SITE_DIR / "llms-full.txt").read_text(encoding="utf-8"))
 
     def test_terminal_previews_have_complete_frames(self) -> None:
-        raw, _ = parse_page("index.html")
-        self.assertEqual(re.findall(r'data-scene="([^"]+)"', raw), ["cat", "cabin", "train"])
-        themes = json.loads((SITE_DIR / "data/scenes.json").read_text(encoding="utf-8"))
-        self.assertEqual(len(themes), 2)
-        for colors, scenes in themes:
-            self.assertEqual(len(scenes), 3)
-            self.assertLessEqual(len(colors), 32)
-            for color in colors:
-                self.assertRegex(color, r"^#[0-9a-f]{6}$")
-            frames = set()
-            for scene in scenes:
-                cells = [0] * (52 * 10)
-                self.assertEqual(len(scene), 74)
-                for i, encoded in enumerate(scene):
-                    delta = base64.b64decode(encoded, validate=True)
-                    for cell, high, low in struct.iter_unpack(">HBH", delta):
-                        value = high << 16 | low
-                        self.assertLess(value >> 10, 18 + 256)
-                        self.assertLess(value & 31, len(colors))
-                        self.assertLess(value >> 5 & 31, len(colors))
-                        self.assertLess(cell, len(cells))
-                        cells[cell] = value
-                    if i in (0, 36, 72, 73):
+        data = json.loads((SITE_DIR / "data/scenes.json").read_text(encoding="utf-8"))
+        counts, total = data["counts"], data["total"]
+        self.assertGreater(data["tickMs"], 0)
+        self.assertEqual(counts, sorted(counts))
+        self.assertEqual(sorted(set(counts)), list(range(total + 1)))
+        self.assertEqual(counts.count(total), 1)
+        self.assertEqual([s["id"] for s in data["scenes"]], ["cat", "cabin", "train", "weaver"])
+        for scene in data["scenes"]:
+            with self.subTest(scene=scene["id"]):
+                self.assertTrue(scene["title"] and scene["description"])
+                self.assertEqual(len(scene["dark"]), len(scene["light"]))
+                self.assertLessEqual(len(scene["dark"]), 32)
+                for color in scene["dark"] + scene["light"]:
+                    self.assertRegex(color, r"^#[0-9a-f]{6}$")
+                self.assertEqual(len(scene["frames"]), len(counts))
+                self.assertEqual(len(scene["failures"]), total + 1)
+                self.assertEqual(scene["glyphs"][0], " ")
+                self.assertTrue(all(ord(c) <= 0xffff for c in scene["glyphs"]))
+                pictures = {}
+                for key in ("frames", "failures"):
+                    cells = [0] * (scene["cols"] * scene["rows"])
+                    pictures[key] = []
+                    for changes in scene[key]:
+                        for change in changes:
+                            cell, value = divmod(change, 1 << 20)
+                            self.assertTrue(0 <= cell < len(cells))
+                            self.assertLess(value >> 10, len(scene["glyphs"]))
+                            self.assertLess(value & 31, len(scene["dark"]))
+                            self.assertLess(value >> 5 & 31, len(scene["dark"]))
+                            cells[cell] = value
                         self.assertTrue(any(cells))
-                        frames.add(tuple(cells))
-            self.assertEqual(len(frames), 12, "The scenes and their two endings must differ")
+                        pictures[key].append(tuple(cells))
+                self.assertEqual(len(set(pictures["failures"])), total + 1)
+                for done, live in zip(counts, pictures["frames"]):
+                    self.assertNotEqual(live, pictures["failures"][done])
+                self.assertNotIn(pictures["frames"][-1], pictures["frames"][:-1])
 
     def test_home_page_stays_free_of_seo_clutter(self) -> None:
         raw, page = parse_page("index.html")

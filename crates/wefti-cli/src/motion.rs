@@ -9,16 +9,28 @@ use wefti_host::{Host, Stream};
 use wefti_instrument::interrupt::is_interrupted;
 
 mod canvas;
+mod compact;
+#[cfg(test)]
+mod export;
 mod frame;
 mod generated_art;
 mod kitten;
 mod pixels;
 mod scenery;
 mod train;
+mod weaver;
 
 const GRACE: Duration = Duration::from_millis(150);
 pub(crate) const TICK: Duration = Duration::from_millis(100);
 const STDERR: Stream = Stream::Stderr;
+const MIN_WIDTH: usize = 18;
+
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum State {
+    Running,
+    Done,
+    Failed,
+}
 
 pub(crate) struct Build(Mutex<Scene>);
 
@@ -30,7 +42,11 @@ impl Build {
     pub(crate) fn complete(&self, host: &dyn Host, built: usize, failed: usize) {
         let mut scene = self.0.lock().unwrap_or_else(PoisonError::into_inner);
         let done = built.saturating_add(failed);
-        let total = if failed == 0 { done } else { scene.total };
+        let total = if failed == 0 {
+            done
+        } else {
+            scene.total.max(done)
+        };
         scene.complete(host, done, total, failed != 0);
     }
 }
@@ -157,7 +173,7 @@ impl Scene {
         }
         self.next = now.saturating_add(TICK);
         let (width, height) = size(host);
-        if width < 24 || height < 4 {
+        if width < MIN_WIDTH || height == 0 {
             self.clear(host);
             return TICK;
         }
@@ -166,7 +182,7 @@ impl Scene {
             width,
             height,
             previous: self.previous,
-            ending: None,
+            state: State::Running,
             done,
             total,
             running,
@@ -208,41 +224,15 @@ impl Scene {
 
     pub(crate) fn complete(&mut self, host: &dyn Host, done: usize, total: usize, failed: bool) {
         self.clear(host);
-        if !self.shown || is_interrupted() {
+        if !std::mem::take(&mut self.shown) || is_interrupted() {
             return;
         }
-        let (width, height) = size(host);
-        let elapsed = host
-            .monotonic()
-            .saturating_sub(self.start.unwrap_or_default());
-        if width >= 24 && height >= 4 && !self.style.ascii && elapsed >= Duration::from_secs(2) {
-            for index in 0..3 {
-                if is_interrupted() || size(host) != (width, height) {
-                    break;
-                }
-                let frame = frame::Frame {
-                    task: self.task,
-                    width,
-                    height,
-                    done,
-                    previous: self.done,
-                    total,
-                    running: 0,
-                    label: "",
-                    elapsed,
-                    since_added: None,
-                    ending: Some((failed, index)),
-                };
-                self.paint(host, &frame.render(&self.style));
-                host.sleep(TICK);
-            }
-            self.clear(host);
-        }
+        // Keep one result line below the diagnostics. Never wait for another tick.
         let (width, _) = size(host);
-        if !is_interrupted() && width >= 24 {
-            let line = self.style.finish(self.task, done, total, failed, width);
+        if width >= MIN_WIDTH {
+            let state = if failed { State::Failed } else { State::Done };
+            let line = self.style.finish(self.task, done, total, state, width);
             host.write_out(STDERR, line.as_bytes());
-            self.shown = false;
         }
     }
 }
@@ -284,7 +274,7 @@ mod tests {
         scene.start(&host);
         host.sleep(GRACE);
         scene.tick(&host, 0, 3, 1, "one");
-        assert_eq!(scene.rows, 4);
+        assert_eq!(scene.rows, 6);
         host.env_set(b"COLUMNS", Some(b"16"));
         host.sleep(TICK);
         scene.tick(&host, 1, 3, 1, "two");
@@ -299,5 +289,77 @@ mod tests {
         assert!(log.contains("Test failed  3/4"));
         assert!(!log.contains("\x1b[38") && !log.contains("\x1b[?25"));
         assert!(host.stream_bytes(Stream::Stdout).is_empty());
+    }
+
+    #[test]
+    fn long_jobs_leave_one_result_without_advancing_the_clock() {
+        for name in ["cat", "cabin", "train", "weaver", "perch", "ascii"] {
+            for failed in [false, true] {
+                let host = PureHost::default();
+                host.env_set(b"WEFTI_PROGRESS", Some(name.as_bytes()));
+                host.env_set(b"NO_COLOR", Some(b""));
+                host.env_set(b"COLUMNS", Some(b"100"));
+                host.env_set(b"LINES", Some(b"24"));
+                let mut scene = Scene::for_terminal(&host, "Build").unwrap();
+                scene.start(&host);
+                host.sleep(Duration::from_secs(8));
+                scene.tick(&host, 2, 5, 1, "compile");
+                scene.clear(&host);
+                host.write_out(STDERR, b"diagnostic\n");
+                let now = host.monotonic();
+                let count = if failed { 3 } else { 5 };
+                scene.complete(&host, count, 5, failed);
+                scene.complete(&host, count, 5, failed);
+                assert_eq!(host.monotonic(), now);
+                assert!(host.stream_bytes(Stream::Stdout).is_empty());
+                let log = String::from_utf8(host.stream_bytes(STDERR).to_vec()).unwrap();
+                let (_, result) = log.split_once("diagnostic\n").unwrap();
+                assert_eq!(result.lines().count(), 1);
+                assert!(!result.contains(['\r', '\x1b']));
+                assert!(result.ends_with(if failed {
+                    "Build failed  3/5\n"
+                } else {
+                    "Build done  5/5\n"
+                }));
+                assert_eq!(result.contains('!'), failed);
+                assert_eq!(result.contains("•▾•"), !failed && name == "weaver");
+            }
+        }
+    }
+
+    #[test]
+    fn resizing_clears_only_the_live_rows_before_a_diagnostic() {
+        let host = PureHost::default();
+        host.env_set(b"NO_COLOR", Some(b"1"));
+        let mut scene = Scene::for_terminal(&host, "Test").unwrap();
+        scene.start(&host);
+        host.sleep(GRACE);
+        for (cols, lines, rows) in [
+            (80, 20, 10),
+            (53, 15, 13),
+            (30, 8, 6),
+            (19, 3, 1),
+            (18, 3, 0),
+            (100, 20, 10),
+        ] {
+            host.env_set(b"COLUMNS", Some(cols.to_string().as_bytes()));
+            host.env_set(b"LINES", Some(lines.to_string().as_bytes()));
+            host.sleep(TICK);
+            let previous = scene.rows;
+            let before = host.stream_bytes(STDERR).len();
+            scene.tick(&host, 1, 9, 1, "compile");
+            assert_eq!(scene.rows, rows);
+            let bytes = host.stream_bytes(STDERR);
+            let update = std::str::from_utf8(&bytes[before..]).unwrap();
+            assert_eq!(update.matches("\x1b[2K").count(), previous);
+            assert_eq!(
+                update.matches("\x1b[1A").count(),
+                previous.saturating_sub(1)
+            );
+        }
+        scene.clear(&host);
+        host.write_out(STDERR, b"diagnostic\n");
+        scene.clear(&host);
+        assert!(host.stream_bytes(STDERR).ends_with(b"diagnostic\n"));
     }
 }

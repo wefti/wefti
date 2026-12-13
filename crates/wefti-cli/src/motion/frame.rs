@@ -5,11 +5,11 @@ use std::time::Duration;
 use wefti_host::Host;
 
 use super::canvas::Canvas;
-use super::generated_art::{self as art, PERCH, Role, TINY};
-use super::{TICK, kitten, pixels, scenery, setting, train};
+use super::generated_art as art;
+use super::{State, TICK, kitten, pixels, scenery, setting, train};
 
 #[derive(Clone, Copy, PartialEq, Eq)]
-enum Art {
+pub(super) enum Art {
     Cat,
     Cabin,
     Train,
@@ -17,49 +17,12 @@ enum Art {
     Perch,
 }
 
-impl Art {
-    fn compact(self, tick: usize, ending: Option<bool>) -> &'static str {
-        let phase = tick % 30;
-        match (self, ending) {
-            (Self::Cat, Some(true)) => "=(O.O)!",
-            (Self::Cat, Some(false)) => "=(-.-)z",
-            (Self::Cat, None) => match phase {
-                3 | 4 => "=(-.-)=",
-                12..=15 => "=(o.o)/o",
-                16..=19 => "=(o.o) o",
-                _ => "=(o.o)=",
-            },
-            (Self::Cabin, Some(true)) => "*/_\\ !",
-            (Self::Cabin, Some(false)) => "*/_\\ *",
-            (Self::Cabin, None) => match phase % 10 {
-                0..=2 => ". /_\\",
-                3..=5 => " o/_\\",
-                _ => "  /_\\ .",
-            },
-            (Self::Train, Some(true)) => "[=]o> !",
-            (Self::Train, Some(false)) => "[=]o> *",
-            (Self::Train, None) if phase % 6 < 3 => "o [=]o>",
-            (Self::Train, None) => " .[=]O>",
-            (_, Some(true)) => "=(')?",
-            (_, Some(false)) => "=(^)> *",
-            _ => match phase {
-                0 | 1 => "=(-)>",
-                10..=13 => "\\(')>-~",
-                14..=17 => "/(')>-~",
-                18..=20 => "=(.)>_",
-                29 => "=(')> !",
-                _ => "=(')>",
-            },
-        }
-    }
-}
-
 pub(super) struct Style {
     pub(super) color: bool,
     pub(super) basic: bool,
     pub(super) light: bool,
     pub(super) ascii: bool,
-    art: Art,
+    pub(super) art: Art,
 }
 
 #[derive(Clone, Copy)]
@@ -137,26 +100,40 @@ impl Style {
         task: &str,
         done: usize,
         total: usize,
-        failed: bool,
+        state: State,
         width: usize,
     ) -> String {
-        let (tone, status) = if failed {
-            (Tone::Fail, "failed")
-        } else {
-            (Tone::Pass, "done")
-        };
-        let icon = if matches!(self.art, Art::Weaver | Art::Perch) && !failed && !self.ascii {
-            "=(^)> ✦"
-        } else {
-            self.art.compact(0, Some(failed))
-        };
+        let status = state.label();
+        let icon = self.art.result(state, self.ascii);
         let result = format!("{task} {status}  {done}/{total}");
-        let line = if icon.len() + 2 + result.len() <= width {
+        let line = if icon.chars().count() + 2 + result.len() <= width {
             format!("{icon}  {result}")
+        } else if result.len() <= width {
+            result
+        } else if result.len().saturating_sub(task.len() + 2) <= width {
+            format!("{status} {done}/{total}")
         } else {
-            fit(&result, width)
+            format!("{task} {status}")
         };
-        format!("{}\n", self.paint(tone, &line))
+        format!("{}\n", self.paint(state.tone(), &line))
+    }
+}
+
+impl State {
+    pub(super) fn label(self) -> &'static str {
+        match self {
+            Self::Running => "running",
+            Self::Done => "done",
+            Self::Failed => "failed",
+        }
+    }
+
+    pub(super) fn tone(self) -> Tone {
+        match self {
+            Self::Running => Tone::Ink,
+            Self::Done => Tone::Pass,
+            Self::Failed => Tone::Fail,
+        }
     }
 }
 
@@ -166,7 +143,7 @@ pub(super) struct Frame<'a> {
     pub(super) height: usize,
     pub(super) done: usize,
     pub(super) previous: usize,
-    pub(super) ending: Option<(bool, usize)>,
+    pub(super) state: State,
     pub(super) total: usize,
     pub(super) running: usize,
     pub(super) label: &'a str,
@@ -174,11 +151,14 @@ pub(super) struct Frame<'a> {
     pub(super) since_added: Option<Duration>,
 }
 
-fn fit(text: &str, width: usize) -> String {
+fn fit(text: &str, width: usize, ascii: bool) -> String {
     let mut columns = 0;
     text.chars()
         .map(|c| {
-            if c.is_control() || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}') {
+            if (ascii && !c.is_ascii())
+                || c.is_control()
+                || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+            {
                 '?'
             } else {
                 c
@@ -192,379 +172,142 @@ fn fit(text: &str, width: usize) -> String {
 }
 
 impl Frame<'_> {
-    fn step(&self) -> usize {
+    pub(super) fn step(&self) -> usize {
         (self.elapsed.as_millis() / TICK.as_millis()) as usize
     }
 
-    fn scaled(&self, span: usize) -> usize {
-        self.done
-            .min(self.total)
-            .saturating_mul(span)
-            .checked_div(self.total)
-            .unwrap_or_default()
+    pub(super) fn age(&self) -> usize {
+        self.since_added
+            .map_or(usize::MAX, |d| (d.as_millis() / TICK.as_millis()) as usize)
     }
 
-    fn rail(&self, style: &Style, width: usize) -> String {
+    pub(super) fn scale(&self, done: usize, span: usize) -> usize {
+        // Round only once, even for spans that do not divide 100.
+        (done.min(self.total) as u128 * span as u128)
+            .checked_div(self.total as u128)
+            .unwrap_or_default() as usize
+    }
+
+    pub(super) fn scaled(&self, span: usize) -> usize {
+        self.scale(self.done, span)
+    }
+
+    pub(super) fn rail(&self, style: &Style, width: usize) -> String {
         let filled = self.scaled(width);
         let (solid, empty) = if style.ascii {
             ("=", ".")
         } else {
             ("━", "┄")
         };
-        let mut rail = style.paint(Tone::Gold, &solid.repeat(filled));
+        let tone = if self.state == State::Running {
+            Tone::Gold
+        } else {
+            self.state.tone()
+        };
+        let mut rail = style.paint(tone, &solid.repeat(filled));
         if filled < width {
-            rail.push_str(&style.paint(Tone::Ink, if style.ascii { ">" } else { "◆" }));
+            let tip = match self.state {
+                State::Failed => "!",
+                State::Done => "*",
+                State::Running if style.ascii => ">",
+                State::Running => "◆",
+            };
+            rail.push_str(&style.paint(self.state.tone(), tip));
             rail.push_str(&style.paint(Tone::Muted, &empty.repeat(width - filled - 1)));
         }
         rail
     }
 
-    fn header(&self, style: &Style, width: usize) -> String {
-        let mut text = format!(
-            "{}  {}/{}  {:>3}%",
-            self.task,
-            self.done,
-            self.total,
-            self.scaled(100)
-        );
+    pub(super) fn header(&self, style: &Style, width: usize) -> String {
+        let status = self.state.label();
+        let count = format!("{}/{}", self.done, self.total);
+        let mut text = format!("{} {status}  {count}", self.task);
+        if text.len() > width {
+            text = format!("{status} {count}");
+            if text.len() > width {
+                text = format!("{} {status}", self.task);
+            }
+        }
+        if text.len() + 6 <= width && self.total > 0 {
+            text.push_str(&format!("  {:>3}%", self.scaled(100)));
+        }
         let secs = self.elapsed.as_secs();
         let clock = format!("{}:{:02}", secs / 60, secs % 60);
         if width >= text.len() + clock.len() + 2 {
             text.push_str(&" ".repeat(width - text.len() - clock.len()));
             text.push_str(&clock);
         }
-        style.paint(Tone::Ink, &fit(&text, width))
+        style.paint(self.state.tone(), &fit(&text, width, true))
     }
 
-    fn detail(&self, width: usize) -> String {
-        if self.ending.is_some() {
-            return String::new();
-        }
-        let active = format!("{} running", self.running);
-        if self.label.is_empty() {
-            return active;
-        }
-        if self.running > 1 && width >= active.len() + 12 {
-            format!("{active}  {}", fit(self.label, width - active.len() - 2))
-        } else {
-            fit(self.label, width)
-        }
-    }
-
-    fn tiny(&self, style: &Style) -> Vec<String> {
-        let icon = style
-            .art
-            .compact(self.step(), self.ending.map(|(failed, _)| failed));
-        let start = self.scaled(self.width.saturating_sub(icon.len()));
-        vec![
-            self.header(style, self.width),
-            format!("{}{}", " ".repeat(start), style.paint(Tone::Gold, icon)),
-            self.rail(style, self.width),
-            self.detail(self.width),
-        ]
+    pub(super) fn detail(&self, style: &Style, width: usize) -> String {
+        let active = format!("{} active", self.running);
+        let text = match self.state {
+            State::Failed | State::Done => style.art.result(self.state, style.ascii).to_owned(),
+            State::Running if self.label.is_empty() => active,
+            State::Running if self.running > 1 && width >= active.len() + 12 => {
+                format!(
+                    "{active}  {}",
+                    fit(self.label, width - active.len() - 2, style.ascii)
+                )
+            }
+            State::Running => fit(self.label, width, style.ascii),
+        };
+        style.paint(Tone::Muted, &text)
     }
 
     pub(super) fn render(&self, style: &Style) -> Vec<String> {
-        if style.ascii {
-            return self.tiny(style);
+        if self.width < super::MIN_WIDTH || self.height == 0 {
+            return Vec::new();
         }
-        let rows = pixels::ROWS + if self.side_width().is_some() { 0 } else { 3 };
-        match style.art {
-            Art::Weaver if self.width >= 74 && self.height >= 14 => self.weaver(style),
-            Art::Weaver | Art::Perch => self.perch(style),
-            _ if self.width >= pixels::WIDTH && self.height >= rows => self.picture(style),
-            _ => self.tiny(style),
+        let (cols, rows) = style.art.size();
+        let side = self.width.saturating_sub(cols + 3);
+        if style.ascii
+            || style.art == Art::Perch
+            || self.width < cols
+            || self.height < rows + if side >= 24 { 0 } else { 3 }
+        {
+            return self.compact(style);
         }
-    }
-
-    fn side_width(&self) -> Option<usize> {
-        let width = self.width.saturating_sub(pixels::WIDTH + 3);
-        (width >= 24).then_some(width)
-    }
-
-    fn picture(&self, style: &Style) -> Vec<String> {
-        let mut canvas = pixels::Pixels::new();
-        let tick = i32::try_from(self.step()).unwrap_or(i32::MAX);
-        let progress = self.scaled(100) as i32;
-        let ending = self.ending.map(|(failed, _)| failed);
-        match style.art {
-            Art::Cat => kitten::draw(&mut canvas, tick, self.ending),
-            Art::Cabin => scenery::cabin(&mut canvas, tick, progress, ending),
-            Art::Train => train::draw(&mut canvas, tick, progress, ending),
-            Art::Weaver | Art::Perch => return self.perch(style),
-        }
-        let mut rows = canvas.lines(style);
-        let detail = |w| match ending {
-            Some(true) => style.paint(Tone::Fail, "Failed"),
-            Some(false) => style.paint(Tone::Pass, "Done  ✦"),
-            None => style.paint(Tone::Muted, &self.detail(w)),
-        };
-        if let Some(width) = self.side_width() {
-            for (i, row) in rows.iter_mut().enumerate() {
-                let text = match i {
-                    2 => self.header(style, width),
-                    4 => self.rail(style, width),
-                    6 => detail(width),
-                    _ => continue,
-                };
-                row.push_str("   ");
-                row.push_str(&text);
+        let mut lines = self.artwork(style.art, style.color).lines(style);
+        let width = if side >= 24 { side } else { self.width };
+        let status = [
+            self.header(style, width),
+            self.rail(style, width),
+            self.detail(style, width),
+        ];
+        if side >= 24 {
+            for (line, text) in lines.iter_mut().skip((rows - 5) / 2).step_by(2).zip(status) {
+                line.push_str("   ");
+                line.push_str(&text);
             }
         } else {
-            rows.push(self.header(style, pixels::WIDTH));
-            rows.push(self.rail(style, pixels::WIDTH));
-            rows.push(detail(pixels::WIDTH));
-        }
-        rows
-    }
-}
-
-impl Frame<'_> {
-    fn age(&self) -> usize {
-        self.since_added
-            .map_or(usize::MAX, |d| (d.as_millis() / TICK.as_millis()) as usize)
-    }
-
-    fn perch(&self, style: &Style) -> Vec<String> {
-        let mut sky = Canvas::new(self.width, 2);
-        let span = 2 * (self.width - 8);
-        let goal = 8 + self.scaled(span);
-        let start = 8 + self
-            .previous
-            .min(self.total)
-            .saturating_mul(span)
-            .checked_div(self.total)
-            .unwrap_or(0);
-        let age = self.age();
-        let hop = age < 4 && start.abs_diff(goal) >= 2;
-        let x = if hop {
-            (start * (4 - age) + goal * age) / 4
-        } else {
-            goal
-        };
-        let tick = self.step() % 39;
-        let poses = match self.ending {
-            Some((true, _)) => &TINY.alarm,
-            Some((false, 0)) => &TINY.hop_up,
-            Some(_) => &TINY.proud,
-            None if hop && age < 2 => &TINY.hop_up,
-            None if hop => &TINY.hop_down,
-            None if age < 6 => &TINY.dip,
-            None => match tick {
-                5 | 6 => &TINY.blink,
-                19 | 20 => &TINY.hop_up,
-                21 | 22 => &TINY.hop_down,
-                30..=32 => &TINY.dip,
-                _ => &TINY.stand,
-            },
-        };
-        if let Some(bird) = poses.get(x % 2) {
-            sky.sprite(bird, x, 8);
-        }
-        if hop || self.ending.is_some() {
-            let (glyph, role) = match self.ending {
-                Some((true, _)) => ('?', Role::Fail),
-                Some(_) => ('✦', Role::Glow),
-                _ => ('·', Role::Near),
-            };
-            sky.put((x / 2).saturating_sub(6), 0, glyph, role, Role::Clear);
-        }
-        let mut rows = sky.lines(style);
-        rows.push(self.rail(style, self.width));
-        let header = self.header(style, self.width.min(24));
-        let detail = self.detail(self.width.saturating_sub(26));
-        rows.push(if self.width >= 40 {
-            format!("{header}  {detail}")
-        } else {
-            header
-        });
-        rows
-    }
-
-    fn weaver(&self, style: &Style) -> Vec<String> {
-        let cols = usize::from(art::SCENE_COLS);
-        let rows = usize::from(art::SCENE_ROWS);
-        let mut canvas = Canvas::new(cols, rows);
-        canvas.sprite(&art::SCENE, 0, 0);
-        let stage = self.scaled(usize::from(art::NEST_STAGES));
-        let age = self.age();
-        for step in &art::NEST_STEPS {
-            let layer = usize::from(step.stage);
-            if layer <= stage {
-                let glow = age < 5 && stage - layer <= 1;
-                let fg = if glow { Role::Glow } else { step.fg };
-                canvas.put(step.col.into(), step.row.into(), step.glyph, fg, step.bg);
-            }
-        }
-        self.bird(&mut canvas, stage);
-        let mut lines = canvas.lines(style);
-        let width = self.width - cols - 3;
-        for (index, line) in lines.iter_mut().enumerate() {
-            let detail = match index {
-                3 => self.header(style, width),
-                5 => self.rail(style, width),
-                7 if self.ending.is_none() => style.paint(Tone::Muted, &self.detail(width)),
-                7 => match self.ending {
-                    Some((true, _)) => style.paint(Tone::Fail, "Failed"),
-                    _ => style.paint(Tone::Pass, "Done  ✦"),
-                },
-                _ => continue,
-            };
-            line.push_str("   ");
-            line.push_str(&detail);
+            lines.extend(status);
         }
         lines
     }
 
-    fn bird(&self, canvas: &mut Canvas, stage: usize) {
-        let tick = self.step();
-        let age = self.age();
-        let home = (usize::from(PERCH.x), usize::from(PERCH.y));
-        let station = |s: usize| {
-            art::STATIONS
-                .iter()
-                .find(|p| (usize::from(p.first_stage)..usize::from(p.end_stage)).contains(&s))
-        };
-        let active = station(stage);
-        let target = active.map_or(home, |p| (p.x.into(), p.y.into()));
-        if let Some((failed, index)) = self.ending {
-            if failed {
-                let Some(place) = active.or_else(|| art::STATIONS.last()) else {
-                    return;
-                };
-                canvas.sprite(&place.alarm, place.x.into(), place.y.into());
-                let (x, y) = art::NEST_FRONT
-                    .get(stage)
-                    .copied()
-                    .filter(|p| *p != (0, 0))
-                    .unwrap_or((48, 20));
-                if let Some(strand) = art::LOOSE.get(index) {
-                    canvas.sprite(strand, x.into(), y.into());
-                }
-                let col = if place.faces_right {
-                    place.x / 2 + 5
-                } else {
-                    (place.x / 2).saturating_sub(5)
-                };
-                canvas.put(
-                    col.into(),
-                    usize::from(place.y / 4).saturating_sub(4),
-                    '?',
-                    Role::Fail,
-                    Role::Clear,
-                );
-            } else {
-                let bird = if index == 1 {
-                    &PERCH.proud_blink
-                } else {
-                    &PERCH.proud
-                };
-                canvas.sprite(bird, home.0, home.1);
-                hatchling(canvas, index);
-                canvas.put(14, 1, '✦', Role::Glow, Role::Clear);
-                canvas.put(
-                    16,
-                    2,
-                    if index == 1 { '✧' } else { '·' },
-                    Role::Glint,
-                    Role::Clear,
-                );
-            }
-            return;
+    pub(super) fn artwork(&self, art: Art, color: bool) -> Canvas {
+        let mut p = pixels::Pixels::new();
+        let tick = i32::try_from(self.step()).unwrap_or(i32::MAX);
+        match art {
+            Art::Cat => kitten::draw(&mut p, tick, self),
+            Art::Cabin => scenery::cabin(&mut p, tick, self),
+            Art::Train => train::draw(&mut p, tick, self),
+            Art::Weaver => return self.weaver(),
+            Art::Perch => return self.perch(),
         }
-        let cycle = tick % 58;
-        let previous_stage = self
-            .previous
-            .saturating_mul(art::NEST_STAGES.into())
-            .checked_div(self.total)
-            .unwrap_or(0);
-        let origin = station(previous_stage).map_or(home, |p| (p.x.into(), p.y.into()));
-        if age < 6 && origin != target {
-            fly(canvas, origin, target, age, active.is_some());
-        } else if stage == 0 && cycle < 10 {
-            at_home(canvas, home, tick);
-        } else if stage == 0 && cycle < 16 {
-            fly(canvas, home, target, cycle - 10, true);
-        } else if let Some(place) = active {
-            match cycle {
-                41..=46 if age > 10 => fly(canvas, target, home, cycle - 41, false),
-                47..=51 if age > 10 => at_home(canvas, home, tick),
-                52..=57 if age > 10 => fly(canvas, home, target, cycle - 52, true),
-                _ => {
-                    let phase = if age < 5 { age } else { tick % 14 };
-                    let pose = match phase {
-                        1 | 4 => place.dip.first(),
-                        2 | 3 => place.dip.last(),
-                        _ => None,
-                    }
-                    .unwrap_or(&place.rest);
-                    canvas.sprite(pose, target.0, target.1);
-                }
-            }
-        } else {
-            at_home(canvas, home, tick);
-        }
+        p.canvas(color)
     }
 }
 
-fn hatchling(canvas: &mut Canvas, index: usize) {
-    let row = if index == 0 { 10 } else { 9 };
-    let tuft = if index == 1 {
-        "▗▄▟▄▖"
-    } else {
-        "▗▄▆▄▖"
-    };
-    for (x, glyph) in tuft.chars().enumerate() {
-        canvas.put(22 + x, row - 1, glyph, Role::Crown, Role::Hollow);
-    }
-    let eye = if index == 0 { '˘' } else { '•' };
-    for x in [23, 25] {
-        canvas.put(x, row, eye, Role::Mask, Role::Belly);
-    }
-    canvas.put(22, row, '▐', Role::Body, Role::Hollow);
-    canvas.put(26, row, '▌', Role::Body, Role::Hollow);
-    canvas.put(
-        24,
-        row,
-        if index == 1 { '▼' } else { '▾' },
-        Role::Wing,
-        Role::Belly,
-    );
-    if index > 0 {
-        for (x, glyph) in "▝▀▀▀▘".chars().enumerate() {
-            canvas.put(22 + x, row + 1, glyph, Role::Body, Role::Hollow);
+impl Art {
+    pub(super) fn size(self) -> (usize, usize) {
+        match self {
+            Self::Weaver => (art::SCENE_COLS.into(), art::SCENE_ROWS.into()),
+            Self::Perch => (8, 2),
+            _ => (pixels::WIDTH, pixels::ROWS),
         }
-    }
-}
-
-fn at_home(canvas: &mut Canvas, home: (usize, usize), tick: usize) {
-    let bird = match tick % 12 {
-        3..=5 => &PERCH.bob,
-        8 => &PERCH.blink,
-        _ => &PERCH.rest,
-    };
-    canvas.sprite(bird, home.0, home.1);
-    if matches!(tick % 12, 6 | 7) {
-        canvas.put(14, 1, '♪', Role::Glow, Role::Clear);
-    }
-}
-
-fn fly(canvas: &mut Canvas, from: (usize, usize), to: (usize, usize), tick: usize, carry: bool) {
-    let t = tick + 1;
-    let blend = t * t * (21 - 2 * t);
-    let lerp = |a: usize, b: usize| (a * (343 - blend) + b * blend + 171) / 343;
-    let x = lerp(from.0, to.0);
-    let y = lerp(from.1, to.1).saturating_sub(t * (7 - t));
-    let wings = if to.0 >= from.0 {
-        &art::FLY_RIGHT_CARRY
-    } else if carry {
-        &art::FLY_LEFT_CARRY
-    } else {
-        &art::FLY_LEFT
-    };
-    let wing = 3 - usize::abs_diff(tick, 3);
-    if let Some(sprite) = wings.get((y / 2) % 2).and_then(|poses| poses.get(wing)) {
-        canvas.sprite(sprite, x, y);
     }
 }
 
@@ -579,7 +322,7 @@ mod tests {
             height,
             done,
             previous: done.saturating_sub(1),
-            ending: None,
+            state: State::Running,
             total: 12,
             running: 2,
             label: "compile\x1b[2J\r\n\t混合 and a very long command",
@@ -591,6 +334,11 @@ mod tests {
     #[test]
     fn frames_fit_the_terminal_and_cannot_print_control_bytes_from_labels() {
         for (width, height) in [
+            (18, 1),
+            (18, 4),
+            (18, 6),
+            (38, 16),
+            (65, 13),
             (24, 4),
             (46, 6),
             (51, 13),
@@ -610,6 +358,9 @@ mod tests {
                 (Art::Weaver, false),
                 (Art::Perch, false),
                 (Art::Weaver, true),
+                (Art::Cat, true),
+                (Art::Cabin, true),
+                (Art::Train, true),
             ] {
                 let style = Style {
                     color: false,
@@ -623,6 +374,7 @@ mod tests {
                     let rows = scene.render(&style);
                     assert!(!rows.is_empty() && rows.len() <= height);
                     for row in &rows {
+                        assert!(!ascii || row.is_ascii());
                         assert!(!row.chars().any(char::is_control), "{row:?}");
                         let columns = row
                             .chars()
@@ -633,7 +385,7 @@ mod tests {
                 }
             }
         }
-        assert_eq!(fit("RUN  混合", 8), "RUN  混");
+        assert_eq!(fit("RUN  混合", 8, false), "RUN  混");
     }
 
     #[test]
@@ -644,7 +396,7 @@ mod tests {
         for name in ["cat", "cabin", "train"] {
             host.env_set(b"WEFTI_PROGRESS", Some(name.as_bytes()));
             let style = Style::new(&host);
-            for (width, height, lines) in [(79, 10, 10), (78, 12, 4), (52, 13, 13), (51, 13, 4)] {
+            for (width, height, lines) in [(79, 10, 10), (78, 12, 6), (52, 13, 13), (51, 13, 6)] {
                 let rows = frame(width, height, 4, 3).render(&style);
                 assert_eq!(rows.len(), lines);
                 assert!(rows.iter().all(|row| !row.contains('\x1b')));
@@ -686,12 +438,12 @@ mod tests {
             assert_ne!(rows, f.render(&style));
             assert_eq!(rail, f.rail(&style, 24));
             pictures.push(rows);
-            f.ending = Some((true, 2));
+            f.state = State::Failed;
             let error = f.render(&style).join("");
-            assert!(error.contains("Failed") && error.contains("246;136;117"));
-            f.ending = Some((false, 2));
+            assert!(error.contains("Build failed") && error.contains("246;136;117"));
+            f.state = State::Done;
             let success = f.render(&style).join("");
-            assert!(success.contains("Done") && !success.contains("246;136;117"));
+            assert!(success.contains("Build done") && !success.contains("246;136;117"));
         }
     }
 
@@ -707,9 +459,9 @@ mod tests {
         let mut scene = frame(80, 22, 12, 50);
         let render = |scene: &Frame<'_>| scene.render(&style).join("\n");
         assert!(!render(&scene).contains('▾'));
-        scene.ending = Some((true, 2));
+        scene.state = State::Failed;
         assert!(!render(&scene).contains('▾'));
-        scene.ending = Some((false, 2));
+        scene.state = State::Done;
         assert!(render(&scene).contains("•▾•"));
     }
 
@@ -731,5 +483,133 @@ mod tests {
             assert_eq!(one.scaled(100), 25);
             assert_eq!(frame(w, h, 12, 12).scaled(100), 100);
         }
+    }
+
+    #[test]
+    fn pictures_change_with_work_even_when_the_clock_stops() {
+        for art in [Art::Cat, Art::Train, Art::Cabin, Art::Weaver, Art::Perch] {
+            let style = Style {
+                art,
+                color: false,
+                basic: false,
+                light: false,
+                ascii: false,
+            };
+            let mut full = std::collections::HashSet::new();
+            let mut small = std::collections::HashSet::new();
+            for done in [0, 3, 6, 9, 12] {
+                let f = frame(80, 24, done, 9);
+                assert!(full.insert(f.artwork(art, false).lines(&style)));
+                let compact = frame(32, 4, done, 9).render(&style);
+                assert!(small.insert(compact[1].clone()), "{compact:?}");
+            }
+        }
+    }
+
+    #[test]
+    fn all_layouts_name_the_state_and_preserve_the_count() {
+        for art in [Art::Cat, Art::Train, Art::Cabin, Art::Weaver, Art::Perch] {
+            for ascii in [true, false] {
+                let style = Style {
+                    art,
+                    color: false,
+                    basic: false,
+                    light: false,
+                    ascii,
+                };
+                for (width, height) in [(18, 1), (24, 4), (52, 16), (80, 24)] {
+                    for state in [State::Running, State::Done, State::Failed] {
+                        let done = if state == State::Done { 12 } else { 5 };
+                        let mut f = frame(width, height, done, 3);
+                        f.state = state;
+                        let lines = f.render(&style);
+                        assert!(lines.len() <= height);
+                        assert!(lines.iter().all(|line| line.chars().count() <= width));
+                        let text = lines.join("\n");
+                        assert!(text.contains(state.label()), "{text}");
+                        assert!(text.contains(&format!("{done}/12")), "{text}");
+                        assert!(!text.contains('\x1b'));
+                        assert!(!ascii || text.is_ascii());
+                        if state == State::Failed {
+                            assert!(!text.contains("100%"));
+                        }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn scaling_is_exact_for_small_and_large_plans() {
+        let mut f = frame(80, 24, 1, 0);
+        assert_eq!(f.scaled(12), 1);
+        f.total = 0;
+        assert_eq!(f.scaled(48), 0);
+        f.total = usize::MAX;
+        f.done = usize::MAX - 1;
+        assert_eq!(f.scaled(100), 99);
+        f.done = usize::MAX;
+        assert_eq!(f.scaled(100), 100);
+        f.total = 42;
+        assert_eq!(f.scaled(100), 100);
+    }
+
+    #[test]
+    fn the_yarn_ball_rolls_away_and_shrinks_only_when_work_finishes() {
+        let ball = |done, tick| {
+            let f = frame(80, 24, done, tick);
+            let picture = f.artwork(Art::Cat, true);
+            let mut right = 0;
+            let mut top = pixels::ROWS;
+            for (i, cell) in picture.cells.iter().enumerate() {
+                let (x, y) = (i % pixels::WIDTH, i / pixels::WIDTH);
+                if x >= 35 && y >= 4 && cell.glyph != ' ' {
+                    right = right.max(x);
+                    top = top.min(y);
+                }
+            }
+            (right, top)
+        };
+        let start = ball(0, 7);
+        let halfway = ball(6, 7);
+        let end = ball(12, 7);
+        assert!(start.0 < halfway.0 && halfway.0 < end.0);
+        assert!(start.1 < halfway.1 && halfway.1 < end.1);
+        for tick in 6..=11 {
+            assert_eq!(ball(6, tick), halfway);
+        }
+    }
+
+    #[test]
+    fn both_palettes_reset_each_row_and_respect_the_locale() {
+        let host = wefti_host::PureHost::default();
+        host.env_set(b"COLORTERM", Some(b"truecolor"));
+        host.env_set(b"COLORFGBG", Some(b"0;15"));
+        host.env_set(b"LANG", Some(b"en_US.UTF-8"));
+        for name in ["cat", "train", "cabin", "weaver", "perch"] {
+            host.env_set(b"WEFTI_PROGRESS", Some(name.as_bytes()));
+            for (theme, color) in [
+                ("auto", "19;23;29"),
+                ("dark", "243;239;232"),
+                ("light", "19;23;29"),
+            ] {
+                host.env_set(b"WEFTI_THEME", Some(theme.as_bytes()));
+                let lines = frame(100, 24, 6, 2).render(&Style::new(&host));
+                assert!(
+                    lines
+                        .iter()
+                        .any(|s| s.contains(&format!("38;2;{color}mBuild running")))
+                );
+                for line in lines {
+                    if line.contains('\x1b') {
+                        assert!(line.ends_with("\x1b[0m"));
+                    }
+                }
+            }
+        }
+        host.env_set(b"LC_CTYPE", Some(b"POSIX"));
+        assert!(Style::new(&host).ascii);
+        host.env_set(b"LC_ALL", Some(b"C.UTF-8"));
+        assert!(!Style::new(&host).ascii);
     }
 }

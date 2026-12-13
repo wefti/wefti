@@ -56,8 +56,8 @@ Set `WEFTI_PROGRESS` for `wefti build` or `wefti test`.
 
 | Value | Scene |
 | --- | --- |
-| `cat` (default) | A kitten plays with a ball of yarn. |
-| `cabin` | Cabin windows light up as work finishes. |
+| `cat` (default) | A kitten unwinds a ball of yarn as work finishes. |
+| `cabin` | Lights come on in the cabin and along the path. |
 | `train` | A train lays track as work finishes. A red signal shows a failure. |
 
 On macOS or Linux, run `WEFTI_PROGRESS=train wefti build build-wefti`. In PowerShell, run `$env:WEFTI_PROGRESS = 'train'` before the build command.

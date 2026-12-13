@@ -510,11 +510,7 @@
           <div class="stage-demo" data-reveal>
             <div>
               <h2 class="band-title" id="terminal-title">Build scenes</h2>
-              <div class="dial" id="scene-dial" role="group" aria-label="Terminal scene">
-                <button type="button" aria-pressed="true" data-scene="cat">kitten</button>
-                <button type="button" aria-pressed="false" data-scene="cabin">cabin</button>
-                <button type="button" aria-pressed="false" data-scene="train">train</button>
-              </div>
+              <div class="dial" id="scene-dial" role="group" aria-label="Terminal scene"></div>
               <a class="docs-link" href="https://github.com/wefti/wefti/blob/v0.4.1/docs/TOOLING.md">CLI guide <span aria-hidden="true">↗</span></a>
             </div>
             <div class="scene-player">
@@ -526,13 +522,13 @@
                   <span class="visually-hidden" data-copy-label aria-live="polite">Copy</span>
                 </button>
               </div>
-              <canvas width="1040" height="360" role="img" aria-label="A kitten plays with yarn."></canvas>
+              <canvas width="1040" height="360" role="img" aria-label="Build progress"></canvas>
               <div class="scene-foot">
                 <button type="button" class="icon-btn" id="play-scene" aria-label="Play animation">
                   <svg class="i" aria-hidden="true" viewBox="0 0 20 20"><path d="M6 4l10 6-10 6z"/></svg>
                 </button>
-                <input id="scrub" type="range" min="0" max="72" value="36" aria-label="Preview progress">
-                <span id="scene-count">6/12</span>
+                <input id="scrub" type="range" min="0" aria-label="Preview progress">
+                <span id="scene-count"></span>
                 <button type="button" id="scene-error" aria-pressed="false">Failure</button>
               </div>
             </div>

@@ -50,7 +50,7 @@ For Ninja and Ninja Multi-Config, native `wefti --build` uses the built-in execu
 
 ### Terminal progress
 
-Wefti v0.4.1 can display a terminal scene during `wefti build` and `wefti test`. The default scene shows a kitten with a ball of yarn. The progress bar counts completed commands or tests. The build total can change when Ninja calculates a new plan.
+The scenes for `wefti build` and `wefti test` show how many commands or tests have finished. The build total can change when Ninja calculates a new plan. The kitten unwinds yarn as work finishes. The cabin lights up, the train lays track, and the weaver bird builds a nest.
 
 ```sh
 WEFTI_PROGRESS=cabin wefti build build
@@ -60,7 +60,9 @@ wefti build build --no-motion
 
 Set `WEFTI_PROGRESS` to `cat`, `cabin`, `train`, `weaver`, or `perch` to select a scene. Use `ascii` for an ASCII scene, or `off` for plain output. Use `--no-motion` for one run or set `WEFTI_NO_MOTION=1` for all runs. Set `NO_COLOR=1` to keep the scene and remove its colors. Set `WEFTI_THEME` to `light` or `dark` to select the palette.
 
-The scene uses standard error and starts after 150 ms. It can update while one job runs. It pauses for an interactive build command. Small terminals show a compact scene. A build dry run, standard error without a terminal, a set `CI` variable, or `TERM=dumb` disables the scene. These options apply to `wefti build` and `wefti test`. The `cmake --build` and `ctest` commands use CMake 4.5.1 output.
+The scene uses standard error and starts after 150 ms. It can update while one job runs. It pauses for an interactive build command. Small terminals show a compact scene. If only one row fits, Wefti shows the status and count. After the last job, Wefti clears the scene immediately and leaves one result line. A failed job counts as a finished job.
+
+A build dry run, standard error without a terminal, a set `CI` variable, or `TERM=dumb` disables the scene. These options apply to `wefti build` and `wefti test`. The `cmake --build` and `ctest` commands use CMake 4.5.1 output.
 
 ## Create a project with `wefti new` or `wefti init`
 

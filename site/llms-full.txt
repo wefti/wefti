@@ -8,7 +8,7 @@ The canonical website is https://wefti.dev/ and the GitHub repository is https:/
 
 The [release](https://github.com/wefti/wefti/releases/tag/v0.4.1) corrects generator selection after cache edits, CTest output handling, and package staging. The [playground](https://wefti.dev/playground.html) runs the v0.4.1 WebAssembly module.
 
-The native commands `wefti build` and `wefti test` can show a kitten, a cabin, or a steam train. Set `WEFTI_PROGRESS` to `cat`, `cabin`, or `train`. Use `--no-motion` to disable animation for one run. [Preview the scenes](https://wefti.dev/#terminal).
+The native commands `wefti build` and `wefti test` can show a kitten, a cabin, a steam train, or a weaver bird. Set `WEFTI_PROGRESS` to `cat`, `cabin`, `train`, or `weaver`. Use `perch` for a small bird or `ascii` for ASCII art. Use `--no-motion` to disable animation for one run. [Preview the scenes](https://wefti.dev/#terminal).
 
 ## Verified v0.4.0 benchmark and parity summary
 
