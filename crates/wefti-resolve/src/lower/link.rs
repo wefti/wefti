@@ -1362,7 +1362,9 @@ pub(super) fn link(
                 ipo,
                 msvc,
                 model.generator.is_some_and(GeneratorKind::is_ninja),
-                darwin,
+                // The CMake 4.5.1 Ninja generator touches an archive after
+                // `ranlib` when CMake runs on macOS, for each target system.
+                super::shell::darwin_host(model, target.dir),
             ),
             template,
             expand,
@@ -2944,13 +2946,16 @@ mod tests {
     -> Result<(), Box<dyn std::error::Error>> {
         use wefti_host::PureHost;
 
-        let make_model = |direct_rule: bool| -> Result<ProjectModel, Box<dyn std::error::Error>> {
+        let make_model = |direct_rule: bool,
+                          (host, system): (&str, &str)|
+         -> Result<ProjectModel, Box<dyn std::error::Error>> {
             let mut model = ProjectModel::default();
             model.generator = Some(GeneratorKind::Ninja);
             model.set_root_dirs("/src".into(), "/build".into());
             let root = model.dir_mut(DirId::ROOT);
             root.vars
-                .insert("CMAKE_SYSTEM_NAME".into(), "Darwin".into());
+                .insert("CMAKE_HOST_SYSTEM_NAME".into(), host.into());
+            root.vars.insert("CMAKE_SYSTEM_NAME".into(), system.into());
             root.vars
                 .insert("CMAKE_COMMAND".into(), "/usr/bin/cmake".into());
             root.vars.insert("CMAKE_AR".into(), "/usr/bin/ar".into());
@@ -2993,7 +2998,7 @@ mod tests {
             b"int f(void) { return 0; }\n",
         )?;
 
-        let direct_model = make_model(true)?;
+        let direct_model = make_model(true, ("Darwin", "Darwin"))?;
         let direct_result = crate::resolve(&direct_model, &host, &[ConfigId::default()])?;
         let direct_graph = direct_result.graphs.first().ok_or("missing direct graph")?;
         let direct_invocations = direct_graph
@@ -3016,28 +3021,42 @@ mod tests {
                 .any(|inv| inv.argv().iter().any(|arg| arg == "touch"))
         );
 
-        let fallback_model = make_model(false)?;
-        let fallback_result = crate::resolve(&fallback_model, &host, &[ConfigId::default()])?;
-        let fallback_graph = fallback_result
-            .graphs
-            .first()
-            .ok_or("missing fallback graph")?;
-        let fallback_invocations = fallback_graph
-            .steps
-            .iter()
-            .find_map(|step| match step {
-                BuildStep::Link { invocations, .. } => Some(invocations),
-                _ => None,
-            })
-            .ok_or("missing fallback link step")?;
-        assert_eq!(fallback_invocations.len(), 4);
-        assert!(fallback_invocations[0].argv().iter().any(|arg| arg == "rm"));
-        assert!(
-            fallback_invocations[3]
-                .argv()
+        // The macOS host decides the touch after `ranlib`, not the target system.
+        for (systems, touch) in [
+            (("Darwin", "Darwin"), true),
+            (("Darwin", "Linux"), true),
+            (("Darwin", "Generic"), true),
+            (("Linux", "Darwin"), false),
+            (("Linux", "Linux"), false),
+        ] {
+            let fallback_model = make_model(false, systems)?;
+            let fallback_result = crate::resolve(&fallback_model, &host, &[ConfigId::default()])?;
+            let fallback_graph = fallback_result
+                .graphs
+                .first()
+                .ok_or("missing fallback graph")?;
+            let fallback_invocations = fallback_graph
+                .steps
                 .iter()
-                .any(|arg| arg == "touch")
-        );
+                .find_map(|step| match step {
+                    BuildStep::Link { invocations, .. } => Some(invocations),
+                    _ => None,
+                })
+                .ok_or("missing fallback link step")?;
+            assert_eq!(
+                fallback_invocations.len(),
+                3 + usize::from(touch),
+                "{systems:?}"
+            );
+            assert!(fallback_invocations[0].argv().iter().any(|arg| arg == "rm"));
+            assert_eq!(
+                fallback_invocations
+                    .last()
+                    .is_some_and(|inv| inv.argv().iter().any(|arg| arg == "touch")),
+                touch,
+                "{systems:?}"
+            );
+        }
         Ok(())
     }
 }

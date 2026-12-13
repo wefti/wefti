@@ -320,7 +320,7 @@ pub(super) fn archive_commands(
     objects: &[BString],
     cmake: BString,
     policy: &Flags<'_>,
-    (ipo, msvc, ninja, darwin): (bool, bool, bool, bool),
+    (ipo, msvc, ninja, darwin_host): (bool, bool, bool, bool),
     template: Option<&BString>,
     expand: impl Fn(&[u8], &[BString]) -> Vec<Invocation>,
 ) -> ArchiveCommands {
@@ -383,7 +383,9 @@ pub(super) fn archive_commands(
         let finish = archive(b"ARCHIVE_FINISH")
             .map_or(b"<CMAKE_RANLIB> <TARGET>".as_slice(), |v| v.as_slice());
         commands.extend(archive_invocations(expand, create, append, finish, objects));
-        if ninja && darwin {
+        // The `ranlib` of macOS can give the archive an older time than its
+        // inputs, so touch the archive after it.
+        if ninja && darwin_host {
             commands.push(direct(
                 vec![cmake, "-E".into(), "touch".into(), output.clone()],
                 None,

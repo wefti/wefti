@@ -963,8 +963,7 @@ pub fn unnamed_runtime_dependency_groups(
     }
     let dll_platform = definition(model, rule.dir, b"CMAKE_IMPORT_LIBRARY_SUFFIX")
         .is_some_and(|value| !value.is_empty());
-    let host_darwin = definition(model, rule.dir, b"CMAKE_HOST_SYSTEM_NAME")
-        .map_or(cfg!(target_os = "macos"), |value| value == b"Darwin");
+    let host_darwin = super::shell::darwin_host(model, rule.dir);
     let primary: &[u8] = if dll_platform { b"RUNTIME" } else { b"LIBRARY" };
     let mut out = Vec::with_capacity(2);
     if let Some(options) = install_target_group_options(model, index, primary) {

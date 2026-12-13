@@ -165,6 +165,14 @@ pub(crate) fn windows_host(model: &ProjectModel, dir: DirId) -> bool {
     )
 }
 
+/// `true` if CMake runs on macOS (`CMAKE_HOST_SYSTEM_NAME` is `Darwin`).
+///
+/// Without the variable, the host that runs Wefti decides.
+pub(crate) fn darwin_host(model: &ProjectModel, dir: DirId) -> bool {
+    definition(model, dir, b"CMAKE_HOST_SYSTEM_NAME")
+        .map_or(cfg!(target_os = "macos"), |value| value == b"Darwin")
+}
+
 /// Read arguments that use Microsoft command-line quoting.
 #[must_use]
 pub fn windows_arguments(line: &[u8]) -> Vec<BString> {
