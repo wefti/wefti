@@ -10,8 +10,8 @@ set -euo pipefail
 ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 PYTHON="${PYTHON:-python3}"
 
-ALL_LANES="binary-size bench-eval bench-configure bench-giants probe-cache mutation determinism wasm diff-fuzz blackbox cli-ux path-swap ecosystem runcmake assemble"
-ORACLE_LANES="bench-eval bench-configure bench-giants probe-cache determinism diff-fuzz blackbox cli-ux path-swap ecosystem runcmake"
+ALL_LANES="binary-size bench-eval bench-configure bench-giants bench-alternatives bench-ninja probe-cache mutation determinism wasm diff-fuzz fuzz blackbox cli-ux path-swap ecosystem runcmake assemble"
+ORACLE_LANES="bench-eval bench-configure bench-giants bench-alternatives bench-ninja probe-cache determinism diff-fuzz blackbox cli-ux path-swap ecosystem runcmake"
 
 usage() {
   cat <<EOF
@@ -26,7 +26,9 @@ Options:
   --receipts-dir <dir>   receipt output directory (default: /tmp/wefti-scorecard-receipts)
   --commit <sha>         release commit to record (default: git rev-parse HEAD)
   --lane <name>          lane to run; repeat for more lanes, or use "all" (default: all)
-  --runs <n>             benchmark runs (default: 5 for synthetic, 3 for giants)
+  --runs <n>             benchmark runs (default: 5 for synthetic and peers, 3 for giants, 10 for Ninja)
+  --fuzz-bin <path>      wefti-fuzz binary of the release commit (default: build it with cargo)
+  --fuzz-iterations <n>  inputs for each fuzz target (default: 1000000)
   --dry-run              print each command and receipt path; run nothing
   -h, --help             show this help
 
@@ -35,11 +37,14 @@ Lanes and receipts:
   bench-eval        bench-eval.json (paired with bench-configure.json)
   bench-configure   bench-configure.json
   bench-giants      bench-giants.json
+  bench-alternatives peer-benchmarks.json (optional, Wefti and other build tools)
+  bench-ninja       bench-ninja.json (optional, wefti build -n and ninja -n)
   probe-cache       probe-cache.json
   mutation          mutation-replay.json
   determinism       determinism.json
   wasm              wasi.json
   diff-fuzz         differential-fuzz.json
+  fuzz              fuzz/<target>.json, one receipt for each wefti-fuzz target
   blackbox          independent-scenarios.json
   cli-ux            cli-ux.json
   path-swap         path-swap.json
@@ -48,10 +53,12 @@ Lanes and receipts:
   assemble          assemble_release_receipts.py --status (no receipt)
 
 Other required lanes come from CI or from other hosts: the other two RunCMake
-hosts, large-projects, vcpkg, unseen-holdout, fuzz, and ci-jobs.
+hosts, large-projects, vcpkg, unseen-holdout, and ci-jobs.
 Strict assembly also needs dist.sh tarball fields in the dist lane.
 
-The wasm lane builds the WebAssembly example with cargo.
+The wasm lane builds the WebAssembly example with cargo. Without --fuzz-bin,
+the fuzz lane builds wefti-fuzz with cargo, and the checkout HEAD must be the
+release commit.
 Logs and Markdown reports go to <receipts-dir>/raw/.
 
 Environment:
@@ -82,11 +89,13 @@ RECEIPTS_DIR="/tmp/wefti-scorecard-receipts"
 COMMIT=""
 LANES=""
 RUNS=""
+FUZZ_BIN=""
+FUZZ_ITERATIONS=1000000
 DRY_RUN=0
 
 while [ $# -gt 0 ]; do
   case "$1" in
-    --wefti|--lsp|--receipts-dir|--commit|--lane|--runs)
+    --wefti|--lsp|--receipts-dir|--commit|--lane|--runs|--fuzz-bin|--fuzz-iterations)
       [ $# -ge 2 ] || die "$1 needs a value."
       case "$1" in
         --wefti) WEFTI="$2" ;;
@@ -95,6 +104,8 @@ while [ $# -gt 0 ]; do
         --commit) COMMIT="$2" ;;
         --lane) LANES="$LANES $2" ;;
         --runs) RUNS="$2" ;;
+        --fuzz-bin) FUZZ_BIN="$2" ;;
+        --fuzz-iterations) FUZZ_ITERATIONS="$2" ;;
       esac
       shift 2
       ;;
@@ -119,15 +130,19 @@ if [ -n "$RUNS" ]; then
   case "$RUNS" in ''|*[!0-9]*|0) die "--runs must be a positive integer." ;; esac
   SYNTHETIC_RUNS="$RUNS"
   GIANTS_RUNS="$RUNS"
+  NINJA_RUNS="$RUNS"
 else
   SYNTHETIC_RUNS=5
   GIANTS_RUNS=3
+  NINJA_RUNS=10
 fi
+case "$FUZZ_ITERATIONS" in ''|*[!0-9]*|0) die "--fuzz-iterations must be a positive integer." ;; esac
 
 WEFTI="$(absolute_path "$WEFTI")"
 LSP="$(absolute_path "${LSP:-$(dirname "$WEFTI")/wefti-lsp}")"
 RECEIPTS_DIR="$(absolute_path "$RECEIPTS_DIR")"
 RAW_DIR="$RECEIPTS_DIR/raw"
+[ -n "$FUZZ_BIN" ] && FUZZ_BIN="$(absolute_path "$FUZZ_BIN")"
 BIN_DIR="$(dirname "$WEFTI")"
 STAGE_DIR="$(dirname "$BIN_DIR")"
 
@@ -345,6 +360,23 @@ lane_bench_giants() {
   finish "$status"
 }
 
+lane_bench_alternatives() {
+  local status=0
+  receipt peer-benchmarks.json
+  run "$PYTHON" tools/measure/bench_alternatives.py --wefti "$WEFTI" --cmake "$ORACLE" --runs "$SYNTHETIC_RUNS" \
+    --release-commit "$COMMIT" --binary-sha256 "$BINARY_SHA256" \
+    --out-json "$RECEIPT" --out-md "$RAW_DIR/peer-benchmarks.md" || status=$?
+  finish "$status"
+}
+
+lane_bench_ninja() {
+  local status=0
+  receipt bench-ninja.json
+  run "$PYTHON" tools/measure/bench_ninja.py --wefti "$WEFTI" --oracle "$ORACLE" --runs "$NINJA_RUNS" \
+    --json "$RECEIPT" --markdown "$RAW_DIR/bench-ninja.md" || status=$?
+  finish "$status"
+}
+
 lane_probe_cache() {
   local status=0
   receipt probe-cache.json
@@ -384,6 +416,30 @@ lane_diff_fuzz() {
   run "$PYTHON" tools/measure/oracle_prop_test.py --wefti-bin "$WEFTI" --wefti-sha "$COMMIT" \
     --binary-sha256 "$BINARY_SHA256" --out "$RECEIPT" || status=$?
   finish "$status"
+}
+
+# fuzz_receipts.py writes release_commit and binary_sha256 into each fuzz/<target>.json.
+lane_fuzz() {
+  local fuzz_bin="$FUZZ_BIN" head=""
+  RECEIPT="$RECEIPTS_DIR/fuzz"
+  printf '[%s] receipt: %s\n' "$LANE" "$RECEIPT"
+  if [ -z "$fuzz_bin" ]; then
+    fuzz_bin="$ROOT/target/fuzz/wefti-fuzz"
+    if [ "$DRY_RUN" -eq 0 ]; then
+      head="$(git -C "$ROOT" rev-parse HEAD 2>/dev/null)" || head=""
+      case "$head" in
+        "$COMMIT"*) ;;
+        *)
+          printf '[%s] HEAD %s is not the release commit %s. Pass --fuzz-bin built from it.\n' \
+            "$LANE" "${head:-unknown}" "$COMMIT" >&2
+          return 1
+          ;;
+      esac
+    fi
+    run cargo build --profile fuzz --bin wefti-fuzz || return 1
+  fi
+  run "$PYTHON" tools/measure/fuzz_receipts.py --fuzz-bin "$fuzz_bin" --out-dir "$RECEIPT" \
+    --iterations "$FUZZ_ITERATIONS" --release-commit "$COMMIT" --binary-sha256 "$BINARY_SHA256"
 }
 
 lane_blackbox() {

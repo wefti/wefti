@@ -15,6 +15,7 @@ from tempfile import TemporaryDirectory
 import unittest
 
 from tools.measure import assemble_release_receipts as assembler
+from tools.measure.test_fuzz_receipts import FAKE_FUZZ
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -29,11 +30,14 @@ LANES = {
     "bench-eval": ("tools/measure/bench_eval.py", "benchmarks_synthetic"),
     "bench-configure": ("tools/measure/bench_configure.py", "benchmarks_synthetic"),
     "bench-giants": ("tools/measure/bench_giants.py", "benchmarks_giants"),
+    "bench-alternatives": ("tools/measure/bench_alternatives.py", "peer_benchmarks"),
+    "bench-ninja": ("tools/measure/bench_ninja.py", "bench_ninja"),
     "probe-cache": ("tools/measure/probe_cache_eval.py", "probe_cache"),
     "mutation": ("tools/measure/mutation_eval.py", "mutation_replay"),
     "determinism": ("tools/measure/determinism.py", "determinism"),
     "wasm": ("tools/measure/wasm_smoke.py", "wasi"),
     "diff-fuzz": ("tools/measure/oracle_prop_test.py", "differential_fuzz"),
+    "fuzz": ("tools/measure/fuzz_receipts.py", "fuzz"),
     "blackbox": ("tools/measure/independent_verify.py", "independent_scenarios"),
     "cli-ux": ("conformance/cases/cli-ux/verify_polish.py", "cli_ux"),
     "path-swap": ("tools/measure/path_swap_eval.py", "path_swap"),
@@ -127,7 +131,8 @@ class ReproduceScorecardTest(unittest.TestCase):
         self.assertEqual(result.returncode, 0, result.stderr)
         for lane in (*LANES, "assemble"):
             self.assertIn(lane, result.stdout)
-        for flag in ("--wefti", "--lsp", "--receipts-dir", "--commit", "--lane", "--runs", "--dry-run"):
+        for flag in ("--wefti", "--lsp", "--receipts-dir", "--commit", "--lane", "--runs", "--dry-run",
+                     "--fuzz-bin", "--fuzz-iterations"):
             self.assertIn(flag, result.stdout)
 
     def test_dry_run_all_prints_every_lane_command_and_runs_nothing(self) -> None:
@@ -168,6 +173,58 @@ class ReproduceScorecardTest(unittest.TestCase):
                 seen[key] = path.name
         self.assertEqual(seen["benchmarks_synthetic"], "bench-configure.json")
         self.assertEqual(receipts["bench-eval"].name, "bench-eval.json")
+
+    def test_peer_and_fuzz_lanes_record_the_release_identity(self) -> None:
+        digest = sha256(self.binary.read_bytes()).hexdigest()
+        fuzz_bin = self.root / "wefti-fuzz"
+        result = run_script("--dry-run", "--lane", "bench-alternatives", "--lane", "fuzz", "--fuzz-bin", str(fuzz_bin),
+                            "--fuzz-iterations", "200", "--wefti", str(self.binary),
+                            "--receipts-dir", str(self.receipts), "--commit", COMMIT)
+        self.assertEqual(result.returncode, 0, result.stderr)
+        commands = [line for line in result.stdout.splitlines() if "] $ " in line]
+        peers = next(line for line in commands if "bench_alternatives.py" in line)
+        fuzz = next(line for line in commands if "fuzz_receipts.py" in line)
+        for line in (peers, fuzz):
+            self.assertIn(f"--release-commit {COMMIT}", line)
+            self.assertIn(f"--binary-sha256 {digest}", line)
+        self.assertIn("--runs 5", peers)
+        self.assertIn(f"--fuzz-bin {fuzz_bin} --out-dir {self.receipts / 'fuzz'} --iterations 200", fuzz)
+        self.assertFalse(any("cargo build" in line for line in commands), "--fuzz-bin needs no build")
+        built = run_script("--dry-run", "--lane", "fuzz", "--wefti", str(self.binary),
+                           "--receipts-dir", str(self.receipts), "--commit", COMMIT)
+        self.assertIn("cargo build --profile fuzz --bin wefti-fuzz", built.stdout)
+        self.assertIn("--fuzz-bin " + str(ROOT / "target/fuzz/wefti-fuzz"), built.stdout)
+        ninja = run_script("--dry-run", "--lane", "bench-ninja", "--wefti", str(self.binary),
+                           "--receipts-dir", str(self.receipts), "--commit", COMMIT)
+        self.assertIn("--runs 10", ninja.stdout)
+        self.assertEqual(run_script("--dry-run", "--fuzz-iterations", "0").returncode, 2)
+
+    def test_fuzz_lane_writes_receipts_that_the_assembler_accepts(self) -> None:
+        fuzz_bin = self.root / "wefti-fuzz"
+        fuzz_bin.write_text(f"#!{sys.executable}\n{FAKE_FUZZ}", encoding="utf-8")
+        fuzz_bin.chmod(0o755)
+        result = run_script("--lane", "fuzz", "--fuzz-bin", str(fuzz_bin), "--fuzz-iterations", "20",
+                            "--wefti", str(self.binary), "--receipts-dir", str(self.receipts), "--commit", COMMIT,
+                            env={**os.environ, "FAKE_FUZZ": ""})
+        self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
+        digest = sha256(self.binary.read_bytes()).hexdigest()
+        receipts = sorted((self.receipts / "fuzz").glob("*.json"))
+        self.assertEqual([path.stem for path in receipts], ["regex", "store-frame", "syntax"])
+        for path in receipts:
+            receipt = json.loads(path.read_text(encoding="utf-8"))
+            self.assertEqual((receipt["iterations"], receipt["failures"], receipt["release_commit"],
+                              receipt["binary_sha256"]), (20, [], COMMIT, digest))
+        scan = assembler.scan_receipts_dir(self.receipts, COMMIT, digest)
+        lane = next(lane for lane in scan.lanes if lane.spec.key == "fuzz")
+        self.assertEqual(lane.state, "present")
+        self.assertEqual(scan.offenders, ())
+
+    def test_fuzz_lane_does_not_build_another_commit(self) -> None:
+        result = run_script("--lane", "fuzz", "--wefti", str(self.binary), "--receipts-dir", str(self.receipts),
+                            "--commit", "f" * 40)
+        self.assertEqual(result.returncode, 1)
+        self.assertIn("is not the release commit " + "f" * 40, result.stderr)
+        self.assertNotIn("cargo build", result.stdout)
 
     def test_unknown_lane_and_bad_commit_exit_2(self) -> None:
         self.assertEqual(run_script("--dry-run", "--lane", "nope").returncode, 2)

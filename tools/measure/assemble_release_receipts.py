@@ -267,6 +267,14 @@ LANES: tuple[LaneSpec, ...] = (
         builder_flag="--peer-benchmarks",
     ),
     LaneSpec(
+        key="bench_ninja",
+        track="optional",
+        required=False,
+        canonical_name="bench-ninja.json",
+        candidates=("bench-ninja.json", "bench_ninja.json"),
+        builder_flag=None,
+    ),
+    LaneSpec(
         key="ide",
         track="optional",
         required=False,
