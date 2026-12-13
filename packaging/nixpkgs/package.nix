@@ -10,13 +10,13 @@
 
 rustPlatform.buildRustPackage (finalAttrs: {
   pname = "wefti";
-  version = "0.4.1";
+  version = "0.4.2";
 
   src = fetchFromGitHub {
     owner = "wefti";
     repo = "wefti";
     tag = "v${finalAttrs.version}";
-    hash = "sha256-fVlgTTOvon43qB6qkU0sHd7QmjOi+OZ9YPzAbAXvUSY=";
+    hash = "sha256-SsJN49Anl/ljiXJUW4Sg+q7GiC1mM7IJKcL4+G9Cbik=";
   };
 
   cargoHash = "sha256-WQBaZG202FeZ2eqerAgJuackGlxmwJm4HeAI+U/t6jg=";

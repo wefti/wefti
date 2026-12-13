@@ -4,7 +4,7 @@
 class Wefti < Formula
   desc "Faster drop-in CMake 4.5.1 replacement in Rust with ctest, cpack, and LSP"
   homepage "https://wefti.dev/"
-  version "0.4.1"
+  version "0.4.2"
   license any_of: ["MIT", "Apache-2.0"]
 
   livecheck do
@@ -14,25 +14,25 @@ class Wefti < Formula
 
   on_macos do
     on_arm do
-      url "https://github.com/wefti/wefti/releases/download/v0.4.1/wefti-0.4.1-aarch64-apple-darwin.tar.gz"
-      sha256 "88529ab75e86367b38ab5d39506f5d6ce577cc575c2b9776c21cd88c8c70ea02"
+      url "https://github.com/wefti/wefti/releases/download/v0.4.2/wefti-0.4.2-aarch64-apple-darwin.tar.gz"
+      sha256 "2cdc85d5541ebc8df83a35bd5ad8712726c724d2b4aa8357c864951849d52593"
     end
 
     on_intel do
-      url "https://github.com/wefti/wefti/releases/download/v0.4.1/wefti-0.4.1-x86_64-apple-darwin.tar.gz"
-      sha256 "730c4eaa7cd93e9622c50fc08d0d84a777e8dacefe16ad2ffd5a57269c24233e"
+      url "https://github.com/wefti/wefti/releases/download/v0.4.2/wefti-0.4.2-x86_64-apple-darwin.tar.gz"
+      sha256 "dd2c9023d2c90c57a9143531de73152258e19cb23a3ba425f648f86d9f1b0dda"
     end
   end
 
   on_linux do
     on_intel do
-      url "https://github.com/wefti/wefti/releases/download/v0.4.1/wefti-0.4.1-x86_64-unknown-linux-gnu.tar.gz"
-      sha256 "4a3f4a70de30d67044ee9920429addc6fddb71cb1d9bda4b3ef69965c6dc90e9"
+      url "https://github.com/wefti/wefti/releases/download/v0.4.2/wefti-0.4.2-x86_64-unknown-linux-gnu.tar.gz"
+      sha256 "7810c21a04f73126becef3a31177ee368facadcd108f6c947d7bd0e67b97a1b7"
     end
 
     on_arm do
-      url "https://github.com/wefti/wefti/releases/download/v0.4.1/wefti-0.4.1-aarch64-unknown-linux-gnu.tar.gz"
-      sha256 "431929ccf985a912af3fde86f10c85a8653b034ea6d442f770db9e39ca05c0ee"
+      url "https://github.com/wefti/wefti/releases/download/v0.4.2/wefti-0.4.2-aarch64-unknown-linux-gnu.tar.gz"
+      sha256 "74b5dbef4e5cea7ce08e36c9046b6ff09929f36f6f582ed70ad0e3d34b524635"
     end
   end
 
