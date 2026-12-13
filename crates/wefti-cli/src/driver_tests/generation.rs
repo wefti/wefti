@@ -266,3 +266,74 @@ fn reconfigure_preserves_removal_of_extra_generator_cache_entry() {
     assert_eq!(invoke(&host, &args), 0);
     assert!(!load_cache().contains(extra_generator));
 }
+
+/// Seed fake `C` and `OBJC` toolchains whose compiler files share `m` as the
+/// CMake 4.5.1 templates do. Each compiler test loads its compiler file again.
+fn seed_fake_c_objc(host: &PureHost) {
+    let modules = Path::new("/usr/local/share/cmake-4.5/Modules");
+    let compiler_file = |lang: &str, body: &str| {
+        format!(
+            "file(WRITE \"${{CMAKE_PLATFORM_INFO_DIR}}/CMake{lang}Compiler.cmake\" \"{body}\")\n"
+        )
+    };
+    let retest = |lang: &str| {
+        format!(
+            "set(CMAKE_{lang}_COMPILER_WORKS TRUE)\n\
+             include(\"${{CMAKE_PLATFORM_INFO_DIR}}/CMake{lang}Compiler.cmake\")\n"
+        )
+    };
+    let information = |lang: &str| {
+        format!(
+            "set(CMAKE_{lang}_INFORMATION_LOADED 1)\n\
+             set(CMAKE_{lang}_COMPILE_OBJECT \"<CMAKE_{lang}_COMPILER> <FLAGS> -c <SOURCE> -o <OBJECT>\")\n"
+        )
+    };
+    let c = compiler_file(
+        "C",
+        r"set(CMAKE_C_COMPILER /bin/cc)\nset(CMAKE_C_COMPILER_LOADED 1)\nset(CMAKE_C_COMPILER_ID_RUN 1)\nset(CMAKE_C_SOURCE_FILE_EXTENSIONS c;m)\n",
+    );
+    let objc = compiler_file(
+        "OBJC",
+        r"set(CMAKE_OBJC_COMPILER /bin/cc)\nset(CMAKE_OBJC_COMPILER_LOADED 1)\nset(CMAKE_OBJC_COMPILER_ID_RUN 1)\nset(CMAKE_OBJC_SOURCE_FILE_EXTENSIONS m)\nif(CMAKE_C_COMPILER_ID_RUN)\n  list(REMOVE_ITEM CMAKE_C_SOURCE_FILE_EXTENSIONS m)\nendif()\n",
+    );
+    for (name, contents) in [
+        ("CMakeDetermineCCompiler.cmake", c),
+        ("CMakeDetermineOBJCCompiler.cmake", objc),
+        ("CMakeCInformation.cmake", information("C")),
+        ("CMakeOBJCInformation.cmake", information("OBJC")),
+        ("CMakeTestCCompiler.cmake", retest("C")),
+        ("CMakeTestOBJCCompiler.cmake", retest("OBJC")),
+    ] {
+        host.seed_file(&modules.join(name), contents.as_bytes())
+            .unwrap();
+    }
+    host.seed_file(Path::new("/bin/cc"), b"").unwrap();
+}
+
+#[test]
+fn a_later_language_of_one_call_takes_a_shared_extension() {
+    // CMake 4.5.1 reads `CMAKE_<LANG>_SOURCE_FILE_EXTENSIONS` after the
+    // information file and before the compiler test, and a later language
+    // takes the extension. `project(P C OBJC)` thus compiles `m.m` as `OBJC`,
+    // although the C compiler test gives `m` back to `C` for a moment.
+    for languages in ["C OBJC", "OBJC C"] {
+        let host = project_host();
+        seed_fake_c_objc(&host);
+        host.seed_file(
+            Path::new("/work/CMakeLists.txt"),
+            format!(
+                "cmake_minimum_required(VERSION 4.5)\nproject(P {languages})\n\
+                 add_library(l OBJECT m.m)\n\
+                 get_source_file_property(lang m.m LANGUAGE)\n\
+                 message(STATUS \"m.m=${{lang}}\")\n"
+            )
+            .as_bytes(),
+        )
+        .unwrap();
+        host.seed_file(Path::new("/work/m.m"), b"").unwrap();
+        let code = invoke(&host, &["cmake", "-S", ".", "-B", "out", "-G", "Ninja"]);
+        let stdout = host.stream_bytes(Stream::Stdout).to_string();
+        assert_eq!(code, 0, "{}", host.stream_bytes(Stream::Stderr));
+        assert!(stdout.contains("-- m.m=OBJC\n"), "{languages}: {stdout}");
+    }
+}

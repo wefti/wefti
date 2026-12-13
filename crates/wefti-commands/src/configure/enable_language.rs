@@ -430,9 +430,8 @@ impl Bootstrap {
         }
 
         let mut fatal = false;
-        let mut claimed_extensions = Vec::new();
         for state in &mut states {
-            fatal |= self.load_information(cx, state, &mut claimed_extensions)?;
+            fatal |= self.load_information(cx, state)?;
         }
 
         let compatibility = cat(&[
@@ -977,7 +976,6 @@ impl Bootstrap {
         &self,
         cx: &mut Cx<'_>,
         state: &mut LanguageState,
-        claimed_extensions: &mut Vec<BString>,
     ) -> Result<bool, CmdError> {
         let lang = state.name.clone();
         if lang == b"NONE" {
@@ -1037,6 +1035,13 @@ impl Bootstrap {
             cx.set_var(&target_option, "--target=".into());
         }
 
+        // The extension lists count as they are after the information file and
+        // before the compiler test. The test loads `CMake<LANG>Compiler.cmake`
+        // again, and that file can give back an extension that a language of
+        // the same call took away, for example `m` to `C` after `OBJC`.
+        let source = cx.var_or_empty(&lang_var(&lang, b"_SOURCE_FILE_EXTENSIONS"));
+        let ignored = cx.var_or_empty(&lang_var(&lang, b"_IGNORE_EXTENSIONS"));
+
         let works = lang_var(&lang, b"_COMPILER_WORKS");
         if state.need_test && !self.in_try_compile {
             let test = cat(&[b"CMakeTest", &lang, b"Compiler.cmake"]);
@@ -1069,20 +1074,16 @@ impl Bootstrap {
             && !cx.fatal_occurred()
             && (!state.need_test || self.in_try_compile || cx.var_is_on(&works))
         {
-            let source = cx.var_or_empty(&lang_var(&lang, b"_SOURCE_FILE_EXTENSIONS"));
-            let ignored = cx.var_or_empty(&lang_var(&lang, b"_IGNORE_EXTENSIONS"));
             let registry = cx.project().languages_mut();
             let first_enable = !registry.enabled.iter().any(|enabled| enabled == &lang);
             registry.register_language(&lang);
             if first_enable {
-                // An extension stays with the first language of this call that lists it.
-                // A language from a later call takes the extension.
-                let source: Vec<BString> = list::split(&source, Empty::Drop)
-                    .into_iter()
-                    .filter(|extension| !claimed_extensions.contains(extension))
-                    .collect();
-                claimed_extensions.extend(source.iter().cloned());
-                registry.set_extensions(&lang, source, list::split(&ignored, Empty::Drop));
+                // A later language takes an extension that an earlier one lists.
+                registry.set_extensions(
+                    &lang,
+                    list::split(&source, Empty::Drop),
+                    list::split(&ignored, Empty::Drop),
+                );
             }
         }
         Ok(fatal)
@@ -2760,24 +2761,46 @@ mod identification_tests {
         ] {
             let compiler = format!("/bin/{}", lang.to_ascii_lowercase());
             host.seed_file(Path::new(&compiler), b"")?;
+            // As `CMakeOBJCCompiler.cmake.in`, the OBJC compiler file takes
+            // its extensions away from each language whose compiler ran.
+            let take_back = if lang == "OBJC" {
+                "foreach(lang C CXX OBJCXX)\n\
+                   if(CMAKE_${lang}_COMPILER_ID_RUN)\n\
+                     list(REMOVE_ITEM CMAKE_${lang}_SOURCE_FILE_EXTENSIONS m)\n\
+                   endif()\n\
+                 endforeach()\n"
+            } else {
+                ""
+            };
+            seed_module(
+                &format!("Fake{lang}Compiler.cmake.in"),
+                &format!(
+                    "set(CMAKE_{lang}_COMPILER {compiler})\n\
+                     set(CMAKE_{lang}_COMPILER_LOADED 1)\n\
+                     set(CMAKE_{lang}_COMPILER_ID_RUN 1)\n\
+                     set(CMAKE_{lang}_COMPILER_WORKS 1)\n\
+                     set(CMAKE_{lang}_SOURCE_FILE_EXTENSIONS {exts})\n\
+                     set(CMAKE_{lang}_IGNORE_EXTENSIONS h)\n\
+                     {take_back}"
+                ),
+            )?;
+            let compiler_file =
+                format!("\"${{CMAKE_PLATFORM_INFO_DIR}}/CMake{lang}Compiler.cmake\"");
             seed_module(
                 &format!("CMakeDetermine{lang}Compiler.cmake"),
                 &format!(
-                    "file(WRITE \"${{CMAKE_PLATFORM_INFO_DIR}}/CMake{lang}Compiler.cmake\" \
-                     \"set(CMAKE_{lang}_COMPILER {compiler})\\n\
-                      set(CMAKE_{lang}_COMPILER_LOADED 1)\\n\
-                      set(CMAKE_{lang}_COMPILER_WORKS 1)\\n\
-                      set(CMAKE_{lang}_SOURCE_FILE_EXTENSIONS {exts})\\n\
-                      set(CMAKE_{lang}_IGNORE_EXTENSIONS h)\\n\")\n"
+                    "configure_file(\"${{CMAKE_CURRENT_LIST_DIR}}/Fake{lang}Compiler.cmake.in\" \
+                     {compiler_file} COPYONLY)\n"
                 ),
             )?;
             seed_module(
                 &format!("CMake{lang}Information.cmake"),
                 &format!("set(CMAKE_{lang}_INFORMATION_LOADED 1)\n"),
             )?;
+            // As the CMake modules, the compiler test loads the compiler file again.
             seed_module(
                 &format!("CMakeTest{lang}Compiler.cmake"),
-                &format!("set(CMAKE_{lang}_COMPILER_WORKS TRUE)\n"),
+                &format!("set(CMAKE_{lang}_COMPILER_WORKS TRUE)\ninclude({compiler_file})\n"),
             )?;
         }
         for (path, content) in files {
@@ -2849,9 +2872,13 @@ mod identification_tests {
     }
 
     #[test]
-    fn an_extension_stays_with_the_first_language_of_one_call() -> TestResult {
+    fn objc_takes_m_from_c_in_one_call_and_c_takes_it_in_a_later_call() -> TestResult {
+        // CMake 4.5.1 reads the extensions of a language before its compiler
+        // test, and a later language takes a shared extension.
         for (lists, owner) in [
             (b"project(O LANGUAGES OBJC C)\n".as_slice(), "OBJC"),
+            (b"project(O LANGUAGES C OBJC)\n", "OBJC"),
+            (b"project(O LANGUAGES C)\nenable_language(OBJC)\n", "OBJC"),
             (b"project(O LANGUAGES OBJC)\nenable_language(C)\n", "C"),
         ] {
             let mut interp =
