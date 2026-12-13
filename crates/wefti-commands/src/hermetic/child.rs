@@ -7,6 +7,10 @@ use wefti_host::{Follow, HostResult, path};
 
 use super::{HermeticHost, Spawn, require_allowed, transfer};
 
+mod cli;
+
+use cli::{Arg, ConfigureArgs, Documentation, Kind};
+
 const MODE_SETTING: &str = "WEFTI_HERMETIC";
 
 const ALLOW_SETTINGS: &[&str] = &[
@@ -69,7 +73,10 @@ const REGISTRY_TOOLS: &[&[u8]] = &[
     b"write_regv",
 ];
 
-const SUBCOMMANDS: &[&[u8]] = &[
+/// The native `wefti` subcommands that the first argument selects. `lsp`
+/// starts the language server. A test in `wefti-cli` compares this list with
+/// the dispatch.
+pub const NATIVE_SUBCOMMANDS: &[&[u8]] = &[
     b"add",
     b"audit",
     b"build",
@@ -85,6 +92,7 @@ const SUBCOMMANDS: &[&[u8]] = &[
     b"graph",
     b"init",
     b"lint",
+    b"lsp",
     b"modernize",
     b"new",
     b"preset",
@@ -96,19 +104,6 @@ const SUBCOMMANDS: &[&[u8]] = &[
     b"unused",
     b"verify",
     b"watch",
-];
-
-const PLAIN_VALUE_OPTIONS: &[&[u8]] = &[
-    b"-A",
-    b"-D",
-    b"-G",
-    b"-T",
-    b"-U",
-    b"--component",
-    b"--config",
-    b"--default-directory-permissions",
-    b"--log-level",
-    b"--preset",
 ];
 
 pub(super) fn settings(
@@ -208,6 +203,10 @@ pub(super) fn check(
     Ok(())
 }
 
+/// The start of the private `wefti-shim` launcher options, for example
+/// `--wefti-internal-shim-tool=cmake` and `--wefti-internal-shim-argv0`.
+const SHIM_OPTION_PREFIX: &[u8] = b"--wefti-internal-shim-";
+
 /// The programs that the Wefti binary supplies.
 const ENTRY_POINTS: &[&str] = &["wefti", "cmake", "ctest", "cpack", "ccmake", "wefti-lsp"];
 
@@ -238,11 +237,20 @@ fn check_one<'a>(host: &HermeticHost, command: &Command<'a>) -> HostResult<Optio
         return Ok(None);
     };
     let args = command.args;
+    // A launcher option selects another tool and moves the real arguments, so
+    // this check cannot read the command line. Only `wefti-shim` uses them.
+    if args.iter().any(|arg| arg.starts_with(SHIM_OPTION_PREFIX)) {
+        unchecked(
+            host,
+            ViolationKind::UnapprovedProcess,
+            &[entry.as_bytes(), b" ", SHIM_OPTION_PREFIX].concat(),
+        )?;
+    }
     match (entry, args.first().map(|arg| arg.as_slice())) {
         ("wefti" | "cmake", Some(b"-E")) => {
             check_tool(host, command, args.get(1..).unwrap_or_default())
         }
-        ("wefti", Some(name)) if SUBCOMMANDS.contains(&name) => {
+        ("wefti", Some(name)) if NATIVE_SUBCOMMANDS.contains(&name) => {
             check_subcommand(
                 host,
                 command,
@@ -297,7 +305,9 @@ fn check_subcommand(
 ///
 /// Only a configure gets the hermetic checks in the child. A script, build,
 /// install, workflow, or other mode runs without them, so strict mode denies
-/// it as an unchecked operation.
+/// it as an unchecked operation. The check reads the arguments in the order
+/// and with the rules of the front end (see [`cli`]), so that no option value
+/// can hide a mode or a path.
 fn check_options(host: &HermeticHost, command: &Command<'_>, entry: &str) -> HostResult<()> {
     let local = |value: &[u8]| command.cwd.join(path::to_native(value));
     let mode = |option: &[u8]| {
@@ -307,45 +317,53 @@ fn check_options(host: &HermeticHost, command: &Command<'_>, entry: &str) -> Hos
             &[entry.as_bytes(), b" ", option].concat(),
         )
     };
-    let mut args = command.args.iter().map(|arg| arg.as_slice());
+    let args = command.args;
+    // The front end selects these modes by the first argument, before all
+    // other options.
+    if let [first, rest @ ..] = args {
+        let value = rest.first().map(|arg| arg.as_slice());
+        match first.as_slice() {
+            option @ (b"--install" | b"--open") => {
+                if let Some(file) = value {
+                    host.guard_path(&local(file))?;
+                }
+                return mode(option);
+            }
+            option @ b"--build" => {
+                if let Some(dir) = value {
+                    host.guard_write_path(&local(dir))?;
+                }
+                return mode(option);
+            }
+            option @ b"--workflow" => return mode(option),
+            _ => {}
+        }
+    }
+    // Then a documentation request at any position runs, and the other
+    // options have no effect. `--version <file>` and `--help-<topic> <name>
+    // <file>` write the file.
+    match cli::documentation(args) {
+        Documentation::Outputs(outputs) => {
+            for output in outputs {
+                host.guard_write_path(&local(output))?;
+            }
+            return Ok(());
+        }
+        Documentation::Unknown(option) => return mode(option),
+        Documentation::None => {}
+    }
+    // Any argument that starts with `-P` selects script mode.
+    if let Some(script) = cli::script(args) {
+        if let Some(file) = script {
+            host.guard_path(&local(file))?;
+        }
+        return mode(b"-P");
+    }
     let mut configure = false;
     let mut build_dir = false;
-    while let Some(arg) = args.next() {
-        let (option, attached) = split_option(arg);
-        let mut value = || attached.or_else(|| args.next());
-        match option {
-            b"-P" | b"--install" | b"--open" => {
-                if let Some(file) = value() {
-                    host.guard_path(&local(file))?;
-                }
-                return mode(option);
-            }
-            b"--build" => {
-                if let Some(dir) = value() {
-                    host.guard_write_path(&local(dir))?;
-                }
-                return mode(option);
-            }
-            b"--workflow" | b"--find-package" | b"--system-information" => {
-                return mode(option);
-            }
-            b"-B" | b"--prefix" | b"--graphviz" | b"--profiling-output" | b"--trace-redirect" => {
-                build_dir |= option == b"-B";
-                if let Some(dir) = value() {
-                    host.guard_write_path(&local(dir))?;
-                }
-            }
-            b"-S" | b"-C" | b"--toolchain" => {
-                configure |= option == b"-S";
-                if let Some(file) = value() {
-                    host.guard_path(&local(file))?;
-                }
-            }
-            _ if PLAIN_VALUE_OPTIONS.contains(&option) => {
-                value();
-            }
-            _ if arg.starts_with(b"-") => {}
-            _ => {
+    for arg in ConfigureArgs::new(args.iter().map(|arg| arg.as_slice())) {
+        let (flag, kind, value) = match arg {
+            Arg::Positional(arg) => {
                 let dir = local(arg);
                 if host
                     .inner
@@ -358,30 +376,40 @@ fn check_options(host: &HermeticHost, command: &Command<'_>, entry: &str) -> Hos
                     host.guard_path(&dir)?;
                     configure = true;
                 }
+                continue;
             }
+            Arg::Option { flag, kind, value } => (flag, kind, value),
+        };
+        match kind {
+            Kind::Flag | Kind::Text => {}
+            Kind::Read | Kind::Source => {
+                configure |= kind == Kind::Source;
+                if let Some(file) = value {
+                    host.guard_path(&local(file))?;
+                }
+            }
+            Kind::Write | Kind::Build => {
+                build_dir |= kind == Kind::Build;
+                if let Some(file) = value {
+                    host.guard_write_path(&local(file))?;
+                }
+            }
+            Kind::Mode => return mode(flag),
+            // `--hermetic` takes precedence over `WEFTI_HERMETIC` in the child.
+            Kind::Setting => {
+                let decision = host
+                    .audit(|audit, site| audit.check_setting_change(site, MODE_SETTING.as_bytes()));
+                require_allowed(decision, ViolationKind::SettingChange)?;
+            }
+            // The front end rejects an unknown option, but this check cannot
+            // know each option of each version.
+            Kind::Unknown => mode(flag)?,
         }
     }
     if configure && !build_dir {
         host.guard_write_path(&command.cwd)?;
     }
     Ok(())
-}
-
-fn split_option(arg: &[u8]) -> (&[u8], Option<&[u8]>) {
-    if arg.starts_with(b"--") {
-        return match arg.split_once_str("=") {
-            Some((option, value)) => (option, Some(value)),
-            None => (arg, None),
-        };
-    }
-    match (arg.get(..2), arg.get(2..)) {
-        (Some(option @ (b"-B" | b"-S" | b"-C" | b"-P" | b"-D" | b"-U")), Some(value))
-            if !value.is_empty() =>
-        {
-            (option, Some(value))
-        }
-        _ => (arg, None),
-    }
 }
 
 fn check_tool<'a>(

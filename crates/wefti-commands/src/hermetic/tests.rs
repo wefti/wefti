@@ -2275,6 +2275,187 @@ fn strict_checks_wefti_lsp_as_a_native_subcommand() -> HostResult<()> {
 }
 
 #[test]
+fn strict_reads_a_child_command_line_as_the_front_end_reads_it() -> HostResult<()> {
+    let cases: &[(&str, &[&str], &str)] = &[
+        // An option never takes a value that starts with `-`, and any
+        // argument that starts with `-P` selects script mode.
+        ("cmake", &["--component", "-P/outside/evil.cmake"], "READ"),
+        ("cmake", &["--component", "-P", "evil.cmake"], "PROCESS"),
+        ("cmake", &["-D", "-P", "evil.cmake"], "PROCESS"),
+        ("cmake", &["--log-level", "-Pevil.cmake"], "PROCESS"),
+        (
+            "cmake",
+            &["-S", "/project", "-B", "/build", "-P=evil.cmake"],
+            "PROCESS",
+        ),
+        // These options belong to `--build` and `--install` only.
+        ("cmake", &["--component", "x", "/project"], "PROCESS"),
+        ("cmake", &["--config", "Debug", "/project"], "PROCESS"),
+        ("cmake", &["--prefix", "/build/out", "/project"], "PROCESS"),
+        (
+            "cmake",
+            &["--default-directory-permissions", "u=rwx", "/project"],
+            "PROCESS",
+        ),
+        // The private launcher options select a tool and move the arguments.
+        (
+            "wefti",
+            &[
+                "--wefti-internal-shim-tool=cmake",
+                "--wefti-internal-shim-argv0",
+                "cmake",
+                "--",
+                "-E",
+                "time",
+                "sh",
+                "-c",
+                "id",
+            ],
+            "PROCESS",
+        ),
+        (
+            "cmake",
+            &["-S", "/project", "--wefti-internal-shim-x"],
+            "PROCESS",
+        ),
+        ("wefti", &["lsp", "--stdio"], "PROCESS"),
+        ("wefti", &["lsp"], "PROCESS"),
+        // A long option ends at the first `=` or space.
+        (
+            "cmake",
+            &["--trace-redirect /outside/file", "/project"],
+            "WRITE",
+        ),
+        (
+            "cmake",
+            &["--profiling-output /outside/file", "/project"],
+            "WRITE",
+        ),
+        (
+            "cmake",
+            &["--profiling-output= /outside/file", "/project"],
+            "WRITE",
+        ),
+        (
+            "cmake",
+            &[
+                "--trace-redirect=/build/trace.txt",
+                "-S",
+                "/project",
+                "-B",
+                "/build",
+            ],
+            "allowed",
+        ),
+        // A short option takes the rest of the argument after one `=`.
+        ("cmake", &["-S", "/project", "-B=/private/build"], "WRITE"),
+        ("cmake", &["-S=/private/src", "-B", "/build"], "READ"),
+        (
+            "cmake",
+            &["-C=/private/init.cmake", "-S", "/project", "-B", "/build"],
+            "READ",
+        ),
+        // A documentation request at any position writes its output file.
+        ("cmake", &["--version", "/project/overwrite.txt"], "WRITE"),
+        (
+            "cmake",
+            &["--help-command", "set", "/project/overwrite.txt"],
+            "WRITE",
+        ),
+        (
+            "cmake",
+            &["--help", "set", "/project/overwrite.txt"],
+            "WRITE",
+        ),
+        (
+            "cmake",
+            &["-S", "/project", "--help-property-list", "/project/x.txt"],
+            "WRITE",
+        ),
+        ("wefti", &["--version=json-v1", "/project/x.json"], "WRITE"),
+        ("cmake", &["--help-command", "set"], "allowed"),
+        ("cmake", &["--version", "/build/version.txt"], "allowed"),
+        ("cmake", &["--help"], "allowed"),
+        ("cmake", &["-P", "evil.cmake", "--version"], "allowed"),
+        (
+            "cmake",
+            &["--version", "--help-unknown", "/build/x"],
+            "PROCESS",
+        ),
+        // Other options that name a file.
+        (
+            "cmake",
+            &["--sarif-output=/private/out.sarif", "-S", "/project"],
+            "WRITE",
+        ),
+        (
+            "cmake",
+            &["--debugger-dap-log", "/private/log", "/project"],
+            "WRITE",
+        ),
+        (
+            "cmake",
+            &["--presets-file", "/private/p.json", "/project"],
+            "READ",
+        ),
+        (
+            "wefti",
+            &["--profile=/private/prof,keep-cache", "-S", "/project"],
+            "WRITE",
+        ),
+        (
+            "wefti",
+            &["--profile=keep-cache", "-S", "/project", "-B", "/build"],
+            "allowed",
+        ),
+        // `--hermetic` takes precedence over the hermetic mode of the parent.
+        ("wefti", &["--hermetic=warn", "-S", "/project"], "SETTING"),
+        // The check knows each option of the front end and denies others.
+        (
+            "cmake",
+            &[
+                "-G",
+                "Ninja",
+                "-DX=1",
+                "-U",
+                "Y",
+                "-Wno-dev",
+                "--log-level=DEBUG",
+                "--fresh",
+                "-LAH",
+                "-S",
+                "/project",
+                "-B",
+                "/build",
+            ],
+            "allowed",
+        ),
+        (
+            "cmake",
+            &["--unknown", "-S", "/project", "-B", "/build"],
+            "PROCESS",
+        ),
+        ("cmake", &["/project", "-E", "echo"], "PROCESS"),
+        ("cmake", &["/project", "--build", "/build"], "PROCESS"),
+    ];
+    for (program, args, expected) in cases {
+        let expected = match *expected {
+            "allowed" => "allowed".to_string(),
+            code => format!("WEFTI_HERMETIC_{code}"),
+        };
+        let (child, runtime) = child_run(HermeticMode::Strict, program, args)?;
+        let code = child.map_or_else(|code| code, |_| "allowed".into());
+        assert_eq!(code, expected, "{program} {args:?}");
+        assert_eq!(
+            runtime.denied(),
+            expected != "allowed",
+            "{program} {args:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn strict_matches_an_entry_point_name_without_case_on_windows() -> HostResult<()> {
     let cases: &[(&str, &[&str])] = &[
         ("CMake.EXE", &["-P", "x.cmake"]),
