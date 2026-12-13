@@ -1868,3 +1868,41 @@ fn cache_save_entries_are_visible_only_from_a_loaded_cache() -> HostResult<()> {
     assert!(old.contains("-- D=[] M=[0] N=[0] P=[]\n"), "{old}");
     Ok(())
 }
+
+/// CMake 4.5.1 prints the configure and generate summary lines at each
+/// `--log-level`. The level hides only the `message()` output below it.
+#[test]
+fn log_level_keeps_the_summary_lines() -> HostResult<()> {
+    for level in ["ERROR", "WARNING", "NOTICE"] {
+        let host = crate::driver_tests::project_host();
+        host.seed_file(
+            Path::new("/work/CMakeLists.txt"),
+            b"cmake_minimum_required(VERSION 4.5)\nproject(demo NONE)\nmessage(STATUS \"hidden-status\")\n",
+        )?;
+        let args = [
+            "cmake".to_owned(),
+            "-S".into(),
+            ".".into(),
+            "-B".into(),
+            "out".into(),
+            format!("--log-level={level}"),
+        ]
+        .map(BString::from);
+        assert_eq!(
+            crate::run(&args, host.clone()),
+            0,
+            "{}",
+            host.stream_bytes(Stream::Stderr)
+        );
+        let out = host.stream_bytes(Stream::Stdout).to_string();
+        assert!(!out.contains("hidden-status"), "{level}: {out}");
+        for line in [
+            "-- Configuring done (",
+            "-- Generating done (",
+            "-- Build files have been written to: /work/out\n",
+        ] {
+            assert!(out.contains(line), "{level}: {line}: {out}");
+        }
+    }
+    Ok(())
+}

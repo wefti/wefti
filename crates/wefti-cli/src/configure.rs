@@ -998,13 +998,11 @@ impl<'a> ConfigureSession<'a> {
                 .profiling
                 .measure(host, ProfilePhase::Eval, || self.try_noop(interp, host))
         {
-            if self.show_status() {
-                let elapsed = host.monotonic().saturating_sub(start);
-                options::out(
-                    host,
-                    &format!("-- Configuring done ({:.1}s)\n", elapsed.as_secs_f64()),
-                );
-            }
+            let elapsed = host.monotonic().saturating_sub(start);
+            options::out(
+                host,
+                &format!("-- Configuring done ({:.1}s)\n", elapsed.as_secs_f64()),
+            );
             return Ok(Configured {
                 queries: Vec::new(),
                 sample: false,
@@ -1031,7 +1029,7 @@ impl<'a> ConfigureSession<'a> {
         let incomplete = result.exit_code == 0
             && (wefti_resolve::validate_codegen_name(interp.cx().project(), host).is_err()
                 || self.cache_parse_error);
-        if incomplete && self.show_status() {
+        if incomplete {
             options::out(host, "-- Configuring incomplete, errors occurred!\n");
         }
         let exit_code = if incomplete {
@@ -1084,7 +1082,8 @@ impl<'a> ConfigureSession<'a> {
                 )
                 .map_err(Exit::message)?;
         }
-        if result.exit_code == 0 && !incomplete && self.show_status() {
+        // CMake 4.5.1 prints the summary lines at each `--log-level`.
+        if result.exit_code == 0 && !incomplete {
             let elapsed = host.monotonic().saturating_sub(start);
             options::out(
                 host,
@@ -1260,36 +1259,30 @@ impl<'a> ConfigureSession<'a> {
             noop,
         } = configured;
         if let Some(noop) = noop {
-            let show_status = self.show_status();
             let start = host.monotonic();
             for (stream, text) in &noop.generation_output {
                 host.write_out(*stream, text);
             }
-            if show_status {
-                let elapsed = host.monotonic().saturating_sub(start);
-                options::out(
-                    host,
-                    &format!("-- Generating done ({:.1}s)\n", elapsed.as_secs_f64()),
-                );
-            }
+            let elapsed = host.monotonic().saturating_sub(start);
+            options::out(
+                host,
+                &format!("-- Generating done ({:.1}s)\n", elapsed.as_secs_f64()),
+            );
             self.drift.generated(interp.cx().cache());
             self.write_receipt(interp, host, receipt::Mode::Noop, "noop");
-            if show_status {
-                options::out(
-                    host,
-                    &format!(
-                        "-- Build files have been written to: {}\n",
-                        path::from_native_cmake(&self.bin)
-                    ),
-                );
-            }
+            options::out(
+                host,
+                &format!(
+                    "-- Build files have been written to: {}\n",
+                    path::from_native_cmake(&self.bin)
+                ),
+            );
             return Ok(());
         }
         if let Some(graph) = &self.opts.graphviz {
             write_graphviz(Arc::clone(&phase_host), graph, interp)?;
         }
-        let show_status = self.show_status();
-        if self.opts.debug_output && show_status {
+        if self.opts.debug_output {
             options::out(
                 host,
                 &format!(
@@ -1337,7 +1330,7 @@ impl<'a> ConfigureSession<'a> {
             }
         };
         let elapsed = host.monotonic().saturating_sub(start);
-        if !matches!(outcome, Outcome::Unsupported) && show_status {
+        if !matches!(outcome, Outcome::Unsupported) {
             options::out(
                 host,
                 &format!("-- Generating done ({:.1}s)\n", elapsed.as_secs_f64()),
@@ -1396,7 +1389,7 @@ impl<'a> ConfigureSession<'a> {
             )
             .map_err(Exit::message)?;
         }
-        if generated && show_status {
+        if generated {
             options::out(
                 host,
                 &format!(
@@ -1423,12 +1416,6 @@ impl<'a> ConfigureSession<'a> {
         } else {
             Arc::clone(&self.host)
         }
-    }
-
-    fn show_status(&self) -> bool {
-        self.opts
-            .log_level
-            .is_none_or(|level| level >= wefti_eval::LogLevel::Status)
     }
 
     fn list_cache(&self, interp: &mut Interp) {
