@@ -11,6 +11,22 @@ use wefti_model::{Cache, CacheEntry, CacheType};
 const MAX_CACHE_BYTES: u64 = 64 * 1024 * 1024;
 
 pub(crate) fn load(host: &dyn Host, dir: &Path) -> HostResult<Cache> {
+    load_checked(host, dir).map(|loaded| loaded.cache)
+}
+
+/// A `CMakeCache.txt` read by [`load_checked`].
+pub(crate) struct Loaded {
+    /// The entries that parsed.
+    pub(crate) cache: Cache,
+    /// `true` if `CMakeCache.txt` exists.
+    pub(crate) found: bool,
+    /// `true` if a record did not parse. CMake 4.5.1 reports each bad record,
+    /// keeps the good ones, and then fails the configure step.
+    pub(crate) parse_error: bool,
+}
+
+/// Read `CMakeCache.txt` and also tell if a record did not parse.
+pub(crate) fn load_checked(host: &dyn Host, dir: &Path) -> HostResult<Loaded> {
     let path = dir.join("CMakeCache.txt");
     match host.metadata(&path, Follow::Yes) {
         Ok(meta) if meta.kind == FileKind::File => {}
@@ -19,7 +35,13 @@ pub(crate) fn load(host: &dyn Host, dir: &Path) -> HostResult<Cache> {
                 "CMakeCache.txt is not a regular file",
             ));
         }
-        Err(err) if err.kind == ErrorKind::NotFound => return Ok(Cache::default()),
+        Err(err) if err.kind == ErrorKind::NotFound => {
+            return Ok(Loaded {
+                cache: Cache::default(),
+                found: false,
+                parse_error: false,
+            });
+        }
         Err(err) => return Err(err),
     }
     let data = host.read(
@@ -36,6 +58,7 @@ pub(crate) fn load(host: &dyn Host, dir: &Path) -> HostResult<Cache> {
     let mut entries = Cache::default();
     let mut properties = Vec::new();
     let mut help = BString::default();
+    let mut parse_error = false;
     for (index, line) in data.split(|b| *b == b'\n').enumerate() {
         let line = line.strip_suffix(b"\r").unwrap_or(line);
         // `cmCacheManager::LoadCache` joins the help lines without a separator,
@@ -53,6 +76,7 @@ pub(crate) fn load(host: &dyn Host, dir: &Path) -> HostResult<Cache> {
         let Some((name, ty, value)) = parse_entry(line) else {
             if !line.starts_with(b"#") && (!line.trim_ascii().is_empty() || !description.is_empty())
             {
+                parse_error = true;
                 host.write_out(
                     Stream::Stderr,
                     format!(
@@ -91,7 +115,11 @@ pub(crate) fn load(host: &dyn Host, dir: &Path) -> HostResult<Cache> {
             entry.props.set(property.into(), value);
         }
     }
-    Ok(entries)
+    Ok(Loaded {
+        cache: entries,
+        found: true,
+        parse_error,
+    })
 }
 
 /// Parse one `CMakeCache.txt` record as `cmCacheManager::LoadCache` does.
@@ -347,7 +375,14 @@ const INTERNAL_BANNER: &str = "
 /// text and a blank line), and then the internal section. The internal section
 /// has, for each sorted entry, its `ADVANCED`, `MODIFIED`, and `STRINGS`
 /// property entries, and then the entry itself if it is `INTERNAL`.
-pub(crate) fn save(host: &dyn Host, dir: &Path, cache: &Cache) -> HostResult<()> {
+///
+/// As in CMake 4.5.1, a save first sets the save entries
+/// (`CMAKE_CACHEFILE_DIR` and the cache versions) in `cache`. A first
+/// configure therefore sees them only after its cache is written.
+pub(crate) fn save(host: &dyn Host, dir: &Path, cache: &mut Cache) -> HostResult<()> {
+    for (name, entry) in save_entries(dir) {
+        cache.insert(name, entry);
+    }
     let data = render(host, dir, cache);
     let dest = dir.join("CMakeCache.txt");
     if let Ok(existing) = host.read(
@@ -374,9 +409,76 @@ pub(crate) fn is_saved(host: &dyn Host, dir: &Path, cache: &Cache) -> bool {
     .is_ok_and(|existing| existing == render(host, dir, cache).as_slice())
 }
 
+/// The entries that each save writes: `CMAKE_CACHEFILE_DIR` and the version
+/// entries. CMake 4.5.1 adds them when it saves the cache, so a first configure
+/// cannot see them before the cache is written.
+fn save_entries(dir: &Path) -> [(BString, CacheEntry); 4] {
+    let entry = |value: BString, help: &str| CacheEntry {
+        value,
+        ty: CacheType::Internal,
+        help: help.into(),
+        advanced: false,
+        props: wefti_model::PropertyMap::default(),
+    };
+    [
+        (
+            "CMAKE_CACHEFILE_DIR".into(),
+            entry(
+                cache_file_dir(dir),
+                "This is the directory where this CMakeCache.txt was created",
+            ),
+        ),
+        (
+            "CMAKE_CACHE_MAJOR_VERSION".into(),
+            entry(
+                wefti_base::CMAKE_VERSION_MAJOR.to_string().into(),
+                "Major version of cmake used to create the current loaded cache",
+            ),
+        ),
+        (
+            "CMAKE_CACHE_MINOR_VERSION".into(),
+            entry(
+                wefti_base::CMAKE_VERSION_MINOR.to_string().into(),
+                "Minor version of cmake used to create the current loaded cache",
+            ),
+        ),
+        (
+            "CMAKE_CACHE_PATCH_VERSION".into(),
+            entry(
+                wefti_base::CMAKE_VERSION_PATCH.to_string().into(),
+                "Patch version of cmake used to create the current loaded cache",
+            ),
+        ),
+    ]
+}
+
+/// Add the version entries that `cmCacheManager::LoadCache` gives a loaded
+/// cache that does not have them. The patch version gets no default.
+pub(crate) fn default_loaded_versions(cache: &mut Cache) {
+    for (name, help) in [
+        (
+            b"CMAKE_CACHE_MAJOR_VERSION".as_slice(),
+            "Major version of cmake used to create the current loaded cache",
+        ),
+        (
+            b"CMAKE_CACHE_MINOR_VERSION",
+            "Minor version of cmake used to create the current loaded cache",
+        ),
+    ] {
+        if !cache.contains(name) {
+            insert_internal(cache, name, "0".into(), help);
+        }
+    }
+}
+
 /// Return the bytes of `CMakeCache.txt` for `cache` in `dir`.
 fn render(host: &dyn Host, dir: &Path, cache: &Cache) -> BString {
-    let entries: Vec<_> = sorted(cache)
+    let stamped = save_entries(dir);
+    let mut all = sorted(cache);
+    for (name, entry) in &stamped {
+        all.insert(name, entry);
+    }
+    let entries: Vec<_> = all
         .into_iter()
         .filter(|(name, entry)| {
             entry.props.get(wefti_eval::Cx::CACHE_PLACEHOLDER).is_none()
@@ -611,7 +713,7 @@ mod tests {
         );
         let host = PureHost::default();
         host.create_dir_all(Path::new("/b")).unwrap_or_default();
-        save(&host, Path::new("/b"), &cache).unwrap_or_else(|error| panic!("{error}"));
+        save(&host, Path::new("/b"), &mut cache).unwrap_or_else(|error| panic!("{error}"));
         let text = host
             .read(
                 Path::new("/b/CMakeCache.txt"),
@@ -649,6 +751,14 @@ MULTI:STRING=v
 # INTERNAL cache entries
 ########################
 
+//This is the directory where this CMakeCache.txt was created
+CMAKE_CACHEFILE_DIR:INTERNAL=/b
+//Major version of cmake used to create the current loaded cache
+CMAKE_CACHE_MAJOR_VERSION:INTERNAL=4
+//Minor version of cmake used to create the current loaded cache
+CMAKE_CACHE_MINOR_VERSION:INTERNAL=5
+//Patch version of cmake used to create the current loaded cache
+CMAKE_CACHE_PATCH_VERSION:INTERNAL=1
 //Path to CMake executable.
 CMAKE_COMMAND:INTERNAL=/bin/cmake
 //internal help
@@ -683,20 +793,20 @@ MULTI-ADVANCED:INTERNAL=1
     #[test]
     fn cache_file_dir_lowercases_an_uppercase_drive_letter() {
         // `cmCacheManager::SaveCache` lowercases an uppercase drive letter.
+        assert_eq!(cache_file_dir(Path::new("C:/b")), BString::from("c:/b"));
+        assert_eq!(cache_file_dir(Path::new("/b")), BString::from("/b"));
+    }
+
+    #[test]
+    fn save_sets_the_save_entries_in_the_file_and_in_memory() {
         let mut cache = Cache::default();
         cache.insert(
             "CMAKE_CACHEFILE_DIR".into(),
-            CacheEntry {
-                value: cache_file_dir(Path::new("C:/b")),
-                ty: CacheType::Internal,
-                help: "This is the directory where this CMakeCache.txt was created".into(),
-                advanced: false,
-                props: Default::default(),
-            },
+            entry(CacheType::Internal, "/elsewhere", "old"),
         );
         let host = PureHost::default();
         host.create_dir_all(Path::new("/b")).unwrap_or_default();
-        save(&host, Path::new("/b"), &cache).unwrap_or_else(|error| panic!("{error}"));
+        save(&host, Path::new("/b"), &mut cache).unwrap_or_else(|error| panic!("{error}"));
         let text = host
             .read(
                 Path::new("/b/CMakeCache.txt"),
@@ -704,11 +814,22 @@ MULTI-ADVANCED:INTERNAL=1
             )
             .unwrap_or_default();
         let text = String::from_utf8_lossy(&text);
-        assert!(
-            text.contains("\nCMAKE_CACHEFILE_DIR:INTERNAL=c:/b\n"),
-            "{text}"
-        );
-        assert_eq!(cache_file_dir(Path::new("/b")), BString::from("/b"));
+        for (name, value) in [
+            ("CMAKE_CACHEFILE_DIR", "/b"),
+            ("CMAKE_CACHE_MAJOR_VERSION", "4"),
+            ("CMAKE_CACHE_MINOR_VERSION", "5"),
+            ("CMAKE_CACHE_PATCH_VERSION", "1"),
+        ] {
+            assert!(
+                text.contains(&format!("\n{name}:INTERNAL={value}\n")),
+                "{text}"
+            );
+            assert_eq!(
+                cache.get(name.as_bytes()).map(|entry| entry.value.clone()),
+                Some(BString::from(value))
+            );
+        }
+        assert!(super::is_saved(&host, Path::new("/b"), &cache));
     }
 
     #[test]
@@ -721,10 +842,10 @@ MULTI-ADVANCED:INTERNAL=1
             wefti_host::WriteMode::Truncate,
         )
         .unwrap_or_default();
-        let cache = load(&host, Path::new("/b")).unwrap_or_default();
+        let mut cache = load(&host, Path::new("/b")).unwrap_or_default();
         assert!(cache.get(b"V").is_some_and(|entry| !entry.advanced));
         assert!(cache.get(b"W").is_some_and(|entry| entry.advanced));
-        save(&host, Path::new("/b"), &cache).unwrap_or_else(|error| panic!("{error}"));
+        save(&host, Path::new("/b"), &mut cache).unwrap_or_else(|error| panic!("{error}"));
         let text = host
             .read(
                 Path::new("/b/CMakeCache.txt"),
@@ -814,14 +935,14 @@ MULTI-ADVANCED:INTERNAL=1
         host.create_dir_all(Path::new("/b")).unwrap_or_default();
         let mut cache = Cache::default();
         cache.insert("FOO".into(), entry(CacheType::String, "one", "help"));
-        save(&host, Path::new("/b"), &cache).unwrap_or_else(|error| panic!("{error}"));
+        save(&host, Path::new("/b"), &mut cache).unwrap_or_else(|error| panic!("{error}"));
         let first_mtime = host
             .metadata(Path::new("/b/CMakeCache.txt"), wefti_host::Follow::No)
             .expect("first metadata")
             .mtime;
 
         host.sleep(std::time::Duration::from_secs(5));
-        save(&host, Path::new("/b"), &cache).unwrap_or_else(|error| panic!("{error}"));
+        save(&host, Path::new("/b"), &mut cache).unwrap_or_else(|error| panic!("{error}"));
         let second_mtime = host
             .metadata(Path::new("/b/CMakeCache.txt"), wefti_host::Follow::No)
             .expect("second metadata")
@@ -832,7 +953,7 @@ MULTI-ADVANCED:INTERNAL=1
         );
 
         cache.insert("FOO".into(), entry(CacheType::String, "two", "help"));
-        save(&host, Path::new("/b"), &cache).unwrap_or_else(|error| panic!("{error}"));
+        save(&host, Path::new("/b"), &mut cache).unwrap_or_else(|error| panic!("{error}"));
         let third_mtime = host
             .metadata(Path::new("/b/CMakeCache.txt"), wefti_host::Follow::No)
             .expect("third metadata")

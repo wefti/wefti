@@ -122,12 +122,7 @@ pub(super) fn initialize_generator_cache(
     }
 }
 
-pub(super) fn initialize_standard_cache(
-    cx: &mut Cx<'_>,
-    src: &Path,
-    bin: &Path,
-    list_file: &BString,
-) {
+pub(super) fn initialize_standard_cache(cx: &mut Cx<'_>, src: &Path, list_file: &BString) {
     let cache = cx.cache();
     for (key, value, help) in [
         (
@@ -139,26 +134,6 @@ pub(super) fn initialize_standard_cache(
             HOME_DIR,
             from_native_cmake(src),
             "Source directory with the top level CMakeLists.txt file for this project",
-        ),
-        (
-            b"CMAKE_CACHEFILE_DIR",
-            cache::cache_file_dir(bin),
-            "This is the directory where this CMakeCache.txt was created",
-        ),
-        (
-            b"CMAKE_CACHE_MAJOR_VERSION",
-            "4".into(),
-            "Major version of cmake used to create the current loaded cache",
-        ),
-        (
-            b"CMAKE_CACHE_MINOR_VERSION",
-            "5".into(),
-            "Minor version of cmake used to create the current loaded cache",
-        ),
-        (
-            b"CMAKE_CACHE_PATCH_VERSION",
-            "1".into(),
-            "Patch version of cmake used to create the current loaded cache",
         ),
     ] {
         cache::insert_internal(cache, key, value, help);
@@ -267,13 +242,20 @@ pub(super) fn apply_environment_defaults(host: &dyn Host, cache: &mut Cache, has
     }
 }
 
-pub(super) fn load(host: &dyn Host, bin: &Path) -> Result<Cache, Exit> {
-    cache::load(host, bin).map_err(|err| {
+/// Load the cache of a configure. A cache file that exists gets the version
+/// defaults of `cmCacheManager::LoadCache`. A new cache gets the save entries
+/// (`CMAKE_CACHEFILE_DIR` and the versions) only when it is written.
+pub(super) fn load(host: &dyn Host, bin: &Path) -> Result<cache::Loaded, Exit> {
+    let mut loaded = cache::load_checked(host, bin).map_err(|err| {
         Exit::Message(format!(
             "Could not load cache from {}: {err}",
             bin.display()
         ))
-    })
+    })?;
+    if loaded.found {
+        cache::default_loaded_versions(&mut loaded.cache);
+    }
+    Ok(loaded)
 }
 
 const TOOLCHAIN_FILE: &[u8] = b"CMAKE_TOOLCHAIN_FILE";

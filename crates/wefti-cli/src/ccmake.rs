@@ -731,7 +731,7 @@ mod session {
         })?;
         apply_tui_edits(host, &mut saved, edits);
         host.create_dir_all(bin)
-            .and_then(|()| cache::save(host, bin, &saved))
+            .and_then(|()| cache::save(host, bin, &mut saved))
             .map_err(|err| {
                 format!(
                     "CMake Error: Unable to open cache file for save. {}: {err}",

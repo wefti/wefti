@@ -280,8 +280,8 @@ fn doctor_distinguishes_missing_legacy_bad_missing_tool_and_drift() -> TestResul
     assert_eq!(code, 1);
     assert!(text.contains("no CMakeCache.txt found"), "{text}");
 
-    let cache = tree.cache(None);
-    crate::cache::save(tree.host.as_ref(), &tree.bin, &cache)?;
+    let mut cache = tree.cache(None);
+    crate::cache::save(tree.host.as_ref(), &tree.bin, &mut cache)?;
     let (code, text) = report(&tree);
     assert_eq!(code, 0);
     assert!(text.contains("Drift receipt: unavailable"), "{text}");

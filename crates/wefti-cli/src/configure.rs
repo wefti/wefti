@@ -124,6 +124,9 @@ struct ConfigureSession<'a> {
     profiling: Profilers,
     drift: crate::drift::Tracker,
     prior_compdb: wefti_gen_common::compile_commands_native::OwnedSnapshot,
+    /// `CMakeCache.txt` had a record that did not parse. The load already reported
+    /// it. CMake 4.5.1 then runs the listfiles, but the configure step fails.
+    cache_parse_error: bool,
 }
 
 struct Configured {
@@ -192,6 +195,8 @@ impl RetainedConfigure {
             profiling: inner.profiling,
             drift: inner.drift,
             prior_compdb: inner.prior_compdb,
+            // A cache parse error fails the configure step, so no session is retained.
+            cache_parse_error: false,
         };
         inner.runtime.release_evaluation_state(&inner.interp);
         let outcome = session.generate(&mut inner.interp, inner.configured, &mut inner.results);
@@ -345,7 +350,7 @@ pub(crate) fn configure_only(
             }
             if session.opts.view {
                 session.list_cache(&mut interp);
-                return Err(Exit::Code(0));
+                return Err(Exit::Code(i32::from(session.cache_parse_error)));
             }
             if preloads.fatal {
                 return Err(Exit::Code(preloads.exit_code));
@@ -478,7 +483,11 @@ fn configure_project(
             }
             if session.opts.view {
                 session.list_cache(&mut interp);
-                return Ok(());
+                return if session.cache_parse_error {
+                    Err(Exit::Code(1))
+                } else {
+                    Ok(())
+                };
             }
             if preloads.fatal {
                 return Err(Exit::Code(preloads.exit_code));
@@ -609,7 +618,9 @@ impl<'a> ConfigureSession<'a> {
                 listing,
             )));
         }
-        let mut saved = cache_setup::load(host.as_ref(), bin.as_deref().unwrap_or(&cwd))?;
+        let loaded = cache_setup::load(host.as_ref(), bin.as_deref().unwrap_or(&cwd))?;
+        let mut cache_parse_error = loaded.parse_error;
+        let mut saved = loaded.cache;
         if src.is_none() {
             src = saved
                 .get(HOME_DIR)
@@ -634,7 +645,9 @@ impl<'a> ConfigureSession<'a> {
                 && let Some(dir) = preset.binary.take()
             {
                 if dir != cwd {
-                    saved = cache_setup::load(host.as_ref(), &dir)?;
+                    let loaded = cache_setup::load(host.as_ref(), &dir)?;
+                    cache_parse_error = loaded.parse_error;
+                    saved = loaded.cache;
                 }
                 bin = Some(dir);
             }
@@ -667,6 +680,7 @@ impl<'a> ConfigureSession<'a> {
                 ))
             })?;
             saved = Cache::default();
+            cache_parse_error = false;
         }
         if !opts.view {
             cache_setup::apply_environment_identity(host.as_ref(), &bin, &mut saved)?;
@@ -693,6 +707,7 @@ impl<'a> ConfigureSession<'a> {
                 profiling,
                 drift,
                 prior_compdb,
+                cache_parse_error,
             },
             saved,
         ))
@@ -794,12 +809,7 @@ impl<'a> ConfigureSession<'a> {
             runtime.attach(&mut interp);
         }
         *interp.cx().cache() = saved;
-        cache_setup::initialize_standard_cache(
-            &mut interp.cx(),
-            &self.src,
-            &self.bin,
-            &self.list_file,
-        );
+        cache_setup::initialize_standard_cache(&mut interp.cx(), &self.src, &self.list_file);
         interp.add_session_data(setup);
         #[cfg(any(windows, feature = "vs-cross"))]
         interp.add_session_data(vs_probe::hook());
@@ -983,6 +993,7 @@ impl<'a> ConfigureSession<'a> {
         }
         self.add_setup_files(interp, &preloads);
         if preloads.exit_code == 0
+            && !self.cache_parse_error
             && let Some(noop) = self
                 .profiling
                 .measure(host, ProfilePhase::Eval, || self.try_noop(interp, host))
@@ -1015,12 +1026,15 @@ impl<'a> ConfigureSession<'a> {
         if selection.changed() {
             return Err(Exit::Code(1));
         }
-        let codegen_error = result.exit_code == 0
-            && wefti_resolve::validate_codegen_name(interp.cx().project(), host).is_err();
-        if codegen_error && self.show_status() {
+        // A target with the reserved name `codegen` or a bad cache record fails a
+        // configure step whose listfiles succeeded.
+        let incomplete = result.exit_code == 0
+            && (wefti_resolve::validate_codegen_name(interp.cx().project(), host).is_err()
+                || self.cache_parse_error);
+        if incomplete && self.show_status() {
             options::out(host, "-- Configuring incomplete, errors occurred!\n");
         }
-        let exit_code = if codegen_error {
+        let exit_code = if incomplete {
             1
         } else if result.exit_code == 0 {
             preloads.exit_code
@@ -1070,7 +1084,7 @@ impl<'a> ConfigureSession<'a> {
                 )
                 .map_err(Exit::message)?;
         }
-        if result.exit_code == 0 && !codegen_error && self.show_status() {
+        if result.exit_code == 0 && !incomplete && self.show_status() {
             let elapsed = host.monotonic().saturating_sub(start);
             options::out(
                 host,

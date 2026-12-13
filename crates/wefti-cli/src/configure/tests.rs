@@ -1770,3 +1770,101 @@ message(STATUS "preload-multi=${multi}")
     }
     Ok(())
 }
+
+/// CMake 4.5.1 reports a bad `CMakeCache.txt` record, keeps the good records,
+/// runs the listfiles, and then fails the configure step. `cmake -N -L` lists
+/// the good records and also fails.
+#[test]
+fn corrupt_cache_record_fails_configure_and_listing() -> HostResult<()> {
+    for listing in [false, true] {
+        let host = crate::driver_tests::project_host();
+        host.seed_file(
+            Path::new("/work/CMakeLists.txt"),
+            b"cmake_minimum_required(VERSION 4.5)\nproject(demo NONE)\nmessage(STATUS \"A=${A} B=${B}\")\n",
+        )?;
+        host.seed_file(
+            Path::new("/work/out/CMakeCache.txt"),
+            b"A:STRING=1\nY:BOOL\nB:STRING=2\n",
+        )?;
+        let args: &[&str] = if listing {
+            &["cmake", "-N", "-L", "out"]
+        } else {
+            &["cmake", "-S", ".", "-B", "out"]
+        };
+        let args: Vec<BString> = args.iter().map(|arg| BString::from(*arg)).collect();
+        assert_eq!(crate::run(&args, host.clone()), 1, "listing={listing}");
+        let out = host.stream_bytes(Stream::Stdout).to_string();
+        let err = host.stream_bytes(Stream::Stderr).to_string();
+        assert!(
+            err.contains(
+                "CMake Error: Parse error in cache file /work/out/CMakeCache.txt on line 2. Offending entry: Y:BOOL\n"
+            ),
+            "{err}"
+        );
+        if listing {
+            assert!(
+                out.contains("-- Cache values\nA:STRING=1\nB:STRING=2\n"),
+                "{out}"
+            );
+        } else {
+            assert!(out.contains("-- A=1 B=2\n"), "{out}");
+            assert!(
+                out.contains("-- Configuring incomplete, errors occurred!\n"),
+                "{out}"
+            );
+            assert!(!out.contains("-- Configuring done"), "{out}");
+            assert!(!out.contains("-- Generating done"), "{out}");
+        }
+    }
+    Ok(())
+}
+
+/// `CMAKE_CACHEFILE_DIR` and the cache version entries come from a loaded
+/// cache. A first configure does not see them. A cache file without the
+/// version entries gives `0` for the major and minor versions only.
+#[test]
+fn cache_save_entries_are_visible_only_from_a_loaded_cache() -> HostResult<()> {
+    let host = crate::driver_tests::project_host();
+    host.seed_file(
+        Path::new("/work/CMakeLists.txt"),
+        b"cmake_minimum_required(VERSION 4.5)\nmessage(STATUS \"D=[${CMAKE_CACHEFILE_DIR}] M=[${CMAKE_CACHE_MAJOR_VERSION}] N=[${CMAKE_CACHE_MINOR_VERSION}] P=[${CMAKE_CACHE_PATCH_VERSION}]\")\nproject(demo NONE)\n",
+    )?;
+    host.seed_file(Path::new("/work/old/CMakeCache.txt"), b"A:STRING=1\n")?;
+    let run = |dir: &str| {
+        let before = host.stream_bytes(Stream::Stdout).len();
+        let args = ["cmake", "-S", ".", "-B", dir].map(BString::from);
+        assert_eq!(
+            crate::run(&args, host.clone()),
+            0,
+            "{}",
+            host.stream_bytes(Stream::Stderr)
+        );
+        host.stream_bytes(Stream::Stdout)
+            .get(before..)
+            .map(|bytes| String::from_utf8_lossy(bytes).into_owned())
+            .unwrap_or_default()
+    };
+    let first = run("out");
+    assert!(first.contains("-- D=[] M=[] N=[] P=[]\n"), "{first}");
+    let saved = BString::from(host.read(
+        Path::new("/work/out/CMakeCache.txt"),
+        ReadRange::All { limit: 1 << 20 },
+    )?)
+    .to_string();
+    for entry in [
+        "CMAKE_CACHEFILE_DIR:INTERNAL=/work/out\n",
+        "CMAKE_CACHE_MAJOR_VERSION:INTERNAL=4\n",
+        "CMAKE_CACHE_MINOR_VERSION:INTERNAL=5\n",
+        "CMAKE_CACHE_PATCH_VERSION:INTERNAL=1\n",
+    ] {
+        assert!(saved.contains(entry), "{entry}: {saved}");
+    }
+    let second = run("out");
+    assert!(
+        second.contains("-- D=[/work/out] M=[4] N=[5] P=[1]\n"),
+        "{second}"
+    );
+    let old = run("old");
+    assert!(old.contains("-- D=[] M=[0] N=[0] P=[]\n"), "{old}");
+    Ok(())
+}
