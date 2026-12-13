@@ -8,7 +8,7 @@ use super::generated_art::{self as art, PERCH, Role, TINY};
 impl Frame<'_> {
     pub(super) fn perch(&self) -> Canvas {
         let mut sky = Canvas::new(self.width, 2);
-        let span = 2 * (self.width - 8);
+        let span = 2 * self.width.saturating_sub(8);
         let goal = 8 + self.scaled(span);
         let start = 8 + self.scale(self.previous, span);
         let age = self.age();
@@ -61,7 +61,8 @@ impl Frame<'_> {
         for step in &art::NEST_STEPS {
             let layer = usize::from(step.stage);
             if layer <= stage {
-                let glow = self.state == State::Running && age < 5 && stage - layer <= 1;
+                let glow =
+                    self.state == State::Running && age < 5 && stage.saturating_sub(layer) <= 1;
                 let fg = if glow { Role::Glow } else { step.fg };
                 canvas.put(step.col.into(), step.row.into(), step.glyph, fg, step.bg);
             }
@@ -128,12 +129,12 @@ impl Frame<'_> {
         } else if stage == 0 && cycle < 10 {
             at_home(canvas, home, tick);
         } else if stage == 0 && cycle < 16 {
-            fly(canvas, home, target, cycle - 10, true);
+            fly(canvas, home, target, cycle.saturating_sub(10), true);
         } else if let Some(place) = active {
             match cycle {
-                41..=46 if age > 10 => fly(canvas, target, home, cycle - 41, false),
+                41..=46 if age > 10 => fly(canvas, target, home, cycle.saturating_sub(41), false),
                 47..=51 if age > 10 => at_home(canvas, home, tick),
-                52..=57 if age > 10 => fly(canvas, home, target, cycle - 52, true),
+                52..=57 if age > 10 => fly(canvas, home, target, cycle.saturating_sub(52), true),
                 _ => {
                     let phase = if age < 5 { age } else { tick % 14 };
                     let pose = match phase {

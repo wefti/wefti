@@ -74,7 +74,7 @@ impl Frame<'_> {
                 } else {
                     "_"
                 };
-                let yarn = "~".repeat(1 + self.scaled(self.width - 12));
+                let yarn = "~".repeat(1 + self.scaled(self.width.saturating_sub(12)));
                 if tall {
                     vec![
                         " /\\_/\\".into(),
@@ -91,7 +91,7 @@ impl Frame<'_> {
                     1 => "o ",
                     _ => " .",
                 };
-                let road = self.width - 10;
+                let road = self.width.saturating_sub(10);
                 let lit = self.scaled(road);
                 let lamps: String = (0..road)
                     .map(|i| {
@@ -119,7 +119,8 @@ impl Frame<'_> {
             Art::Train => {
                 let smoke = if tick % 8 < 4 { "o ." } else { ". o" };
                 let wheels = if tick % 4 < 2 { "o-O" } else { "O-o" };
-                let margin = " ".repeat(self.scaled(self.width - if tall { 15 } else { 10 }));
+                let margin =
+                    " ".repeat(self.scaled(self.width.saturating_sub(if tall { 15 } else { 10 })));
                 if tall {
                     let panes: String = (0..3)
                         .map(|i| if i < self.scaled(3) { '*' } else { '-' })
@@ -140,7 +141,7 @@ impl Frame<'_> {
                     _ => '=',
                 };
                 if tall && art == Art::Weaver {
-                    let x = self.scaled(self.width - 14);
+                    let x = self.scaled(self.width.saturating_sub(14));
                     let margin = " ".repeat(x);
                     let weave: String = (0..6)
                         .map(|i| if i < self.scaled(6) { 'x' } else { '.' })
@@ -151,7 +152,7 @@ impl Frame<'_> {
                         format!("{margin}       \\____/"),
                     ]
                 } else {
-                    let thread = "~".repeat(self.scaled(self.width - 7));
+                    let thread = "~".repeat(self.scaled(self.width.saturating_sub(7)));
                     vec![format!("{thread}{wing}(')>-")]
                 }
             }

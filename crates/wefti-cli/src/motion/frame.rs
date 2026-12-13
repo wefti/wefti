@@ -53,7 +53,9 @@ impl Style {
         Self {
             basic: setting(host, b"COLORTERM").is_empty()
                 && !setting(host, b"TERM").contains("256color"),
-            color: host.env_get(b"NO_COLOR").is_none(),
+            color: host
+                .env_get(b"NO_COLOR")
+                .is_none_or(|value| value.is_empty()),
             light,
             ascii: progress == "ascii" || matches!(locale.as_str(), "c" | "posix"),
             art: match progress.as_str() {
@@ -157,7 +159,15 @@ fn fit(text: &str, width: usize, ascii: bool) -> String {
         .map(|c| {
             if (ascii && !c.is_ascii())
                 || c.is_control()
-                || matches!(c, '\u{2028}'..='\u{202e}' | '\u{2066}'..='\u{2069}')
+                || matches!(
+                    c,
+                    '\u{061c}'
+                        | '\u{200b}'..='\u{200f}'
+                        | '\u{2028}'..='\u{202e}'
+                        | '\u{2060}'..='\u{2064}'
+                        | '\u{2066}'..='\u{2069}'
+                        | '\u{feff}'
+                )
             {
                 '?'
             } else {
@@ -213,7 +223,9 @@ impl Frame<'_> {
                 State::Running => "◆",
             };
             rail.push_str(&style.paint(self.state.tone(), tip));
-            rail.push_str(&style.paint(Tone::Muted, &empty.repeat(width - filled - 1)));
+            rail.push_str(
+                &style.paint(Tone::Muted, &empty.repeat(width.saturating_sub(filled + 1))),
+            );
         }
         rail
     }
@@ -234,7 +246,7 @@ impl Frame<'_> {
         let secs = self.elapsed.as_secs();
         let clock = format!("{}:{:02}", secs / 60, secs % 60);
         if width >= text.len() + clock.len() + 2 {
-            text.push_str(&" ".repeat(width - text.len() - clock.len()));
+            text.push_str(&" ".repeat(width.saturating_sub(text.len() + clock.len())));
             text.push_str(&clock);
         }
         style.paint(self.state.tone(), &fit(&text, width, true))
@@ -248,7 +260,11 @@ impl Frame<'_> {
             State::Running if self.running > 1 && width >= active.len() + 12 => {
                 format!(
                     "{active}  {}",
-                    fit(self.label, width - active.len() - 2, style.ascii)
+                    fit(
+                        self.label,
+                        width.saturating_sub(active.len() + 2),
+                        style.ascii,
+                    )
                 )
             }
             State::Running => fit(self.label, width, style.ascii),
@@ -277,7 +293,12 @@ impl Frame<'_> {
             self.detail(style, width),
         ];
         if side >= 24 {
-            for (line, text) in lines.iter_mut().skip((rows - 5) / 2).step_by(2).zip(status) {
+            for (line, text) in lines
+                .iter_mut()
+                .skip(rows.saturating_sub(5) / 2)
+                .step_by(2)
+                .zip(status)
+            {
                 line.push_str("   ");
                 line.push_str(&text);
             }
@@ -386,6 +407,14 @@ mod tests {
             }
         }
         assert_eq!(fit("RUN  混合", 8, false), "RUN  混");
+        assert_eq!(
+            fit(
+                "a\u{202E}b\u{2067}c\u{200F}d\u{200B}e\u{FEFF}f\u{061C}g\u{200E}h\u{2060}i",
+                40,
+                false
+            ),
+            "a?b?c?d?e?f?g?h?i"
+        );
     }
 
     #[test]

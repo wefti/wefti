@@ -59,10 +59,12 @@ Set `WEFTI_PROGRESS` for `wefti build` or `wefti test`.
 | `cat` (default) | A kitten unwinds a ball of yarn as work finishes. |
 | `cabin` | Lights come on in the cabin and along the path. |
 | `train` | A train lays track as work finishes. A red signal shows a failure. |
+| `weaver` | A bird builds a nest as work finishes. |
+| `perch` | A small bird hops along its perch as work finishes. |
 
 On macOS or Linux, run `WEFTI_PROGRESS=train wefti build build-wefti`. In PowerShell, run `$env:WEFTI_PROGRESS = 'train'` before the build command.
 
-Use `weaver` for a bird that builds a nest, `perch` for a small bird, or `ascii` for ASCII art. Use `--no-motion` for one run or `WEFTI_PROGRESS=off` for plain output. The scene appears after 150 ms of work. Animation uses standard error and turns off when you redirect that stream or set `CI`. [Terminal progress options](docs/TOOLING.md#terminal-progress)
+Use `ascii` for ASCII art. Use `--no-motion` for one run or `WEFTI_PROGRESS=off` for plain output. The scene appears after 150 ms of work. Animation uses standard error and turns off when you redirect that stream or set `CI`. [Terminal progress options](docs/TOOLING.md#terminal-progress)
 
 ### Use compatibility commands
 

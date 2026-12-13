@@ -297,7 +297,7 @@ mod tests {
             for failed in [false, true] {
                 let host = PureHost::default();
                 host.env_set(b"WEFTI_PROGRESS", Some(name.as_bytes()));
-                host.env_set(b"NO_COLOR", Some(b""));
+                host.env_set(b"NO_COLOR", Some(b"1"));
                 host.env_set(b"COLUMNS", Some(b"100"));
                 host.env_set(b"LINES", Some(b"24"));
                 let mut scene = Scene::for_terminal(&host, "Build").unwrap();
@@ -324,6 +324,26 @@ mod tests {
                 assert_eq!(result.contains('!'), failed);
                 assert_eq!(result.contains("•▾•"), !failed && name == "weaver");
             }
+        }
+    }
+
+    #[test]
+    fn empty_no_color_keeps_the_scene_colors() {
+        for (value, color) in [
+            (None, true),
+            (Some(b"".as_slice()), true),
+            (Some(b"1"), false),
+        ] {
+            let host = PureHost::default();
+            host.env_set(b"NO_COLOR", value);
+            host.env_set(b"COLUMNS", Some(b"100"));
+            host.env_set(b"LINES", Some(b"24"));
+            let mut scene = Scene::for_terminal(&host, "Build").unwrap();
+            scene.start(&host);
+            host.sleep(GRACE);
+            scene.tick(&host, 1, 2, 1, "compile");
+            let log = String::from_utf8(host.stream_bytes(STDERR).to_vec()).unwrap();
+            assert_eq!(log.contains("\x1b[0m"), color, "{value:?}");
         }
     }
 

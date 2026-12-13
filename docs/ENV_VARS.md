@@ -96,7 +96,7 @@ Wefti ignores an invalid hermetic allow entry and prints a warning.
 | --- | --- |
 | `WEFTI_ORACLE_MODE` | Set to `1` to force compatibility mode even when invoked as `wefti`. |
 | `WEFTI_DIAGNOSTICS` | In native mode, select `cmake` or `rich`. Defaults to `rich` on a terminal stderr and `cmake` otherwise. |
-| `NO_COLOR`, `CLICOLOR_FORCE` | Non-empty `NO_COLOR` disables rich diagnostic colors. `CLICOLOR_FORCE=1` forces those colors and takes priority over `NO_COLOR`. For terminal progress, any set `NO_COLOR` removes the scene colors. |
+| `NO_COLOR`, `CLICOLOR_FORCE` | Non-empty `NO_COLOR` disables rich diagnostic colors. `CLICOLOR_FORCE=1` forces those colors and takes priority over `NO_COLOR`. A non-empty `NO_COLOR` also removes the terminal progress scene colors. |
 | `WEFTI_NO_MOTION` | Set to `1`, `yes`, `on`, or `true` to disable the scene for `wefti build` and `wefti test`. |
 | `WEFTI_PROGRESS` | Select `cat` (default), `cabin`, `train`, `weaver`, or `perch`. Use `ascii` for an ASCII scene or `off` for plain output. The setting applies to `wefti build` and `wefti test`. |
 | `WEFTI_THEME` | Set `light` or `dark` for the scene colors. By default, a `COLORFGBG` background value of `7` or `15` selects `light`. Other values select `dark`. |
