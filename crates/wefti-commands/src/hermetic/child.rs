@@ -46,16 +46,15 @@ const COPY_TOOLS: &[&[u8]] = &[
     b"copy_if_newer",
 ];
 
-/// Tools that do not start a process. The fallback check makes the working
-/// directory and each operand a write path.
+/// Tools that do not start a process and that take each path as an operand.
+/// The fallback check makes the working directory and each operand a write
+/// path.
+///
+/// A tool that reads a path from an option value, a response file, or a list
+/// file is not in this list, for example `bin2c` or `cmake_ninja_dyndep`.
+/// Strict mode denies it as an unchecked operation.
 const GENERATOR_TOOLS: &[&[u8]] = &[
-    b"bin2c",
-    b"cmake_cl_compile_depends",
     b"cmake_copy_f90_mod",
-    b"cmake_depends",
-    b"cmake_echo_color",
-    b"cmake_ninja_depends",
-    b"cmake_ninja_dyndep",
     b"cmake_progress_report",
     b"cmake_progress_start",
     b"cmake_symlink_executable",
@@ -110,7 +109,6 @@ const PLAIN_VALUE_OPTIONS: &[&[u8]] = &[
     b"--default-directory-permissions",
     b"--log-level",
     b"--preset",
-    b"--workflow",
 ];
 
 pub(super) fn settings(
@@ -210,7 +208,12 @@ pub(super) fn check(
     Ok(())
 }
 
-fn entry_point(command: &Command<'_>) -> Option<&'static str> {
+/// The programs that the Wefti binary supplies.
+const ENTRY_POINTS: &[&str] = &["wefti", "cmake", "ctest", "cpack", "ccmake", "wefti-lsp"];
+
+/// Return the Wefti entry point that `command` starts, if any. Windows file
+/// names do not have case.
+fn entry_point(command: &Command<'_>, windows: bool) -> Option<&'static str> {
     [&command.program, &command.executable]
         .into_iter()
         .find_map(|path| {
@@ -223,14 +226,15 @@ fn entry_point(command: &Command<'_>) -> Option<&'static str> {
                 path.file_name()
             };
             let name = name?.to_str()?;
-            ["wefti", "cmake", "ctest", "cpack", "ccmake"]
-                .into_iter()
-                .find(|entry| *entry == name)
+            ENTRY_POINTS
+                .iter()
+                .copied()
+                .find(|entry| *entry == name || (windows && entry.eq_ignore_ascii_case(name)))
         })
 }
 
 fn check_one<'a>(host: &HermeticHost, command: &Command<'a>) -> HostResult<Option<Command<'a>>> {
-    let Some(entry) = entry_point(command) else {
+    let Some(entry) = entry_point(command, host.windows) else {
         return Ok(None);
     };
     let args = command.args;
@@ -251,11 +255,12 @@ fn check_one<'a>(host: &HermeticHost, command: &Command<'a>) -> HostResult<Optio
             Ok(None)
         }
         ("wefti" | "cmake", _) => {
-            check_options(host, command)?;
+            check_options(host, command, entry)?;
             Ok(None)
         }
         // A direct `ctest`, `cpack`, or `ccmake` is the same program as
-        // `wefti ctest`, `wefti cpack`, or `wefti ccmake`.
+        // `wefti ctest`, `wefti cpack`, or `wefti ccmake`. `wefti-lsp` reads
+        // projects and can start a configure.
         (name, _) => {
             check_subcommand(host, command, name.as_bytes(), args)?;
             Ok(None)
@@ -287,8 +292,21 @@ fn check_subcommand(
     Ok(())
 }
 
-fn check_options(host: &HermeticHost, command: &Command<'_>) -> HostResult<()> {
+/// Check a `cmake` or `wefti` command line that is not a `-E` tool or a
+/// native subcommand.
+///
+/// Only a configure gets the hermetic checks in the child. A script, build,
+/// install, workflow, or other mode runs without them, so strict mode denies
+/// it as an unchecked operation.
+fn check_options(host: &HermeticHost, command: &Command<'_>, entry: &str) -> HostResult<()> {
     let local = |value: &[u8]| command.cwd.join(path::to_native(value));
+    let mode = |option: &[u8]| {
+        unchecked(
+            host,
+            ViolationKind::UnapprovedProcess,
+            &[entry.as_bytes(), b" ", option].concat(),
+        )
+    };
     let mut args = command.args.iter().map(|arg| arg.as_slice());
     let mut configure = false;
     let mut build_dir = false;
@@ -296,17 +314,20 @@ fn check_options(host: &HermeticHost, command: &Command<'_>) -> HostResult<()> {
         let (option, attached) = split_option(arg);
         let mut value = || attached.or_else(|| args.next());
         match option {
-            b"-P" => {
-                if let Some(script) = value() {
-                    host.guard_path(&local(script))?;
+            b"-P" | b"--install" | b"--open" => {
+                if let Some(file) = value() {
+                    host.guard_path(&local(file))?;
                 }
-                return Ok(());
+                return mode(option);
             }
             b"--build" => {
                 if let Some(dir) = value() {
                     host.guard_write_path(&local(dir))?;
                 }
-                return Ok(());
+                return mode(option);
+            }
+            b"--workflow" | b"--find-package" | b"--system-information" => {
+                return mode(option);
             }
             b"-B" | b"--prefix" | b"--graphviz" | b"--profiling-output" | b"--trace-redirect" => {
                 build_dir |= option == b"-B";
@@ -314,7 +335,7 @@ fn check_options(host: &HermeticHost, command: &Command<'_>) -> HostResult<()> {
                     host.guard_write_path(&local(dir))?;
                 }
             }
-            b"-S" | b"-C" | b"--install" | b"--toolchain" => {
+            b"-S" | b"-C" | b"--toolchain" => {
                 configure |= option == b"-S";
                 if let Some(file) = value() {
                     host.guard_path(&local(file))?;
@@ -436,16 +457,33 @@ fn check_tool<'a>(
             let decision = host.audit(|audit, site| audit.check_registry(site));
             require_allowed(decision, ViolationKind::RegistryRead)?;
         }
-        _ => {
-            if !GENERATOR_TOOLS.contains(&name) {
-                // The tool can start a process, for example a compiler or a
-                // linker, or the tool is unknown.
-                unchecked(
-                    host,
-                    ViolationKind::UnapprovedProcess,
-                    &[b"cmake -E ", name].concat(),
-                )?;
+        b"cmake_echo_color" => {
+            // The other arguments are text. `--progress-num=` writes below
+            // the progress directory.
+            for dir in rest
+                .iter()
+                .filter_map(|arg| arg.strip_prefix(b"--progress-dir="))
+            {
+                host.guard_write_path(&local(dir))?;
             }
+        }
+        _ if GENERATOR_TOOLS.contains(&name) => {
+            // These tools read each argument as an operand, also an argument
+            // that starts with `-`.
+            host.guard_write_path(&command.cwd)?;
+            for file in rest {
+                host.guard_write_path(&local(file))?;
+            }
+        }
+        _ => {
+            // The tool can start a process, for example a compiler or a
+            // linker, it can read a path that this check does not parse, or
+            // the tool is unknown.
+            unchecked(
+                host,
+                ViolationKind::UnapprovedProcess,
+                &[b"cmake -E ", name].concat(),
+            )?;
             host.guard_write_path(&command.cwd)?;
             for file in files() {
                 host.guard_write_path(&local(file))?;
@@ -514,11 +552,14 @@ fn check_tar(host: &HermeticHost, cwd: &Path, args: &[BString]) -> HostResult<()
     if flags.contains(&b'x') {
         host.guard_write_path(cwd)?;
     }
-    let mut members = false;
+    // Parse the options as the tool does: before `--`, each argument that
+    // starts with `--` is an option at any position, and each other argument
+    // is a member, also one that starts with `-`.
+    let mut options = true;
     for arg in rest {
-        if !members && arg == "--" {
-            members = true;
-        } else if !members && arg.starts_with(b"-") {
+        if options && arg == "--" {
+            options = false;
+        } else if options && arg.starts_with(b"--") {
             if let Some(list) = arg.strip_prefix(b"--files-from=") {
                 // The policy does not check the members that the list file
                 // names, and the file can change after a check.
@@ -529,11 +570,8 @@ fn check_tar(host: &HermeticHost, cwd: &Path, args: &[BString]) -> HostResult<()
                 )?;
                 host.guard_path(&local(list))?;
             }
-        } else {
-            members = true;
-            if create {
-                host.guard_path(&local(arg))?;
-            }
+        } else if create {
+            host.guard_path(&local(arg))?;
         }
     }
     Ok(())

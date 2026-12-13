@@ -1875,8 +1875,27 @@ fn child_run(
     args: &[&str],
 ) -> HostResult<(Result<RunRequest, String>, HermeticRuntime)> {
     // PureHost reports PureOS by default. The child uses native file URLs.
-    let (inner, runtime) = setup_on(mode, cfg!(windows))?;
-    for name in ["cmake", "curl", "wefti", "ctest", "cpack", "ccmake"] {
+    child_run_on(mode, cfg!(windows), program, args)
+}
+
+fn child_run_on(
+    mode: HermeticMode,
+    windows: bool,
+    program: &str,
+    args: &[&str],
+) -> HostResult<(Result<RunRequest, String>, HermeticRuntime)> {
+    let (inner, runtime) = setup_on(mode, windows)?;
+    for name in [
+        "cmake",
+        "curl",
+        "wefti",
+        "ctest",
+        "cpack",
+        "ccmake",
+        "wefti-lsp",
+        "CMake.EXE",
+        "Wefti-LSP.exe",
+    ] {
         inner.symlink(&absolute("/bin/approved"), &absolute("/bin").join(name))?;
     }
     inner.seed_file(&absolute("/outside/evil"), b"")?;
@@ -2133,7 +2152,12 @@ fn strict_denies_child_operations_that_the_policy_cannot_check() -> HostResult<(
             "WEFTI_HERMETIC_PROCESS",
         ),
         ("wefti", &["--version"], "allowed"),
-        ("cmake", &["-P", "/project/CMakeLists.txt"], "allowed"),
+        // Only a configure gets the hermetic checks in the child.
+        (
+            "cmake",
+            &["-P", "/project/CMakeLists.txt"],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
     ];
     for (program, args, expected) in cases {
         let (child, runtime) = child_run(HermeticMode::Strict, program, args)?;
@@ -2171,6 +2195,272 @@ fn strict_checks_a_direct_ctest_cpack_or_ccmake_as_the_wefti_subcommand() -> Hos
                 );
             }
         }
+    }
+    Ok(())
+}
+
+#[test]
+fn strict_denies_a_child_mode_that_runs_without_the_hermetic_checks() -> HostResult<()> {
+    let cases: &[(&str, &[&str], &str)] = &[
+        ("cmake", &["-P", "/project/CMakeLists.txt"], "PROCESS"),
+        ("cmake", &["-P/project/CMakeLists.txt"], "PROCESS"),
+        ("wefti", &["-DX=1", "-P", "x.cmake"], "PROCESS"),
+        ("cmake", &["--build", "/build"], "PROCESS"),
+        ("cmake", &["--build=/build", "--target", "all"], "PROCESS"),
+        ("cmake", &["--install", "/build"], "PROCESS"),
+        (
+            "cmake",
+            &["--install", "/build", "--prefix", "/build/out"],
+            "PROCESS",
+        ),
+        ("cmake", &["--workflow", "--preset", "default"], "PROCESS"),
+        ("cmake", &["--workflow", "default"], "PROCESS"),
+        ("cmake", &["--open", "/build"], "PROCESS"),
+        (
+            "cmake",
+            &["--find-package", "-DNAME=Z", "-DMODE=EXIST"],
+            "PROCESS",
+        ),
+        ("cmake", &["--system-information", "info.txt"], "PROCESS"),
+        // An out-of-tree path keeps its own code.
+        ("cmake", &["-P", "/private/data"], "READ"),
+        ("cmake", &["--build", "/private/build"], "WRITE"),
+        ("cmake", &["--install", "/private/build"], "READ"),
+        // A configure keeps the hermetic checks in the child.
+        ("cmake", &["-S", "/project", "-B", "/build/sub"], "allowed"),
+        ("cmake", &["--version"], "allowed"),
+    ];
+    for (program, args, expected) in cases {
+        let expected = match *expected {
+            "allowed" => "allowed".to_string(),
+            code => format!("WEFTI_HERMETIC_{code}"),
+        };
+        let (child, runtime) = child_run(HermeticMode::Strict, program, args)?;
+        let code = child.map_or_else(|code| code, |_| "allowed".into());
+        assert_eq!(code, expected, "{program} {args:?}");
+        assert_eq!(
+            runtime.denied(),
+            expected != "allowed",
+            "{program} {args:?}"
+        );
+    }
+    for args in [["-P", "x.cmake"], ["--build", "/build"]] {
+        let (child, runtime) = child_run(HermeticMode::Warn, "cmake", &args)?;
+        assert!(child.is_ok(), "cmake {args:?}");
+        assert!(!runtime.denied());
+        let records = runtime.host.state().auditor.records().len();
+        assert_eq!(records, 1, "cmake {args:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn strict_checks_wefti_lsp_as_a_native_subcommand() -> HostResult<()> {
+    let cases: &[(&[&str], &str)] = &[
+        (&[], "WEFTI_HERMETIC_PROCESS"),
+        (&["--stdio"], "WEFTI_HERMETIC_PROCESS"),
+        (&["--version"], "allowed"),
+    ];
+    for (args, expected) in cases {
+        let (child, runtime) = child_run(HermeticMode::Strict, "wefti-lsp", args)?;
+        let code = child.map_or_else(|code| code, |_| "allowed".into());
+        assert_eq!(code, *expected, "wefti-lsp {args:?}");
+        assert_eq!(
+            runtime.denied(),
+            *expected != "allowed",
+            "wefti-lsp {args:?}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
+fn strict_matches_an_entry_point_name_without_case_on_windows() -> HostResult<()> {
+    let cases: &[(&str, &[&str])] = &[
+        ("CMake.EXE", &["-P", "x.cmake"]),
+        ("CMake.EXE", &["-E", "bin2c", "x"]),
+        ("Wefti-LSP.exe", &["--stdio"]),
+    ];
+    for (program, args) in cases {
+        let (child, runtime) = child_run_on(HermeticMode::Strict, true, program, args)?;
+        let code = child.map_or_else(|code| code, |_| "allowed".into());
+        assert_eq!(code, "WEFTI_HERMETIC_PROCESS", "{program} {args:?}");
+        assert!(runtime.denied(), "{program} {args:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn strict_checks_each_tar_member_and_list_file_as_the_tool_parses_them() -> HostResult<()> {
+    let cases: &[(&[&str], &str)] = &[
+        // `--files-from=` is an option at any position before `--`.
+        (
+            &[
+                "-E",
+                "tar",
+                "cf",
+                "/build/a.tar",
+                "/project/CMakeLists.txt",
+                "--files-from=/build/list",
+            ],
+            "WEFTI_HERMETIC_READ",
+        ),
+        (
+            &[
+                "-E",
+                "tar",
+                "cf",
+                "/build/a.tar",
+                "dummy",
+                "--files-from=/private/list",
+            ],
+            "WEFTI_HERMETIC_READ",
+        ),
+        // After `--`, the tool reads the argument as a member name.
+        (
+            &[
+                "-E",
+                "tar",
+                "cf",
+                "/build/a.tar",
+                "--",
+                "--files-from=/build/list",
+            ],
+            "allowed",
+        ),
+        // The tool reads an argument that starts with one `-` as a member.
+        (
+            &["-E", "tar", "cf", "/build/a.tar", "-/../../private/data"],
+            "WEFTI_HERMETIC_READ",
+        ),
+        (
+            &[
+                "-E",
+                "tar",
+                "cf",
+                "/build/a.tar",
+                "/project/CMakeLists.txt",
+                "/private/data",
+            ],
+            "WEFTI_HERMETIC_READ",
+        ),
+        (
+            &[
+                "-E",
+                "tar",
+                "cf",
+                "/build/a.tar",
+                "--format=pax",
+                "/project/CMakeLists.txt",
+            ],
+            "allowed",
+        ),
+    ];
+    for (args, expected) in cases {
+        let (child, runtime) = child_run(HermeticMode::Strict, "cmake", args)?;
+        let code = child.map_or_else(|code| code, |_| "allowed".into());
+        assert_eq!(code, *expected, "cmake {args:?}");
+        assert_eq!(runtime.denied(), *expected != "allowed", "cmake {args:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn strict_denies_a_tool_that_reads_a_path_from_an_option_value() -> HostResult<()> {
+    let cases: &[(&[&str], &str)] = &[
+        (
+            &[
+                "-E",
+                "bin2c",
+                "--template-file=/private/data",
+                "/build/out.c",
+            ],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        (
+            &["-E", "bin2c", "@/private/args.rsp"],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        (
+            &[
+                "-E",
+                "cmake_ninja_dyndep",
+                "--tdi=/build/tdi.json",
+                "--lang=CXX",
+                "--dd=/private/out.dd",
+            ],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        (
+            &[
+                "-E",
+                "cmake_ninja_depends",
+                "--tdi=/build/tdi.json",
+                "--pp=/private/data",
+                "--dep=/build/a.d",
+            ],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        (
+            &[
+                "-E",
+                "cmake_depends",
+                "Unix Makefiles",
+                "/project",
+                "/project",
+            ],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        (
+            &[
+                "-E",
+                "cmake_cl_compile_depends",
+                "--dep-file=/private/a.d",
+                "--working-dir=/build",
+            ],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        // `--progress-dir=` names a directory that the tool writes.
+        (
+            &[
+                "-E",
+                "cmake_echo_color",
+                "--progress-dir=/private/dir",
+                "--progress-num=1",
+                "Building",
+            ],
+            "WEFTI_HERMETIC_WRITE",
+        ),
+        (
+            &[
+                "-E",
+                "cmake_echo_color",
+                "--progress-dir=/build/CMakeFiles",
+                "--progress-num=1",
+                "/private/data",
+            ],
+            "allowed",
+        ),
+        // A generator tool reads an operand that starts with `-` as a path.
+        (
+            &[
+                "-E",
+                "cmake_symlink_executable",
+                "app",
+                "-/../../private/link",
+            ],
+            "WEFTI_HERMETIC_WRITE",
+        ),
+        (
+            &["-E", "cmake_progress_start", "/build/CMakeFiles", "3"],
+            "allowed",
+        ),
+    ];
+    for (args, expected) in cases {
+        let (child, runtime) = child_run(HermeticMode::Strict, "cmake", args)?;
+        let code = child.map_or_else(|code| code, |_| "allowed".into());
+        assert_eq!(code, *expected, "cmake {args:?}");
+        assert_eq!(runtime.denied(), *expected != "allowed", "cmake {args:?}");
     }
     Ok(())
 }
