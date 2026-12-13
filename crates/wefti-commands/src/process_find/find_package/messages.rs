@@ -188,8 +188,12 @@ impl ConfigSearch<'_> {
                 &list_lines(&files),
             ]);
         }
-        let mut configs = self.cps_names.clone();
-        configs.extend_from_slice(&self.configs);
+        // CMake lists the candidate files of each name together, in search order.
+        let configs: Vec<_> = self
+            .descriptions
+            .iter()
+            .map(|(file, _)| file.clone())
+            .collect();
         let requested = self
             .request
             .version

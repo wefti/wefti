@@ -991,6 +991,27 @@ get_property(missing GLOBAL PROPERTY PACKAGES_NOT_FOUND)
 }
 
 #[test]
+fn find_package_lists_the_candidate_files_of_each_name_together() -> HostResult<()> {
+    let (host, mut interp) = setup_package();
+    assert_eq!(
+        run(
+            &host,
+            &mut interp,
+            "find_package(QT NAMES Qt6 qt5 REQUIRED)"
+        )?,
+        1
+    );
+    let stderr = host
+        .stream_bytes(Stream::Stderr)
+        .to_str_lossy()
+        .into_owned();
+    let list = "    Qt6.cps\n    qt6.cps\n    Qt6Config.cmake\n    qt6-config.cmake\n    \
+                qt5.cps\n    qt5Config.cmake\n    qt5-config.cmake\n";
+    assert!(stderr.contains(list), "{stderr}");
+    Ok(())
+}
+
+#[test]
 fn find_package_handles_disabled_optional_and_required_packages() -> HostResult<()> {
     for (script, code, found, message) in [
         ("find_package(Missing CONFIG QUIET)", 0, Some("0"), ""),
