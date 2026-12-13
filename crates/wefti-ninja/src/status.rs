@@ -1,5 +1,6 @@
 // SPDX-License-Identifier: MIT OR Apache-2.0
 
+use std::borrow::Cow;
 use std::fmt::Write as _;
 use std::time::Duration;
 
@@ -14,6 +15,8 @@ pub(crate) struct Status<'a> {
     partial: bool,
     template: String,
     terminal: bool,
+    /// Whether standard output is a terminal, so labels must not control it.
+    sanitize: bool,
     width: usize,
     origin: Duration,
     pub(crate) total: usize,
@@ -34,9 +37,10 @@ impl<'a> Status<'a> {
         plain: bool,
         progress: Option<&'a dyn crate::BuildProgress>,
     ) -> Self {
+        let sanitize = host.is_terminal(Stream::Stdout);
         let terminal = !plain
             && progress.is_none()
-            && host.is_terminal(Stream::Stdout)
+            && sanitize
             && !host
                 .env_get(b"TERM")
                 .is_some_and(|term| term.as_slice() == b"dumb");
@@ -51,6 +55,7 @@ impl<'a> Status<'a> {
             partial: false,
             template,
             terminal,
+            sanitize,
             width: host.terminal_width(Stream::Stdout).unwrap_or(80),
             origin,
             total: 0,
@@ -166,7 +171,11 @@ impl<'a> Status<'a> {
 
     fn line(&mut self, label: &str, live: bool) {
         let mut line = self.prefix();
-        line.push_str(label);
+        if self.sanitize {
+            line.push_str(&terminal_safe(label));
+        } else {
+            line.push_str(label);
+        }
         if self.console {
             self.held = Some((line, live));
         } else {
@@ -248,6 +257,46 @@ impl<'a> Status<'a> {
     }
 }
 
+/// Return `true` for a character that can change how a terminal shows text.
+///
+/// These are the control characters, which include the escape character of
+/// ANSI and OSC sequences, and the Unicode bidirectional and format
+/// characters, which can change the visible order of text.
+fn controls_terminal(character: char) -> bool {
+    character.is_control()
+        || matches!(
+            character,
+            '\u{061C}'
+                | '\u{200B}'..='\u{200F}'
+                | '\u{2028}'..='\u{202E}'
+                | '\u{2060}'..='\u{2069}'
+                | '\u{FEFF}'
+        )
+}
+
+/// Replace each character of `label` that can control a terminal with `?`.
+///
+/// A `build.ninja` file is untrusted input, so its descriptions must not
+/// change the terminal state.
+fn terminal_safe(label: &str) -> Cow<'_, str> {
+    if label.chars().any(controls_terminal) {
+        Cow::Owned(
+            label
+                .chars()
+                .map(|character| {
+                    if controls_terminal(character) {
+                        '?'
+                    } else {
+                        character
+                    }
+                })
+                .collect(),
+        )
+    } else {
+        Cow::Borrowed(label)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -264,6 +313,35 @@ mod tests {
         assert_eq!(
             host.stream_bytes(Stream::Stdout).as_slice(),
             b"1/2 0 1 0.000  50% % Compile a\n"
+        );
+    }
+
+    #[test]
+    fn terminal_labels_cannot_control_the_terminal() {
+        let label = "CC \x1b]8;;https://e.invalid\x07a\x1b[2J\u{202E}b\u{2067}c\u{200F}d\u{200B}e\u{FEFF}f\u{061C}g\u{2028}h\u{2060}i\r\nj";
+        let host = PureHost::new("/b".into(), "/wefti".into());
+        let mut status = Status::new(&host, Duration::ZERO, false, None);
+        // A dumb terminal shows each finished edge on its own line.
+        status.sanitize = true;
+        status.total = 1;
+        status.start(label, false);
+        status.finish(label, false, b"");
+        assert_eq!(
+            host.stream_bytes(Stream::Stdout).to_string(),
+            "[1/1] CC ?]8;;https://e.invalid?a?[2J?b?c?d?e?f?g?h?i??j\n"
+        );
+    }
+
+    #[test]
+    fn captured_labels_keep_their_bytes() {
+        let host = PureHost::new("/b".into(), "/wefti".into());
+        let mut status = Status::new(&host, Duration::ZERO, false, None);
+        status.total = 1;
+        status.start("a\x1b[1mb\u{202E}c", false);
+        status.finish("a\x1b[1mb\u{202E}c", false, b"");
+        assert_eq!(
+            host.stream_bytes(Stream::Stdout).to_string(),
+            "[1/1] a\x1b[1mb\u{202E}c\n"
         );
     }
 }
