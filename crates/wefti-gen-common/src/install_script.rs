@@ -11,6 +11,8 @@ mod export_tests;
 #[cfg(test)]
 mod file_set_tests;
 #[cfg(test)]
+mod regex_tests;
+#[cfg(test)]
 mod strip_tests;
 pub use supplementary::write_supplementary_outputs;
 
@@ -538,11 +540,15 @@ fn raw_arguments(out: &mut BString, values: &[BString]) {
 }
 
 /// Append a `REGEX` value as `cmInstallCommand` does: double each backslash
-/// and keep all other bytes.
+/// and keep the other bytes, so a `${...}` reference expands at install time.
+///
+/// CMake 4.5.1 writes a `"` in the value as is, so the rest of the value
+/// becomes script code. This function escapes each `"`. A value without `"`
+/// is the same as in CMake 4.5.1.
 fn regex_quote(out: &mut BString, value: &[u8]) {
     out.push(b'"');
     for &byte in value {
-        if byte == b'\\' {
+        if matches!(byte, b'\\' | b'"') {
             out.push(b'\\');
         }
         out.push(byte);
