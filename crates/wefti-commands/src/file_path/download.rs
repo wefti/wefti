@@ -436,6 +436,7 @@ fn set_status(cx: &mut Cx<'_>, name: Option<&[u8]>, code: i32, message: &str) {
 fn status_message(code: i32, stderr: &[u8], default_verify: bool) -> String {
     let message = match code {
         0 => "No error",
+        1 => "Unsupported protocol",
         3 => "URL using bad/illegal format or missing URL",
         5 => "Could not resolve proxy",
         6 => "Could not resolve hostname",
@@ -547,6 +548,65 @@ mod tests {
                     .as_slice()
                     .into()
             )
+        );
+        Ok(())
+    }
+
+    #[test]
+    fn download_of_an_unlisted_scheme_disables_every_protocol()
+    -> Result<(), Box<dyn std::error::Error>> {
+        let host = Arc::new(PureHost::default());
+        let captured = Arc::new(Mutex::new(Vec::new()));
+        let sink = Arc::clone(&captured);
+        host.set_command_handler(move |_, request, _| {
+            if let (Ok(mut calls), Some(command)) = (sink.lock(), request.pipeline.first()) {
+                calls.push(command.args.clone());
+            }
+            // curl stops with code 1 when `--proto` disables the protocol.
+            Ok(RunOutput {
+                results: vec![ProcessResult::Exited(1)],
+                stderr: b"curl: (1) Protocol \"all\" disabled\n".to_vec(),
+                ..RunOutput::default()
+            })
+        })?;
+        let script = Path::new("/work/all.cmake");
+        host.seed_file(
+            script,
+            br#"file(DOWNLOAD "all://example.invalid/f" "/work/f" STATUS st)
+file(WRITE "/work/status.txt" "${st}")"#,
+        )?;
+        let mut interp = Interp::new(
+            InterpConfig {
+                host: host.clone(),
+                mode: RunMode::Script,
+                cmake_root: "/cmake".into(),
+                cmake_command: "/cmake/bin/cmake".into(),
+                cwd: "/work".into(),
+                limits: Default::default(),
+                diag: Default::default(),
+                services: Default::default(),
+                defines: Vec::new(),
+                script_args: Vec::new(),
+            },
+            crate::register_all,
+        );
+        assert_eq!(interp.run_script(script).exit_code, 0);
+        let calls = captured.lock().map_err(|_| "poisoned")?.clone();
+        let [args] = calls.as_slice() else {
+            return Err("Expected one curl invocation.".into());
+        };
+        assert!(
+            args.windows(4)
+                .any(|flags| flags == ["--proto", "-all", "--proto-redir", "-all"]),
+            "{args:?}"
+        );
+        assert_eq!(
+            wefti_host::Host::read(
+                host.as_ref(),
+                Path::new("/work/status.txt"),
+                wefti_host::ReadRange::All { limit: 64 }
+            )?,
+            br#"1;"Unsupported protocol""#
         );
         Ok(())
     }

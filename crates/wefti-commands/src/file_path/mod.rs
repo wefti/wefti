@@ -78,9 +78,16 @@ fn status(cx: &Cx<'_>, message: &[u8]) {
     }
 }
 
+/// Return the curl options that limit a transfer and its redirects to the
+/// protocol of `url`.
+///
+/// Only `http`, `https`, `ftp`, `ftps`, and `file` URLs can use a protocol. An
+/// `http` URL can go to `https`. A URL without a scheme can use `http` or
+/// `https`. A different scheme, which includes the curl keywords `all` and
+/// `default`, disables each protocol, so curl stops with code 1.
 fn curl_protocol_flags(url: &[u8]) -> Vec<BString> {
     // Without `://`, curl reads `host:port/path` as an address and guesses the protocol.
-    let Some(scheme) = url
+    let scheme = url
         .find(b"://")
         .and_then(|end| url.get(..end))
         .filter(|scheme| {
@@ -89,20 +96,20 @@ fn curl_protocol_flags(url: &[u8]) -> Vec<BString> {
                     .iter()
                     .all(|&byte| byte.is_ascii_alphanumeric() || matches!(byte, b'+' | b'-' | b'.'))
         })
-        .map(<[u8]>::to_ascii_lowercase)
-    else {
-        return Vec::new();
-    };
-    let protocols: BString = if scheme == b"http" {
-        "=http,https".into()
-    } else {
-        [b"=".as_slice(), &scheme].concat().into()
+        .map(<[u8]>::to_ascii_lowercase);
+    let protocols = match scheme.as_deref() {
+        None | Some(b"http") => "=http,https",
+        Some(b"https") => "=https",
+        Some(b"ftp") => "=ftp",
+        Some(b"ftps") => "=ftps",
+        Some(b"file") => "=file",
+        Some(_) => "-all",
     };
     vec![
         "--proto".into(),
-        protocols.clone(),
+        protocols.into(),
         "--proto-redir".into(),
-        protocols,
+        protocols.into(),
     ]
 }
 
@@ -139,7 +146,47 @@ mod protocol_tests {
             flags("file:///tmp/a"),
             ["--proto", "=file", "--proto-redir", "=file"]
         );
-        assert!(flags("example.invalid/a").is_empty());
-        assert!(flags("example.invalid:8080/a").is_empty());
+        for url in [
+            "example.invalid/a",
+            "example.invalid:8080/a",
+            "example.invalid/a?next=file:///etc/passwd",
+        ] {
+            assert_eq!(
+                flags(url),
+                ["--proto", "=http,https", "--proto-redir", "=http,https"],
+                "{url}"
+            );
+        }
+        for (url, protocols) in [
+            ("https://example.invalid/a", "=https"),
+            ("FTP://example.invalid/a", "=ftp"),
+            ("ftps://example.invalid/a", "=ftps"),
+        ] {
+            assert_eq!(
+                flags(url),
+                ["--proto", protocols, "--proto-redir", protocols],
+                "{url}"
+            );
+        }
+    }
+
+    #[test]
+    fn curl_transfers_reject_other_schemes_and_protocol_keywords() {
+        for url in [
+            "all://example.invalid/a",
+            "ALL://example.invalid/a",
+            "default://example.invalid/a",
+            "gopher://127.0.0.1:6379/_FLUSHALL",
+            "smb://example.invalid/share/a",
+            "dict://example.invalid:11211/stat",
+            "ldap://example.invalid/a",
+            "scp://example.invalid/a",
+        ] {
+            let flags: Vec<_> = super::curl_protocol_flags(url.as_bytes())
+                .iter()
+                .map(ToString::to_string)
+                .collect();
+            assert_eq!(flags, ["--proto", "-all", "--proto-redir", "-all"], "{url}");
+        }
     }
 }
