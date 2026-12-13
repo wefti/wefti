@@ -765,6 +765,8 @@ fn require_allowed(decision: AuditDecision, kind: ViolationKind) -> HostResult<(
 pub(crate) enum Pin {
     None,
     Script,
+    /// A hash from the fetch lock file. Only the native fetch observer makes this pin.
+    #[cfg(all(feature = "native", any(unix, windows)))]
     Lock,
 }
 
@@ -774,6 +776,7 @@ impl Pin {
     /// send data.
     fn authorizes(self, mode: HermeticMode) -> bool {
         match self {
+            #[cfg(all(feature = "native", any(unix, windows)))]
             Self::Lock => true,
             Self::Script => mode != HermeticMode::Strict,
             Self::None => false,
