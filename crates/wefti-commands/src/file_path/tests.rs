@@ -2389,3 +2389,105 @@ fn file_generate_input_records_listfile_dependency() -> TestResult {
     );
     Ok(())
 }
+
+/// Return a project-mode interpreter with all commands and the process
+/// working directory `/work/third`.
+#[cfg(feature = "archive")]
+fn project_interpreter() -> (Arc<PureHost>, Interp) {
+    let cwd = "/work/third";
+    let host = Arc::new(PureHost::new(cwd.into(), "/cmake/bin/cmake".into()));
+    let interp = Interp::new(
+        InterpConfig::new(
+            host.clone(),
+            RunMode::Configure,
+            "/cmake",
+            "/cmake/bin/cmake",
+            cwd,
+        ),
+        crate::register_all,
+    );
+    (host, interp)
+}
+
+/// Configure `/work/src` into `/work/build` and return the exit code.
+#[cfg(feature = "archive")]
+fn configure_from_third_directory(
+    host: &PureHost,
+    interp: &mut Interp,
+    code: &str,
+) -> Result<i32, wefti_host::HostError> {
+    let source = format!("cmake_minimum_required(VERSION 4.5)\nproject(check NONE)\n{code}");
+    host.seed_file(Path::new("/work/src/CMakeLists.txt"), source.as_bytes())?;
+    Ok(interp
+        .run_configure(Path::new("/work/src"), Path::new("/work/build"), &[])
+        .exit_code)
+}
+
+#[test]
+#[cfg(feature = "archive")]
+fn file_archive_errors_stop_configure() -> TestResult {
+    // A `SEND_ERROR` fails configure but does not stop it.
+    let (host, mut interp) = project_interpreter();
+    let code = "message(SEND_ERROR control)\nfile(WRITE /work/after.txt after)\n";
+    assert_eq!(configure_from_third_directory(&host, &mut interp, code)?, 1);
+    assert!(
+        host.metadata(Path::new("/work/after.txt"), Follow::No)
+            .is_ok()
+    );
+    // CMake 4.5.1 stops at each `file(ARCHIVE_*)` error, also in project mode.
+    for command in [
+        "file(ARCHIVE_CREATE OUTPUT out.tar PATHS data FORMAT bogus)",
+        "file(ARCHIVE_CREATE OUTPUT out.tar PATHS data COMPRESSION GZip COMPRESSION_LEVEL 99)",
+        "file(ARCHIVE_CREATE OUTPUT out.tar PATHS missing)",
+        "file(ARCHIVE_CREATE OUTPUT out.tar PATHS data BOGUS)",
+        "file(ARCHIVE_EXTRACT INPUT data DESTINATION out)",
+        "file(ARCHIVE_EXTRACT INPUT data ENCODING bogus)",
+    ] {
+        let (host, mut interp) = project_interpreter();
+        host.seed_file(Path::new("/work/third/data"), b"not an archive")?;
+        let code = format!("{command}\nfile(WRITE /work/after.txt after)\n");
+        assert_eq!(
+            configure_from_third_directory(&host, &mut interp, &code)?,
+            1,
+            "{command}"
+        );
+        assert!(
+            host.metadata(Path::new("/work/after.txt"), Follow::No)
+                .is_err(),
+            "{command}: {}",
+            host.stream_bytes(Stream::Stderr)
+        );
+    }
+    Ok(())
+}
+
+#[test]
+#[cfg(feature = "archive")]
+fn file_archive_extract_reads_a_relative_input_below_the_working_directory() -> TestResult {
+    let (host, mut interp) = project_interpreter();
+    host.seed_file(Path::new("/work/third/data.txt"), b"payload")?;
+    let code = r#"
+file(ARCHIVE_CREATE OUTPUT out.tar PATHS data.txt)
+file(ARCHIVE_EXTRACT INPUT out.tar DESTINATION restored)
+"#;
+    assert_eq!(
+        configure_from_third_directory(&host, &mut interp, code)?,
+        0,
+        "{}",
+        host.stream_bytes(Stream::Stderr)
+    );
+    // `OUTPUT` and `INPUT` use the working directory, and `DESTINATION` uses
+    // the current binary directory.
+    assert!(
+        host.metadata(Path::new("/work/third/out.tar"), Follow::No)
+            .is_ok()
+    );
+    assert_eq!(
+        host.read(
+            Path::new("/work/build/restored/data.txt"),
+            ReadRange::All { limit: 32 }
+        )?,
+        b"payload"
+    );
+    Ok(())
+}

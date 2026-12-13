@@ -19,7 +19,28 @@ use wefti_regex::{MatchOptions, Regex};
 
 use super::{Result, error, file::binary_destination};
 
+/// `file(ARCHIVE_CREATE)`. CMake 4.5.1 stops processing after each error of
+/// this subcommand.
 pub(super) fn create(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
+    let result = create_archive(cx, args);
+    fatal_on_error(cx, result)
+}
+
+/// `file(ARCHIVE_EXTRACT)`. CMake 4.5.1 stops processing after each error of
+/// this subcommand.
+pub(super) fn extract(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
+    let result = extract_archive_command(cx, args);
+    fatal_on_error(cx, result)
+}
+
+fn fatal_on_error(cx: &mut Cx<'_>, result: Result) -> Result {
+    if result.is_err() {
+        cx.set_fatal();
+    }
+    result
+}
+
+fn create_archive(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
     let request = KeywordParser::new()
         .keyword("OUTPUT", Slot::Single)
         .keyword("PATHS", Slot::Multi)
@@ -278,7 +299,7 @@ fn supported_encoding(encoding: &[u8]) -> bool {
     encoding.eq_ignore_ascii_case(b"UTF-8") || encoding.eq_ignore_ascii_case(b"OEM")
 }
 
-pub(super) fn extract(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
+fn extract_archive_command(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
     let request = KeywordParser::new()
         .keyword("INPUT", Slot::Single)
         .keyword("DESTINATION", Slot::Single)
@@ -307,7 +328,10 @@ pub(super) fn extract(cx: &mut Cx<'_>, args: &[&[u8]]) -> Result {
         verbose: false,
         touch: request.flag("TOUCH"),
     };
-    let archive_path = cx.resolve_path(input);
+    // A relative input names a file below the working directory of the
+    // process, not below the current source directory.
+    let cwd = cx.host().initial_cwd();
+    let archive_path = cx.resolve_path(&from_native(&cwd.join(to_native(input))));
     let encoding = encoding(cx, &request);
     let operation_error = || {
         if options.list_only {
