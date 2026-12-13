@@ -1180,6 +1180,30 @@ fn runs_and_shows_a_program_name_by_its_path_entry() -> TestResult {
 }
 
 #[test]
+fn resolves_windows_path_entries_with_semicolon_and_exe_suffix() -> TestResult {
+    let host = tree("add_test(tool mytool --flag)\n")?;
+    let mut system = host.system();
+    system.sysname = "Windows".into();
+    host.set_system(system)?;
+    host.seed_file(Path::new("/tools/mytool.exe"), b"")?;
+    host.env_set(b"PATH", Some(b"/missing;\"/tools\";/other"));
+    let programs = Arc::new(Mutex::new(Vec::new()));
+    let seen = programs.clone();
+    host.set_command_handler(move |_, request, _| {
+        seen.lock()
+            .map_err(|_| HostError::unsupported("Cannot record command."))?
+            .push(request.pipeline[0].program.clone());
+        Ok(output(ProcessResult::Exited(0), b"ok\n"))
+    })?;
+    assert_eq!(invoke(&host, &["-V"]), 0);
+    assert_eq!(
+        *programs.lock().map_err(|_| "lock")?,
+        [BString::from("/tools/mytool.exe")]
+    );
+    Ok(())
+}
+
+#[test]
 fn output_on_failure_writes_no_blank_line_after_a_test_that_did_not_run() -> TestResult {
     let host = tree(
         r#"

@@ -228,7 +228,7 @@ pub(crate) fn request(
     resolve_program(host, test, &mut command, options);
     // CTest runs and reports a program name without a directory part by its full path.
     if let Some(found) = find_in_path(host, &test.directory, &command.program) {
-        command.program = from_native(&found);
+        command.program = wefti_host::path::from_native_cmake(&found);
     }
     let cwd = test.working_directory();
     let timeout = parse_timeout(test.property(b"TIMEOUT")).or(options.timeout);
@@ -279,13 +279,40 @@ pub(crate) fn find_in_path(
     if program.is_absolute() {
         return None;
     }
-    let search = to_native(&host.env_get(b"PATH").unwrap_or_default());
-    std::env::split_paths(&search)
-        .map(|dir| base.join(dir).join(&program))
-        .find(|file| {
-            host.metadata(file, Follow::Yes)
-                .is_ok_and(|metadata| metadata.kind == FileKind::File)
-        })
+    let windows = host.system().sysname.starts_with(b"Windows");
+    let raw = host.env_get(b"PATH").unwrap_or_default();
+    let is_file = |file: &std::path::Path| {
+        host.metadata(file, Follow::Yes)
+            .is_ok_and(|metadata| metadata.kind == FileKind::File)
+    };
+    let separator = if windows { b';' } else { b':' };
+    for entry in raw.as_slice().split(|byte| *byte == separator) {
+        let entry = if windows {
+            entry
+                .strip_prefix(b"\"")
+                .and_then(|rest| rest.strip_suffix(b"\""))
+                .unwrap_or(entry)
+        } else {
+            entry
+        };
+        if windows && entry.is_empty() {
+            continue;
+        }
+        let dir = to_native(entry);
+        let file = base.join(dir).join(&program);
+        if is_file(&file) {
+            return Some(file);
+        }
+        if windows && file.extension().is_none() {
+            let mut executable = file.into_os_string();
+            executable.push(".exe");
+            let executable = std::path::PathBuf::from(executable);
+            if is_file(&executable) {
+                return Some(executable);
+            }
+        }
+    }
+    None
 }
 
 pub(crate) fn resolve_program_at(
