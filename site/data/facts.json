@@ -36,10 +36,10 @@
     "note": "Install commands use this release. The project, parity, and benchmark facts are the v0.4.0 receipts."
   },
   "playground": {
-    "version": "0.4.1",
-    "wasmSizeBytes": 5965446,
-    "wasmGzipSizeBytes": 2533693,
-    "sha256": "2e6852980e6d0fc5774d7901ae007024b4f8f7a5d7ea8fa0dffd8b6831735a4e"
+    "version": "0.4.2",
+    "wasmSizeBytes": 5983908,
+    "wasmGzipSizeBytes": 2543198,
+    "sha256": "4283c5b2d1a75abe6935efc9da169b18ee62749e9230166c77ff5819f2ef3743"
   },
   "install": {
     "platforms": [
