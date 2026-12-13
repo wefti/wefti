@@ -373,3 +373,25 @@ endif()
         pure.stream_bytes(Stream::Stderr)
     );
 }
+
+#[test]
+fn windows_env_guards_match_case_insensitively() {
+    let (pure, host) = host();
+    let mut system = pure.system();
+    system.sysname = "Windows".into();
+    pure.set_system(system).unwrap();
+    let cmake = cmake_exe();
+    let base = request(&cmake, &["-E", "compare_files", "a.txt", "same.txt"]);
+    for (name, value) in [
+        ("wefti_hermetic", "strict"),
+        ("wefti_exec_log", "calls.jsonl"),
+    ] {
+        let mut req = base.clone();
+        req.env.push((name.into(), value.into()));
+        assert_eq!(
+            host.run(&req, &mut |_, _| {}).map(|output| output.results),
+            Ok(vec![ProcessResult::Exited(SPAWNED)]),
+            "{name}={value}"
+        );
+    }
+}

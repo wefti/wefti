@@ -392,8 +392,8 @@ fn check_tool<'a>(
         }
         b"cmake_copy_f90_mod" => {
             if let [module, stamp, _compiler @ ..] = rest {
-                for source in f90_module_files(module) {
-                    host.guard_path(&command.cwd.join(source))?;
+                for source in f90_module_files(&command.cwd, module) {
+                    host.guard_path(&source)?;
                 }
                 let stamp = local(stamp);
                 host.guard_write_entry(&stamp)?;
@@ -470,14 +470,16 @@ fn rm_operands(args: &[BString]) -> impl Iterator<Item = &BString> {
 }
 
 /// Return the files that `cmake -E cmake_copy_f90_mod <module>` can read,
-/// relative to the working directory or absolute.
+/// joined with `cwd` as `copy_f90_mod` joins them.
 ///
-/// The tool replaces the file name of `<module>` with a lowercase and an
-/// uppercase module file name. A name with a module suffix keeps the suffix,
-/// and other names get `.mod`.
-fn f90_module_files(module: &[u8]) -> Vec<PathBuf> {
-    let module = path::to_native(module);
-    let Some(name) = module.file_name() else {
+/// The tool reads the file name from `cwd.join(module)` (so `.` uses the name
+/// of `cwd`), then replaces the file name of the raw `module` operand with a
+/// lowercase and an uppercase module file name before joining with `cwd`. A
+/// name with a module suffix keeps the suffix, and other names get `.mod`.
+fn f90_module_files(cwd: &Path, module: &[u8]) -> Vec<PathBuf> {
+    let module_arg = path::to_native(module);
+    let module_path = cwd.join(&module_arg);
+    let Some(name) = module_path.file_name() else {
         return Vec::new();
     };
     let name = path::from_native(Path::new(name));
@@ -491,7 +493,7 @@ fn f90_module_files(module: &[u8]) -> Vec<PathBuf> {
     ];
     names
         .iter()
-        .map(|name| module.with_file_name(path::to_native(name)))
+        .map(|name| cwd.join(module_arg.with_file_name(path::to_native(name))))
         .collect()
 }
 

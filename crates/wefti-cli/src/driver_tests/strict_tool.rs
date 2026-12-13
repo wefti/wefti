@@ -297,5 +297,29 @@ fn check_exec_log(host: NativeHost, root: &Path) -> HostResult<()> {
         assert_eq!(run(&argv, Arc::clone(&host)), 0);
         assert_eq!(host.metadata(&log, Follow::No).is_ok(), written, "{log:?}");
     }
+    // A tool cannot create a symlinked parent directory during the run and
+    // redirect WEFTI_EXEC_LOG outside the writable root after it exits.
+    let escape = build.join("escape");
+    let escaped_log = escape.join("pwn.jsonl");
+    host.env_set(b"WEFTI_EXEC_LOG", Some(&path::from_native(&escaped_log)));
+    let link_argv = vec![
+        BString::from("cmake"),
+        BString::from("-E"),
+        BString::from("create_symlink"),
+        path::from_native(&outside),
+        path::from_native(&escape),
+    ];
+    let code = run(&link_argv, Arc::clone(&host));
+    if !cfg!(windows) {
+        assert_eq!(code, 0);
+    }
+    assert!(
+        host.metadata(&outside.join("pwn.jsonl"), Follow::No)
+            .is_err()
+    );
+    assert!(
+        host.metadata(&outside.join("pwn.jsonl.lock"), Follow::No)
+            .is_err()
+    );
     Ok(())
 }

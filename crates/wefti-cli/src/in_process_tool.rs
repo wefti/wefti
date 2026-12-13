@@ -129,6 +129,10 @@ impl InProcessToolEHost {
             return None;
         };
         let (dash_e, args) = command.args.split_first()?;
+        let windows = self.inner.system().sysname == b"Windows";
+        let env_name_is = |key: &BString, expected: &[u8]| {
+            key.as_slice() == expected || (windows && key.eq_ignore_ascii_case(expected))
+        };
         if dash_e != b"-E".as_slice()
             || !read_only_arguments(args)
             || req.timeout.is_some()
@@ -139,8 +143,8 @@ impl InProcessToolEHost {
                 Output::Capture | Output::Inherit | Output::Null | Output::SharedWithStdout
             )
             || req.env.iter().any(|(key, value)| {
-                (key == "WEFTI_EXEC_LOG" && !value.is_empty())
-                    || (key == "WEFTI_HERMETIC" && value == "strict")
+                (env_name_is(key, b"WEFTI_EXEC_LOG") && !value.is_empty())
+                    || (env_name_is(key, b"WEFTI_HERMETIC") && value == "strict")
             })
             || !req.cwd.is_absolute()
             || !self.is_self(&command.program)

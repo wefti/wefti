@@ -161,18 +161,15 @@ fn run_with_persona(
     else {
         return run_tool(argv, tool, persona, shim_handoff, host);
     };
-    // Under strict hermetic checks, the log is a write like each other write.
-    if let Some(strict) = wefti_commands::StrictToolHost::from_env(Arc::clone(&host))
-        && !exec_log::log_paths(host.as_ref(), &log)
-            .iter()
-            .all(|path| strict.allows_write(path))
-    {
-        return run_tool(argv, tool, persona, shim_handoff, host);
-    }
+    // Capture the strict hermetic policy before the tool runs so the tool
+    // cannot relax it, and enforce it after the tool finishes on the
+    // canonicalized parent directory.
+    let strict = wefti_commands::StrictToolHost::from_env(Arc::clone(&host));
     let start = host.monotonic();
     let code = run_tool(argv, tool, persona, shim_handoff, Arc::clone(&host));
     exec_log::append_exec_log(
         host.as_ref(),
+        strict.as_ref(),
         &log,
         &exec_log::ExecLogEntry {
             argv,

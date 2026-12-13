@@ -225,7 +225,8 @@ endforeach()
     ] {
         let package = Path::new("/work/output").join(file);
         let extracted = Path::new("/work/extracted").join(root);
-        let entries = list_command_archive(host.as_ref(), &package, Vec::new(), None).unwrap();
+        let entries =
+            list_command_archive(host.as_ref(), &package, Vec::new(), None, true).unwrap();
         assert_eq!(entries, [BString::from(format!("{root}/hook.txt"))]);
         extract(host.as_ref(), &package, &extracted);
         assert_eq!(
@@ -1053,7 +1054,8 @@ endif()
 "#,
     );
     assert_eq!(invoke(host.clone(), &[]), 0);
-    let entries = |path| list_command_archive(host.as_ref(), Path::new(path), Vec::new(), None);
+    let entries =
+        |path| list_command_archive(host.as_ref(), Path::new(path), Vec::new(), None, true);
     assert_eq!(
         entries("/work/demo-Tools Kit.tar")?,
         [

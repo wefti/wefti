@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::path::{Path, PathBuf};
+use std::path::Path;
 use std::time::Duration;
 
 use wefti_base::BString;
@@ -41,22 +41,23 @@ pub(crate) struct ExecLogEntry<'a> {
 /// On Unix, restrict access to the file owner.
 /// On Windows, use a trusted directory with private access controls.
 /// A logging error leaves the tool's output and exit code intact.
-pub(crate) fn append_exec_log(host: &dyn Host, path: &[u8], entry: &ExecLogEntry<'_>) {
+pub(crate) fn append_exec_log(
+    host: &dyn Host,
+    strict: Option<&wefti_commands::StrictToolHost>,
+    path: &[u8],
+    entry: &ExecLogEntry<'_>,
+) {
     let requested = host.initial_cwd().join(to_native(path));
-    let _ = append_at_path(host, &requested, &json_line(entry));
-}
-
-/// Return the log file and the lock file that `append_exec_log` writes for
-/// the `WEFTI_EXEC_LOG` value `path`.
-pub(crate) fn log_paths(host: &dyn Host, path: &[u8]) -> [PathBuf; 2] {
-    let log = host.initial_cwd().join(to_native(path));
-    let mut lock = log.clone().into_os_string();
-    lock.push(".lock");
-    [log, lock.into()]
+    let _ = append_at_path(host, strict, &requested, &json_line(entry));
 }
 
 #[cfg(not(any(unix, windows)))]
-fn append_at_path(_host: &dyn Host, _path: &Path, _line: &[u8]) -> std::io::Result<()> {
+fn append_at_path(
+    _host: &dyn Host,
+    _strict: Option<&wefti_commands::StrictToolHost>,
+    _path: &Path,
+    _line: &[u8],
+) -> std::io::Result<()> {
     // The native log needs private creation and a no-follow open in one operation.
     Err(std::io::ErrorKind::Unsupported.into())
 }
@@ -76,16 +77,27 @@ mod private_log {
     const REPAIR_CHUNK_BYTES: u64 = 256 * 1024;
     const MAX_RECORD_BYTES: u64 = 16 * 1024 * 1024;
 
-    pub(super) fn append_at_path(host: &dyn Host, requested: &Path, line: &[u8]) -> io::Result<()> {
+    pub(super) fn append_at_path(
+        host: &dyn Host,
+        strict: Option<&wefti_commands::StrictToolHost>,
+        requested: &Path,
+        line: &[u8],
+    ) -> io::Result<()> {
         let parent = requested.parent().ok_or(ErrorKind::InvalidInput)?;
         let parent = host
-            .canonicalize(parent)
+            .canonicalize_fresh(parent)
             .map_err(|error| io::Error::from(error.kind))?;
         let name = requested.file_name().ok_or(ErrorKind::InvalidInput)?;
         let path = parent.join(name);
         let mut lock_name = name.to_os_string();
         lock_name.push(".lock");
-        write_locked_log(host, &parent.join(lock_name), &path, line)
+        let lock_path = parent.join(lock_name);
+        if let Some(strict) = strict
+            && (!strict.allows_write(&path) || !strict.allows_write(&lock_path))
+        {
+            return Err(ErrorKind::PermissionDenied.into());
+        }
+        write_locked_log(host, &lock_path, &path, line)
     }
 
     /// Open the lock and log with native file options and write under the lock.
@@ -440,11 +452,11 @@ mod tests {
         host.write(&target, b"unchanged", WriteMode::CreateNew)?;
         match host.symlink(&target, &lock) {
             Ok(()) => {
-                append_exec_log(host, &log_name, &entry);
+                append_exec_log(host, None, &log_name, &entry);
                 assert!(host.metadata(&path, Follow::No).is_err());
                 host.remove_file(&lock)?;
                 host.symlink(&target, &path)?;
-                append_exec_log(host, &log_name, &entry);
+                append_exec_log(host, None, &log_name, &entry);
                 assert_eq!(host.read(&target, range)?, b"unchanged");
                 host.remove_file(&path)?;
             }
@@ -453,7 +465,7 @@ mod tests {
             Err(error) => return Err(error),
         }
 
-        append_exec_log(host, &log_name, &entry);
+        append_exec_log(host, None, &log_name, &entry);
         #[cfg(unix)]
         for private in [&path, &lock] {
             assert_eq!(host.metadata(private, Follow::No)?.mode & 0o7777, 0o600);
@@ -466,7 +478,7 @@ mod tests {
         );
         assert!(!String::from_utf8_lossy(&first).contains("secret"));
         host.write(&path, b"{\"argv\":[", WriteMode::Append)?;
-        append_exec_log(host, &log_name, &entry);
+        append_exec_log(host, None, &log_name, &entry);
         assert_eq!(host.read(&path, range)?, first.repeat(2));
         Ok(())
     }

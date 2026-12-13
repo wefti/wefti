@@ -856,7 +856,8 @@ set(CPACK_DEBIAN_PART/VARIANT_FILE_NAME adjusted)
             host.as_ref(),
             Path::new("/work/adjusted.deb"),
             Vec::new(),
-            None
+            None,
+            true,
         )
         .expect("read Debian archive"),
         [

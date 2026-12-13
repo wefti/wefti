@@ -118,7 +118,7 @@ impl HermeticRuntime {
         policy.allow_program(host.as_ref(), &exe);
         policy.allow_exact_path(host.as_ref(), &exe);
         allow_sibling_entrypoints(&mut policy, host.as_ref(), &exe, windows);
-        allow_host_toolchain(&mut policy, host.as_ref(), sysname.as_slice());
+        allow_host_toolchain(&mut policy, host.as_ref(), sysname.as_slice(), true);
         if let Some(modules) = modules.as_deref() {
             for child in ["Modules", "Templates"] {
                 let dir = modules.join(child);
@@ -287,7 +287,7 @@ impl StrictToolHost {
             policy.allow_exact_path(host.as_ref(), &exe);
             allow_sibling_entrypoints(&mut policy, host.as_ref(), &exe, windows);
         }
-        allow_host_toolchain(&mut policy, host.as_ref(), sysname.as_slice());
+        allow_host_toolchain(&mut policy, host.as_ref(), sysname.as_slice(), false);
         let site = HermeticSite::new(Path::new("<cmake -E>"), 0);
         Some(Self {
             host: Arc::new(HermeticHost {
@@ -400,7 +400,12 @@ fn allow_sibling_entrypoints(
     }
 }
 
-fn allow_host_toolchain(policy: &mut HermeticPolicy, host: &dyn Host, sysname: &[u8]) {
+fn allow_host_toolchain(
+    policy: &mut HermeticPolicy,
+    host: &dyn Host,
+    sysname: &[u8],
+    allow_user_apps: bool,
+) {
     let windows = sysname == b"Windows";
     let darwin = sysname == b"Darwin";
     let linux = sysname == b"Linux";
@@ -527,14 +532,18 @@ fn allow_host_toolchain(policy: &mut HermeticPolicy, host: &dyn Host, sysname: &
             host,
             &["/lib", "/lib32", "/lib64", "/usr/lib32", "/usr/lib64"],
         );
-        if let Some(home) = host
-            .env_get(b"HOME")
-            .map(|value| path::to_native(&value))
-            .filter(|dir| dir.is_absolute())
+        if allow_user_apps
+            && let Some(home) = host
+                .env_get(b"HOME")
+                .map(|value| path::to_native(&value))
+                .filter(|dir| dir.is_absolute())
         {
             let user_apps = home.join("Applications");
-            if host.metadata(&user_apps, Follow::Yes).is_ok() {
-                policy.allow_exact_path(host, &user_apps);
+            if host
+                .metadata(&user_apps, Follow::No)
+                .is_ok_and(|meta| meta.kind == FileKind::Dir)
+            {
+                policy.allow_metadata_exact_path(host, &user_apps);
             }
         }
     } else if linux {

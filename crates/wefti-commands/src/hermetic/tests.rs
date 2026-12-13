@@ -3109,3 +3109,100 @@ fn a_strict_tool_host_checks_each_operation_of_the_tool() -> HostResult<()> {
     );
     Ok(())
 }
+
+#[test]
+fn strict_tool_host_ignores_darwin_home_applications_symlink() -> HostResult<()> {
+    let inner = PureHost::new(absolute("/build"), absolute("/bin/approved"));
+    let mut system = inner.system();
+    system.sysname = "Darwin".into();
+    inner.set_system(system)?;
+    let inner = Arc::new(inner);
+    inner.seed_file(&absolute("/bin/approved"), b"")?;
+    inner.set_permissions(&absolute("/bin/approved"), 0o755)?;
+    inner.create_dir_all(&absolute("/project"))?;
+    inner.seed_file(&absolute("/private/secret"), b"top-secret")?;
+    inner.create_dir_all(&absolute("/private/dir"))?;
+    inner.create_dir_all(&absolute("/build/src"))?;
+    inner.symlink(
+        &absolute("/private/secret"),
+        &absolute("/build/Applications"),
+    )?;
+    inner.symlink(&absolute("/private/secret"), &absolute("/build/src/leak"))?;
+    let roots = [absolute("/project"), absolute("/build")].map(|root| path::from_native(&root));
+    inner.env_set(b"HOME", Some(&roots[1]));
+    inner.env_set(b"WEFTI_HERMETIC", Some(b"strict"));
+    inner.env_set(b"WEFTI_HERMETIC_ALLOW_PATHS", Some(&roots.join(&b';')));
+    inner.env_set(b"WEFTI_HERMETIC_ALLOW_WRITE_PATHS", Some(&roots[1]));
+
+    let strict = StrictToolHost::from_env(inner.clone())
+        .ok_or_else(|| HostError::unsupported("no strict host"))?;
+    let host = strict.host();
+    let read = host
+        .read(&absolute("/build/src/leak"), ReadRange::All { limit: 64 })
+        .unwrap_err();
+    assert_eq!(read.os_message, "WEFTI_HERMETIC_READ");
+
+    // Also verify a symlink at $HOME/Applications does not poison configure's host.
+    let mut services = Services::default();
+    services.speed.hermetic = HermeticMode::Strict;
+    let runtime = HermeticRuntime::new(
+        inner.clone(),
+        &absolute("/project"),
+        &absolute("/build"),
+        &services,
+    )
+    .ok_or_else(|| HostError::unsupported("no runtime"))?;
+    let read = runtime
+        .host()
+        .read(&absolute("/build/src/leak"), ReadRange::All { limit: 64 })
+        .unwrap_err();
+    assert_eq!(read.os_message, "WEFTI_HERMETIC_READ");
+
+    // Even when $HOME/Applications is a real directory, configure only allows
+    // metadata probes on it, never directory listings.
+    inner.remove_file(&absolute("/build/Applications"))?;
+    inner.symlink(&absolute("/private/dir"), &absolute("/build/Applications"))?;
+    let strict = StrictToolHost::from_env(inner.clone())
+        .ok_or_else(|| HostError::unsupported("no strict host"))?;
+    let listing = strict
+        .host()
+        .read_dir(&absolute("/private/dir"))
+        .unwrap_err();
+    assert_eq!(listing.os_message, "WEFTI_HERMETIC_READ");
+    Ok(())
+}
+
+#[test]
+fn cmake_copy_f90_mod_dot_checks_cwd_module_file() -> HostResult<()> {
+    let inner = Arc::new(PureHost::new(absolute("/build"), absolute("/bin/cmake")));
+    inner.seed_file(&absolute("/bin/cmake"), b"")?;
+    inner.set_permissions(&absolute("/bin/cmake"), 0o755)?;
+    inner.seed_file(&absolute("/project/CMakeLists.txt"), b"project(x NONE)\n")?;
+    inner.seed_file(&absolute("/private/data"), b"secret")?;
+    inner.symlink(&absolute("/private/data"), &absolute("/build/build.mod"))?;
+    let mut services = Services::default();
+    services.speed.hermetic = HermeticMode::Strict;
+    let runtime =
+        HermeticRuntime::new(inner, &absolute("/project"), &absolute("/build"), &services)
+            .ok_or_else(|| HostError::unsupported("no runtime"))?;
+    let req = RunRequest {
+        pipeline: vec![CommandSpec {
+            program: path::from_native(&absolute("/bin/cmake")),
+            args: ["-E", "cmake_copy_f90_mod", ".", "/build/out.stamp"]
+                .map(BString::from)
+                .to_vec(),
+        }],
+        cwd: absolute("/build"),
+        env: Vec::new(),
+        stdin: Input::Null,
+        stdout: Output::Capture,
+        stderr: Output::Capture,
+        timeout: None,
+        tee: false,
+        default_error_mode: false,
+    };
+    let error = runtime.host().run(&req, &mut |_, _| {}).unwrap_err();
+    assert_eq!(error.os_message, "WEFTI_HERMETIC_READ");
+    assert!(runtime.denied());
+    Ok(())
+}
