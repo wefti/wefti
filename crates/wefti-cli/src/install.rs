@@ -101,12 +101,9 @@ fn parse(args: &[BString], host: &dyn Host) -> Result<Options, ParseError> {
                     opts.vars.remove(b"CMAKE_INSTALL_PREFIX".as_slice());
                     continue;
                 }
-                let prefix = if raw.starts_with(b"/") {
-                    wefti_base::path_lex::Lexical::new(raw).normalize()
-                } else {
-                    path::from_native_cmake(&resolve_cli_path(host, raw))
-                };
-                (b"CMAKE_INSTALL_PREFIX", prefix)
+                // CMake 4.5.1 gives the value to the install script as it is:
+                // a relative, `..`, or `//` path and trailing slashes stay.
+                (b"CMAKE_INSTALL_PREFIX", raw.into())
             }
             b"--strip" if inline.is_none() => (b"CMAKE_INSTALL_DO_STRIP", "1".into()),
             b"--default-directory-permissions" => {
@@ -405,6 +402,26 @@ mod tests {
             opts.vars.get(b"CMAKE_INSTALL_PREFIX".as_slice()),
             Some(&BString::from("/var/test"))
         );
+    }
+
+    #[test]
+    fn install_prefix_reaches_the_script_unchanged() {
+        let host = PureHost::default();
+        for prefix in ["/p///", "//p", "/p/./q/../r//", "rel///", "..", "./"] {
+            let args: Vec<BString> = ["build", "--prefix", prefix]
+                .into_iter()
+                .map(BString::from)
+                .collect();
+            let opts = match parse(&args, &host) {
+                Ok(opts) => opts,
+                Err(ParseError::Usage(message)) => panic!("usage error: {message}"),
+                Err(ParseError::Permissions) => panic!("permissions error"),
+            };
+            assert_eq!(
+                opts.vars.get(b"CMAKE_INSTALL_PREFIX".as_slice()),
+                Some(&BString::from(prefix))
+            );
+        }
     }
 
     #[test]
