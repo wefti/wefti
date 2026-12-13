@@ -42,7 +42,7 @@ const draftsByExample = new Map();
 const state = {
   exampleId: "hello-cpp20",
   activeFile: "CMakeLists.txt",
-  files: {},
+  files: Object.create(null),
   generator: "Ninja",
   buildType: "Debug",
   activeTab: "ninja",
@@ -61,7 +61,7 @@ const state = {
   editorFocused: false
 };
 
-const $ = (id) => document.getElementById(id);
+const $ = (id) => globalThis.document?.getElementById(id);
 const els = {
   modeBadge: $("mode-badge"),
   modeBadgeText: $("mode-badge-text"),
@@ -146,20 +146,21 @@ function encodeSharePayload(payload) {
   return btoa(bin).replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
 }
 
-function decodeSharePayload(encoded) {
+export function decodeSharePayload(encoded) {
+  if (!encoded || encoded.length > MAX_SHARE_HASH_CHARS) return null;
   const padded = encoded.replaceAll("-", "+").replaceAll("_", "/") + "=".repeat((4 - (encoded.length % 4)) % 4);
   const bin = atob(padded);
   const bytes = new Uint8Array(bin.length);
   for (let i = 0; i < bin.length; i += 1) bytes[i] = bin.charCodeAt(i);
   const parsed = JSON.parse(new TextDecoder().decode(bytes));
-  if (!parsed || typeof parsed !== "object" || !parsed.files || typeof parsed.files !== "object") return null;
-  const cleanFiles = {};
+  if (!parsed || typeof parsed !== "object" || !parsed.files || typeof parsed.files !== "object" || Array.isArray(parsed.files)) return null;
+  const cleanFiles = Object.create(null);
   for (const [k, v] of Object.entries(parsed.files)) {
     if (typeof k !== "string" || !k || k.includes("..") || k.startsWith("/") || k.includes("\\") || typeof v !== "string") return null;
     cleanFiles[k] = v;
   }
   if (!Object.keys(cleanFiles).length) return null;
-  return { files: cleanFiles, activeFile: typeof parsed.activeFile === "string" && parsed.activeFile in cleanFiles ? parsed.activeFile : Object.keys(cleanFiles)[0] };
+  return { files: cleanFiles, activeFile: typeof parsed.activeFile === "string" && Object.hasOwn(cleanFiles, parsed.activeFile) ? parsed.activeFile : Object.keys(cleanFiles)[0] };
 }
 
 function buildShareResult(includeCode = false) {
@@ -250,7 +251,7 @@ function parseLoc(loc) {
   if (Array.isArray(loc)) {
     const withPath = loc.filter((f) => f && typeof f === "object" && (f.path || f.file));
     if (!withPath.length) return null;
-    const preferred = withPath.find((f) => Number(f.line || 0) >= 1 && normalizePath(f.path || f.file) in state.files)
+    const preferred = withPath.find((f) => Number(f.line || 0) >= 1 && Object.hasOwn(state.files, normalizePath(f.path || f.file)))
       || withPath.find((f) => Number(f.line || 0) >= 1)
       || withPath[0];
     return parseLoc(preferred);
@@ -262,7 +263,7 @@ function parseLoc(loc) {
     const line = Number(loc.line || 0);
     const col = Number(loc.column || loc.col || 0);
     const command = loc.command ? String(loc.command) : "";
-    const editable = path in state.files;
+    const editable = Object.hasOwn(state.files, path);
     const coords = line >= 1 ? (col >= 1 && !command ? `${path}:${line}:${col}` : `${path}:${line}`) : path;
     const label = command ? `${coords} (${command})` : coords;
     return { path, rawPath, line: Number.isFinite(line) ? line : 0, col: Number.isFinite(col) ? col : 0, command, editable, label };
@@ -274,7 +275,7 @@ function parseLoc(loc) {
   const col = m[3] ? Number(m[3]) : 0;
   const extra = m[4] ? ` ${m[4]}` : "";
   const coords = col >= 1 ? `${path}:${line}:${col}` : `${path}:${line}`;
-  return { path, rawPath: m[1], line, col, command: "", editable: path in state.files, label: `${coords}${extra}` };
+  return { path, rawPath: m[1], line, col, command: "", editable: Object.hasOwn(state.files, path), label: `${coords}${extra}` };
 }
 
 function locBtn(loc) {
@@ -290,7 +291,7 @@ function jumpTo(file, line, col = 1) {
   const targetLine = Math.max(1, Number(line) || 1);
   const targetCol = Math.max(1, Number(col) || 1);
   const norm = normalizePath(file);
-  if (norm && norm in state.files && norm !== state.activeFile) {
+  if (norm && Object.hasOwn(state.files, norm) && norm !== state.activeFile) {
     state.files[state.activeFile] = els.textarea.value;
     state.activeFile = norm;
     els.textarea.value = state.files[norm] ?? "";
@@ -420,7 +421,7 @@ const syncGen = () => els.genGroup.querySelectorAll("[data-gen]").forEach((b) =>
 
 function saveCurrentDraft() {
   if (!state.exampleId || !Object.keys(state.files).length) return;
-  if (isDirty()) draftsByExample.set(state.exampleId, { files: { ...state.files }, activeFile: state.activeFile });
+  if (isDirty()) draftsByExample.set(state.exampleId, { files: Object.assign(Object.create(null), state.files), activeFile: state.activeFile });
   else draftsByExample.delete(state.exampleId);
 }
 
@@ -430,8 +431,8 @@ function loadExample(id, { discardDraft = false } = {}) {
   const draft = !discardDraft ? draftsByExample.get(ex.id) : null;
   shareHashMatchesCurrent = false;
   state.exampleId = ex.id;
-  state.files = draft ? { ...draft.files } : { ...ex.files };
-  state.activeFile = draft && draft.activeFile in state.files ? draft.activeFile : Object.keys(state.files)[0];
+  state.files = Object.assign(Object.create(null), draft?.files ?? ex.files);
+  state.activeFile = draft && Object.hasOwn(state.files, draft.activeFile) ? draft.activeFile : Object.keys(state.files)[0];
   state.explainSymbol = ex.defaultSymbol || "";
   state.explainReport = null;
   state.explainError = null;
@@ -472,7 +473,7 @@ function currentGenFile(res) {
   const files = res?.files || {};
   const list = orderedGenFiles(res);
   if (!list.length) return null;
-  const name = state.activeGenFile in files ? state.activeGenFile : list[0];
+  const name = Object.hasOwn(files, state.activeGenFile) ? state.activeGenFile : list[0];
   return { name, text: files[name], all: list };
 }
 
@@ -850,7 +851,7 @@ async function runConfigure() {
         state.activeTab = state.lastManualTab || "ninja";
         state.autoSwitchedToDiag = false;
       }
-      if (!(state.activeGenFile in (res.files || {}))) {
+      if (!Object.hasOwn(res.files || {}, state.activeGenFile)) {
         state.activeGenFile = orderedGenFiles(res)[0] || "build.ninja";
       }
       const knownSyms = new Set([
@@ -950,7 +951,7 @@ async function init() {
 
   const params = typeof window !== "undefined" ? new URLSearchParams(window.location.search) : new URLSearchParams();
   const reqExample = params.get("example");
-  if (reqExample && reqExample in PLAYGROUND_EXAMPLES) state.exampleId = reqExample;
+  if (reqExample && Object.hasOwn(PLAYGROUND_EXAMPLES, reqExample)) state.exampleId = reqExample;
   loadExample(state.exampleId, { discardDraft: true });
   const reqGen = params.get("gen");
   if (reqGen === "Ninja" || reqGen === "Ninja Multi-Config") {
@@ -1149,4 +1150,4 @@ async function init() {
   await runConfigure();
 }
 
-init();
+if (typeof document !== "undefined") init();

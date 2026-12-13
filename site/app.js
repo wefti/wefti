@@ -1,8 +1,8 @@
 /* wefti shared site helpers. Plain ES module, importable in Node. MIT OR Apache-2.0. */
 
-import { initFeedback, spring } from "./physics.js";
+import { spring } from "./physics.js";
 import { initFinder } from "./find.js";
-import { countUpScan } from "./motion.js";
+import { prefersReducedMotion } from "./motion.js";
 
 const STATUSES = ["pass", "partial", "fail", "pending"];
 const ICON_BY_STATUS = { pass: "i-check", partial: "i-differs", fail: "i-cross", pending: "i-unmeasured" };
@@ -13,6 +13,7 @@ export const TRACK_LABELS = Object.freeze({
   runCmakeOs: "Tests/RunCMake by operating system",
   bossFight: "Large projects",
   unseenHoldout: "Blind holdout",
+  unseenHoldoutV2: "Blind holdout v2",
   vcpkgMatrix: "vcpkg ports",
   benchmarksAndGates: "Speed and soundness"
 });
@@ -161,22 +162,10 @@ export function initThemeToggle(doc = document) {
   };
   sync();
   btn?.addEventListener("click", () => {
-    const flip = () => {
-      root.dataset.theme = root.dataset.theme === "light" ? "dark" : "light";
-      try { localStorage.setItem("wefti-theme", root.dataset.theme); } catch (_) {}
-      sync();
-    };
-    if (typeof doc.startViewTransition !== "function" || reducedMotion()) return flip();
-    const rect = btn.getBoundingClientRect();
-    root.style.setProperty("--theme-x", rect.left + rect.width / 2 + "px");
-    root.style.setProperty("--theme-y", rect.top + rect.height / 2 + "px");
-    root.classList.add("changing-theme");
-    doc.startViewTransition(flip).finished.finally(() => root.classList.remove("changing-theme"));
+    root.dataset.theme = root.dataset.theme === "light" ? "dark" : "light";
+    try { localStorage.setItem("wefti-theme", root.dataset.theme); } catch (_) {}
+    sync();
   });
-}
-
-function reducedMotion() {
-  return typeof window !== "undefined" && typeof window.matchMedia === "function" && window.matchMedia("(prefers-reduced-motion: reduce)").matches;
 }
 
 export function initTopbarScroll(doc = document) {
@@ -246,7 +235,7 @@ export function revealVisible(doc = typeof document !== "undefined" ? document :
 }
 
 export function initReveal(doc = document) {
-  if (typeof window === "undefined" || typeof IntersectionObserver === "undefined" || reducedMotion()) {
+  if (typeof window === "undefined" || typeof IntersectionObserver === "undefined" || prefersReducedMotion()) {
     revealScan(doc);
     return;
   }
@@ -304,8 +293,9 @@ export function initSegPill(group) {
     pill.style.opacity = "1";
     const left = active.offsetLeft;
     const box = [left, active.offsetTop, left + active.offsetWidth, active.offsetHeight];
-    if (previous && previous !== active) {
-      motion.move(box, [-130, 0, 130, 0]);
+    const bounds = previous && previous !== active && group.getBoundingClientRect();
+    if (bounds && bounds.bottom > 0 && bounds.top < window.innerHeight) {
+      motion.move(box);
     } else {
       motion.snap(box);
     }
@@ -418,6 +408,13 @@ function speedRowRatio(metric) {
   return 0.5;
 }
 
+// Keep the section links, summary and navigation in the same order.
+export function holdoutTracks(tracks) {
+  return [["unseenHoldout", "holdout"], ["unseenHoldoutV2", "holdout-v2"]]
+    .filter(([key]) => tracks[key])
+    .map(([key, id]) => ({ id, label: TRACK_LABELS[key], track: tracks[key] }));
+}
+
 export function overviewRows(data) {
   const t = data?.tracks || {};
   const gates = t.benchmarksAndGates?.gates || [];
@@ -437,7 +434,7 @@ export function overviewRows(data) {
   const diffTotal = typeof diff?.casesTotal === "number" ? diff.casesTotal : diff?.total;
   const diffPassed = typeof diff?.casesPassed === "number" ? diff.casesPassed : diff?.passed;
 
-  const { coreConformance: core = {}, policies: pol = {}, runCmakeOs: rc = {}, bossFight: boss = {}, unseenHoldout: hold = {}, vcpkgMatrix: vc = {} } = t;
+  const { coreConformance: core = {}, policies: pol = {}, runCmakeOs: rc = {}, bossFight: boss = {}, vcpkgMatrix: vc = {} } = t;
   const plats = rc.platforms || [];
   const measuredPlats = plats.filter((p) => typeof p.passRate === "number");
   const osAny = measuredPlats.length > 0;
@@ -471,7 +468,11 @@ export function overviewRows(data) {
     { id: "runcmake", check: "Tests/RunCMake across 3 operating systems", result: osAny ? plats.map((p) => formatPercent(p.passRate) ?? "-").join(" / ") : null, scope: `${plats.map((p) => p.suitesTotal).join(" / ")} suites`, ratio: osAny ? measuredPlats.reduce((a, p) => a + p.passRate, 0) / (plats.length * 100) : null, status: normalizeStatus(rc.status) },
     { id: "gates", check: "Black-box scenarios", result: formatRatio(bb.scenariosPassed, bb.scenariosTotal), scope: `- / ${formatNumber(bb.scenariosTotal) ?? "?"}`, ratio: ratioOf(bb.scenariosPassed, bb.scenariosTotal), status: normalizeStatus(bb.status) },
     { id: "projects", check: bossCheck, result: bossResult, scope: `- / ${formatNumber(boss.projectsTotal) ?? "?"}`, ratio: bossRatio, status: normalizeStatus(boss.status) },
-    { id: "holdout", check: "Blind holdout", result: formatRatio(hold.reposPassed, hold.reposTotal), scope: `- / ${formatNumber(hold.reposTotal) ?? "?"}`, ratio: ratioOf(hold.reposPassed, hold.reposTotal), status: normalizeStatus(hold.status) },
+    ...holdoutTracks(t).map(({ id, label, track }) => ({
+      id, check: label, result: formatRatio(track.reposPassed, track.reposTotal),
+      scope: `- / ${formatNumber(track.reposTotal) ?? "?"}`,
+      ratio: ratioOf(track.reposPassed, track.reposTotal), status: normalizeStatus(track.status)
+    })),
     { id: "vcpkg", check: "vcpkg ports", result: typeof vc.portsPassed === "number" && typeof vc.portsTotal === "number" ? `${formatRatio(vc.portsPassed, vc.portsTotal)} ports` : null, scope: `${formatNumber(vc.shardsCompleted) ?? "0"} / ${formatNumber(vc.shardsTotal) ?? "64"} shards`, ratio: typeof vc.passRate === "number" ? Math.max(0, Math.min(1, vc.passRate / 100)) : null, status: normalizeStatus(vc.status) }
   ];
 
@@ -578,12 +579,11 @@ function initChapterMark(doc, nav) {
   nav.prepend(mark);
   let angle = 0;
   motion.snap([0, 0, 0]);
-  mark.addEventListener("pointerenter", () => motion.move([angle + 55, -12, 5]));
-  mark.addEventListener("pointerleave", () => motion.move([angle, 0, 0]));
   return (index) => {
-    angle = index * 90;
     mark.dataset.face = index % 4;
-    motion.move([angle, 0, 0], [0, 170, 58]);
+    if (prefersReducedMotion()) return;
+    angle = index * 12;
+    motion.move([angle, 0, 0], [0, 18, 10]);
   };
 }
 
@@ -672,7 +672,6 @@ function initNavigation(doc) {
 }
 
 if (typeof document !== "undefined") {
-  initFeedback(document);
   initNavigation(document);
   initGuide(document);
   initFinder(document);
@@ -680,6 +679,5 @@ if (typeof document !== "undefined") {
   initTopbarScroll(document);
   initReveal(document);
   initSegPills(document);
-  countUpScan(document);
   initTabsets(document);
 }

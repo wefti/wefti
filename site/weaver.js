@@ -2,7 +2,7 @@
 
 import { copyWithFeedback, escapeHtml, formatMiB, initRovingGroup, initSegPill, loadBenchmarkData, loadLatestData, revealScan } from "./app.js";
 import { GIANT_VIEWS, chartLegendHtml, footprintRows, footprintSvg, formatSpeed, giantViewNote, giantViewRows, giantViewSvg, mountChart, noopChartRows, normalizeGiants, pairedBarsSvg, peerScenarioRows, peerScenarios, speedupLollipopSvg, workloadChartRows } from "./charts.js";
-import { countUpScan, prefersReducedMotion } from "./motion.js";
+import { prefersReducedMotion } from "./motion.js";
 
 const COPY_ICON = '<svg class="i copy-icon" viewBox="0 0 20 20" aria-hidden="true"><rect x="7" y="7" width="9" height="9" rx="2"/><path d="M13 7V5.5A1.5 1.5 0 0 0 11.5 4h-6A1.5 1.5 0 0 0 4 5.5v6A1.5 1.5 0 0 0 5.5 13H7"/></svg>';
 const CHECK_ICON = '<svg class="i check-icon" viewBox="0 0 20 20" aria-hidden="true"><path class="draw-path" pathLength="1" d="M4.5 10.5l3.5 3.5 7.5-8"/></svg>';
@@ -175,7 +175,6 @@ async function initCharts(doc) {
     if (!ok) continue;
     holder.classList.remove("is-revealed");
     revealScan(holder.parentElement);
-    countUpScan(root);
   }
 }
 

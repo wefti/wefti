@@ -60,16 +60,18 @@ function draw(context, scene, palette, cells) {
 
 function player(doc, { counts, total, tickMs, scenes }) {
   const dial = doc.getElementById("scene-dial");
-  const choices = scenes.map((scene, i) => {
+  // Start on the brand scene. Keep the order and artwork from the Rust export.
+  let scene = scenes.find(item => item.id === "weaver") ?? scenes[0];
+  const choices = scenes.map((item) => {
     const button = doc.createElement("button");
     button.type = "button";
-    button.dataset.scene = scene.id;
-    button.textContent = scene.title;
-    button.setAttribute("aria-pressed", String(i === 0));
+    button.dataset.scene = item.id;
+    button.textContent = item.title;
+    button.setAttribute("aria-pressed", String(item === scene));
     dial.append(button);
-    const size = scene.rows * scene.cols;
-    scene.frames = decode(scene.frames, size);
-    scene.failures = decode(scene.failures, size);
+    const size = item.rows * item.cols;
+    item.frames = decode(item.frames, size);
+    item.failures = decode(item.failures, size);
     return button;
   });
   const command = doc.querySelector("#scene-command [data-line]");
@@ -81,11 +83,10 @@ function player(doc, { counts, total, tickMs, scenes }) {
   const context = canvas.getContext("2d");
   const last = counts.length - 1;
   scrub.max = last;
-  let scene = scenes[0];
   let playing = !prefersReducedMotion();
   let position = Math.floor(last / 2);
   let failed = false;
-  let visible = true;
+  let visible = !("IntersectionObserver" in window);
   let timer;
 
   function render() {
@@ -108,8 +109,13 @@ function player(doc, { counts, total, tickMs, scenes }) {
     render();
     if (playing && visible && !doc.hidden) {
       timer = setInterval(() => {
-        position = (position + 1) % (counts.length + Math.round(1200 / tickMs));
-        render();
+        position += 1;
+        if (position >= last) {
+          playing = false;
+          sync();
+        } else {
+          render();
+        }
       }, tickMs);
     }
   }
@@ -157,6 +163,7 @@ export function initScenes(doc) {
       const response = await fetch("./data/scenes.json");
       if (!response.ok) throw new Error(String(response.status));
       player(doc, await response.json());
+      section.removeAttribute("data-static");
     } catch {
       section.setAttribute("data-static", "");
     }
@@ -165,7 +172,7 @@ export function initScenes(doc) {
   const observer = new IntersectionObserver(([entry]) => {
     if (!entry.isIntersecting) return;
     observer.disconnect();
-    load();
+    return load();
   }, { rootMargin: "480px" });
   observer.observe(section);
 }

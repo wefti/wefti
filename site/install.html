@@ -22,12 +22,12 @@
   <meta property="og:image" content="https://wefti.dev/assets/og-card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="wefti is a drop-in CMake 4.5.1 replacement in safe Rust. One binary runs as cmake, ccmake, ctest, and cpack.">
+  <meta property="og:image:alt" content="Wefti. A CMake replacement in Rust. One binary runs cmake, ctest, cpack, and ccmake.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Install Wefti | Packages, release binaries, and editors">
   <meta name="twitter:description" content="Find public Wefti packages and editor downloads for macOS, Linux, and Windows. Check which channels have a release and which are pending.">
   <meta name="twitter:image" content="https://wefti.dev/assets/og-card.png">
-  <meta name="twitter:image:alt" content="wefti is a drop-in CMake 4.5.1 replacement in safe Rust. One binary runs as cmake, ccmake, ctest, and cpack.">
+  <meta name="twitter:image:alt" content="Wefti. A CMake replacement in Rust. One binary runs cmake, ctest, cpack, and ccmake.">
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32x32.png">
   <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
@@ -218,6 +218,7 @@
       <a class="brand" href="./" aria-label="Wefti home">
         <img class="mark-dark" src="./assets/wefti-mark-dark.svg" alt="" width="22" height="22">
         <img class="mark-light" src="./assets/wefti-mark-light.svg" alt="" width="22" height="22">
+        <span>wefti</span>
       </a>
       <nav class="nav" id="navigation" aria-label="Primary">
         <a href="./">Overview</a>
@@ -315,13 +316,16 @@ pip install wefti-cmake</code></pre>
       </div>
       <div class="channel-panel" id="action" role="tabpanel" aria-labelledby="ct-action" data-panel="action">
         <h3><svg class="i" aria-hidden="true"><use href="#i-action"/></svg>GitHub Actions</h3>
-        <p>Installs Wefti, adds the <code>cmake</code> aliases, and enables GitHub Actions Cache v2 for later steps.</p>
+        <p>The action installs Wefti and the <code>cmake</code> aliases. Pass the cache token to the configure step to use GitHub Actions Cache v2.</p>
         <pre class="guide-code"><code>steps:
   - uses: actions/checkout@v6
-  - uses: wefti/wefti/actions/setup-wefti@v0.4.1
+  - id: wefti
+    uses: wefti/wefti/actions/setup-wefti@d0e05f54e4d8460c67e5365589fb35856ac77635
     with:
       version: v0.4.1
-  - run: wefti -S . -B build</code></pre>
+  - run: wefti -S . -B build
+    env:
+      ACTIONS_RUNTIME_TOKEN: ${{ steps.wefti.outputs.cache-token }}</code></pre>
       </div>
       <div class="channel-panel" id="pre-commit" role="tabpanel" aria-labelledby="ct-precommit" data-panel="pre-commit">
         <h3><svg class="i" aria-hidden="true"><use href="#i-commit"/></svg>pre-commit</h3>

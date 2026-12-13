@@ -22,12 +22,12 @@
   <meta property="og:image" content="https://wefti.dev/assets/og-card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="wefti is a drop-in CMake 4.5.1 replacement in safe Rust. One binary runs as cmake, ccmake, ctest, and cpack.">
+  <meta property="og:image:alt" content="Wefti. A CMake replacement in Rust. One binary runs cmake, ctest, cpack, and ccmake.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Faster CMake in GitHub Actions with setup-wefti, a Probe Cache, vcpkg, and Conan">
   <meta name="twitter:description" content="Use the setup-wefti action to install Wefti on Linux, macOS, and Windows runners and keep the compiler probe cache between runs for a faster CMake configure.">
   <meta name="twitter:image" content="https://wefti.dev/assets/og-card.png">
-  <meta name="twitter:image:alt" content="wefti is a drop-in CMake 4.5.1 replacement in safe Rust. One binary runs as cmake, ccmake, ctest, and cpack.">
+  <meta name="twitter:image:alt" content="Wefti. A CMake replacement in Rust. One binary runs cmake, ctest, cpack, and ccmake.">
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32x32.png">
   <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
@@ -87,13 +87,13 @@
             {
               "@type": "HowToStep",
               "name": "Add the action",
-              "text": "Use wefti/wefti/actions/setup-wefti@v0.4.1 after checkout. The default drop-in: true also installs cmake, ctest, cpack, and ccmake aliases.",
+              "text": "Use wefti/wefti/actions/setup-wefti after checkout. The default drop-in: true also installs cmake, ctest, cpack, and ccmake aliases.",
               "url": "https://wefti.dev/cmake-github-actions.html#add-action"
             },
             {
               "@type": "HowToStep",
               "name": "Configure with wefti",
-              "text": "Call wefti -S . -B build. Wefti restores remote cache entries during configure and checks that their inputs match.",
+              "text": "Call wefti -S . -B build. Pass the cache token to this step. Wefti checks the inputs before it reuses an entry.",
               "url": "https://wefti.dev/cmake-github-actions.html#configure-native"
             },
             {
@@ -136,7 +136,7 @@
               "name": "Is there a setup-cmake alternative that caches the CMake configure step?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Yes. setup-wefti installs Wefti and enables GitHub Actions Cache v2 by default. Configure with wefti to reuse verified probes and configure results."
+                "text": "Yes. setup-wefti installs Wefti. Pass the cache token to the configure step to use GitHub Actions Cache v2. Configure with wefti to reuse verified probes and configure results."
               }
             },
             {
@@ -152,7 +152,7 @@
               "name": "How do I cache try_compile results in CI?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "The native wefti command saves each probe result with its inputs. The setup action enables GitHub Actions Cache v2 for later steps. On other CI systems, use an HTTPS or S3 remote cache, or move probes with wefti cache export and wefti cache import --sha256."
+                "text": "The native wefti command saves each probe result with its inputs. Pass the cache token to the configure step to use GitHub Actions Cache v2. On other CI systems, use an HTTPS or S3 remote cache, or move probes with wefti cache export and wefti cache import --sha256."
               }
             },
             {
@@ -173,10 +173,10 @@
             },
             {
               "@type": "Question",
-              "name": "Which version tag do I use for the action?",
+              "name": "Which action revision should I use?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Use wefti/wefti/actions/setup-wefti@v0.4.1 for GitHub Actions and rev v0.4.1 for pre-commit."
+                "text": "Use the action commit from the workflow example. It provides the cache-token output. Set version to v0.4.1 to install Wefti v0.4.1."
               }
             }
           ]
@@ -205,6 +205,7 @@
       <a class="brand" href="./" aria-label="Wefti home">
         <img class="mark-dark" src="./assets/wefti-mark-dark.svg" alt="" width="22" height="22">
         <img class="mark-light" src="./assets/wefti-mark-light.svg" alt="" width="22" height="22">
+        <span>wefti</span>
       </a>
       <nav class="nav" id="navigation" aria-label="Primary">
         <a href="./">Overview</a>
@@ -237,21 +238,24 @@
     <header class="guide-head">
       <h1>Faster CMake in GitHub Actions</h1>
       <p>GitHub Actions runners can reuse verified compiler probes and configure results from earlier runs.</p>
-      <div class="direct-answer" role="region" aria-label="Direct answer"><p>Add <code>wefti/wefti/actions/setup-wefti@v0.4.1</code> and configure with <code>wefti -S . -B build</code>. The Node.js 24 action installs a verified Wefti release on Linux, macOS, or Windows. It enables GitHub Actions Cache v2 for later steps by default.</p></div>
+      <div class="direct-answer" role="region" aria-label="Direct answer"><p>Add <code>wefti/wefti/actions/setup-wefti</code> and configure with <code>wefti -S . -B build</code>. The Node.js 24 action installs a verified Wefti release on Linux, macOS, or Windows. Pass the cache token to the configure step to use GitHub Actions Cache v2.</p></div>
     </header>
     <noscript>
       <div class="noscript-banner">Read this guide and the rest of the documentation in <a href="./llms.txt">llms.txt</a>.</div>
     </noscript>
     <section class="guide-section" id="a-workflow-with-setup-wefti">
       <h2>A workflow with setup-wefti</h2>
-      <p>The installer checks the SHA-256 digest of the release archive. The workflow below configures with the native command, and it builds and tests with the usual commands.</p>
+      <p>Give the setup step the ID <code>wefti</code>. Set <code>ACTIONS_RUNTIME_TOKEN</code> only in the steps that need the remote cache. Without the token, Wefti uses the local cache.</p>
 <pre class="guide-code"><code>steps:
   - uses: actions/checkout@v6
-  - uses: wefti/wefti/actions/setup-wefti@v0.4.1
+  - id: wefti
+    uses: wefti/wefti/actions/setup-wefti@d0e05f54e4d8460c67e5365589fb35856ac77635
     with:
       version: v0.4.1
       cache-key-suffix: ${{ hashFiles(&#x27;**/CMakeLists.txt&#x27;, &#x27;cmake/**&#x27;) }}
   - run: wefti -S . -B build -G Ninja
+    env:
+      ACTIONS_RUNTIME_TOKEN: ${{ steps.wefti.outputs.cache-token }}
   - run: cmake --build build
   - run: ctest --test-dir build --output-on-failure</code></pre>
       <div class="guide-table-wrap" tabindex="0" role="region" aria-label="setup-wefti inputs">
@@ -262,7 +266,7 @@
         <tr><th scope="row">version</th><td>latest</td><td>Installs the latest release or an exact release such as <code>v0.4.1</code>.</td></tr>
         <tr><th scope="row">sha256</th><td>empty</td><td>Supplies the checksum for the runner archive. The action uses the published checksum by default.</td></tr>
         <tr><th scope="row">drop-in</th><td>true</td><td>Also installs <code>cmake</code>, <code>ctest</code>, <code>cpack</code>, and <code>ccmake</code> as aliases for Wefti.</td></tr>
-        <tr><th scope="row">cache</th><td>true</td><td>Sets <code>WEFTI_CACHE_DIR</code> and <code>WEFTI_PROBE_CACHE=on</code> and enables GitHub Actions Cache v2 for later steps.</td></tr>
+        <tr><th scope="row">cache</th><td>true</td><td>Sets <code>WEFTI_CACHE_DIR</code> and <code>WEFTI_PROBE_CACHE=on</code> and supplies the <code>cache-token</code> output.</td></tr>
         <tr><th scope="row">cache-trust</th><td>scoped</td><td>Selects <code>scoped</code>, <code>pinned</code>, or <code>signed</code>. Signed mode uses <code>WEFTI_CACHE_REMOTE_KEY</code> from the configure step.</td></tr>
         <tr><th scope="row">cache-write</th><td>auto</td><td>Allows writes on branch builds by default. Use <code>false</code> for read-only access or <code>true</code> to allow a <code>pull_request</code> run to save to its merge ref.</td></tr>
         <tr><th scope="row">cache-key-suffix</th><td>empty</td><td>Selects a separate cache scope. Use letters, digits, <code>.</code>, <code>_</code>, and <code>-</code>, up to 128 characters.</td></tr>
@@ -295,29 +299,35 @@
     runs-on: ${{ matrix.os }}
     steps:
       - uses: actions/checkout@v6
-      - uses: wefti/wefti/actions/setup-wefti@v0.4.1
+      - id: wefti
+        uses: wefti/wefti/actions/setup-wefti@d0e05f54e4d8460c67e5365589fb35856ac77635
         with:
           version: v0.4.1
           cache-key-suffix: ${{ hashFiles(&#x27;**/CMakeLists.txt&#x27;, &#x27;vcpkg.json&#x27;) }}
       - name: Configure with vcpkg
         shell: bash
+        env:
+          ACTIONS_RUNTIME_TOKEN: ${{ steps.wefti.outputs.cache-token }}
         run: wefti -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=&quot;$VCPKG_INSTALLATION_ROOT/scripts/buildsystems/vcpkg.cmake&quot;
       - run: cmake --build build --config Release</code></pre>
-<pre class="guide-code"><code>      - name: Configure with Conan
+<pre class="guide-code"><code>      - name: Install Conan dependencies
         shell: bash
         run: |
           pip install conan
           conan profile detect
           conan install . --output-folder=build --build=missing
-          wefti -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=build/conan_toolchain.cmake</code></pre>
+      - name: Configure with Conan
+        env:
+          ACTIONS_RUNTIME_TOKEN: ${{ steps.wefti.outputs.cache-token }}
+        run: wefti -S . -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_TOOLCHAIN_FILE=build/conan_toolchain.cmake</code></pre>
       <p>Wefti v0.4.0 matched CMake on 1,518 / 1,518 scored vcpkg ports across 64 / 64 shards and passed 2 / 2 Conan scenarios.</p>
     </section>
     <section class="guide-section" id="how-to">
       <h2>Move an existing workflow to setup-wefti</h2>
       <p>These steps replace a CMake install step and keep the rest of the workflow.</p>
       <ol class="guide-steps">
-        <li id="add-action"><strong>Add the action.</strong> Use <code>wefti/wefti/actions/setup-wefti@v0.4.1</code> after checkout. The default <code>drop-in: true</code> also installs <code>cmake</code>, <code>ctest</code>, <code>cpack</code>, and <code>ccmake</code> aliases.</li>
-        <li id="configure-native"><strong>Configure with wefti.</strong> Call <code>wefti -S . -B build</code>. Wefti restores remote cache entries during configure and checks that their inputs match.</li>
+        <li id="add-action"><strong>Add the action.</strong> Use <code>wefti/wefti/actions/setup-wefti</code> after checkout. The default <code>drop-in: true</code> also installs <code>cmake</code>, <code>ctest</code>, <code>cpack</code>, and <code>ccmake</code> aliases.</li>
+        <li id="configure-native"><strong>Configure with wefti.</strong> Call <code>wefti -S . -B build</code>. Pass the cache token to this step. Wefti checks the inputs before it reuses an entry.</li>
         <li id="keep-commands"><strong>Keep your build and test lines.</strong> Leave <code>cmake --build</code> and <code>ctest</code> as they are. The aliases run in compatibility mode and use the probe cache when <code>WEFTI_PROBE_CACHE=on</code> is set.</li>
         <li id="set-suffix"><strong>Set an optional cache scope.</strong> Use <code>cache-key-suffix</code> to keep separate caches. For example, use a hash of your CMake files to select a new scope when those files change.</li>
       </ol>
@@ -328,7 +338,7 @@
       <div class="faq-list">
       <details class="faq-item">
         <summary>Is there a setup-cmake alternative that caches the CMake configure step?</summary>
-        <div class="faq-answer"><div class="faq-inner"><p>Yes. <code>setup-wefti</code> installs Wefti and enables GitHub Actions Cache v2 by default. Configure with <code>wefti</code> to reuse verified probes and configure results.</p></div></div>
+        <div class="faq-answer"><div class="faq-inner"><p>Yes. <code>setup-wefti</code> installs Wefti. Pass the cache token to the configure step to use GitHub Actions Cache v2. Configure with <code>wefti</code> to reuse verified probes and configure results.</p></div></div>
       </details>
       <details class="faq-item">
         <summary>How do I make CMake faster in GitHub Actions?</summary>
@@ -336,7 +346,7 @@
       </details>
       <details class="faq-item">
         <summary>How do I cache try_compile results in CI?</summary>
-        <div class="faq-answer"><div class="faq-inner"><p>The native <code>wefti</code> command saves each probe result with its inputs. The setup action enables GitHub Actions Cache v2 for later steps. On other CI systems, use an <a href="./cmake-ci-cache.html#remote-cache">HTTPS or S3 remote cache</a>, or move probes with <code>wefti cache export</code> and <code>wefti cache import --sha256</code>.</p></div></div>
+        <div class="faq-answer"><div class="faq-inner"><p>The native <code>wefti</code> command saves each probe result with its inputs. Pass the cache token to the configure step to use GitHub Actions Cache v2. On other CI systems, use an <a href="./cmake-ci-cache.html#remote-cache">HTTPS or S3 remote cache</a>, or move probes with <code>wefti cache export</code> and <code>wefti cache import --sha256</code>.</p></div></div>
       </details>
       <details class="faq-item">
         <summary>Does the cache work for vcpkg and Conan builds on Linux, macOS, and Windows?</summary>
@@ -347,8 +357,8 @@
         <div class="faq-answer"><div class="faq-inner"><p>Yes, with the default cache setting. The action sets <code>WEFTI_PROBE_CACHE=on</code> so the <code>cmake</code> alias can reuse compiler probes in compatibility mode. Use the native <code>wefti</code> command for incremental replay and the Ninja generation skip.</p></div></div>
       </details>
       <details class="faq-item">
-        <summary>Which version tag do I use for the action?</summary>
-        <div class="faq-answer"><div class="faq-inner"><p>Use <code>wefti/wefti/actions/setup-wefti@v0.4.1</code> for GitHub Actions and <code>rev v0.4.1</code> for pre-commit.</p></div></div>
+        <summary>Which action revision should I use?</summary>
+        <div class="faq-answer"><div class="faq-inner"><p>Use the action commit from the <a href="#a-workflow-with-setup-wefti">workflow example</a>. It provides the <code>cache-token</code> output. Set <code>version</code> to <code>v0.4.1</code> to install Wefti v0.4.1.</p></div></div>
       </details>
       </div>
     </section>

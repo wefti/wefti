@@ -1,8 +1,8 @@
 /* wefti compatibility report controller. MIT OR Apache-2.0. */
 
-import { cleanNote, escapeHtml, formatBytes, formatNumber, formatPercent, formatRatio, initRovingGroup, initSegPills, isPreFreezeGate, loadLatestData, normalizeStatus, overviewRows, revealScan, revealVisible, snapshotMeta, statusHtml } from "./app.js";
+import { cleanNote, escapeHtml, formatBytes, formatNumber, formatPercent, formatRatio, holdoutTracks, initRovingGroup, initSegPills, isPreFreezeGate, loadLatestData, normalizeStatus, overviewRows, revealScan, revealVisible, snapshotMeta, statusHtml } from "./app.js";
 import { formatSpeed, fuzzGaugeCard, horizontalBar, inlineBar, isMeasured, normalizeGiants, ringGaugeCard, segmentRing, shardHeatmap, speedupBars, statRow, statusIcon, waffleRowsHtml } from "./charts.js";
-import { animateCountUp, createMotionController } from "./motion.js";
+import { createMotionController } from "./motion.js";
 
 const GATE_LABELS = Object.freeze({
   fuzz: "Seeded fuzzing",
@@ -165,13 +165,17 @@ export function renderProjects(track) {
   return `<section id="projects" class="report-section" data-reveal data-test="section-projects"><h2>Large projects</h2><div class="filter-bar"><div class="seg" role="group" aria-label="Filter by tier" id="proj-tier" data-test="proj-tier"><button type="button" aria-pressed="true" data-tier-val="all">All</button><button type="button" aria-pressed="false" data-tier-val="standard">Standard</button><button type="button" aria-pressed="false" data-tier-val="large">Large</button></div><div class="seg" role="group" aria-label="Filter by status" id="proj-status" data-test="proj-status"><button type="button" aria-pressed="true" data-status-val="all">All</button><button type="button" aria-pressed="false" data-status-val="l1">L1 pass</button><button type="button" aria-pressed="false" data-status-val="l2">L2 pass</button><button type="button" aria-pressed="false" data-status-val="fail">Fail</button><button type="button" aria-pressed="false" data-status-val="pending">Pending</button></div><input id="proj-search" class="search-input" type="search" placeholder="Filter projects" aria-label="Filter projects" data-test="proj-search"></div><div class="table-panel"><table class="bench-table" id="proj-table" data-test="proj-table" data-show-l3="${showL3}" data-show-l4="${showL4}"><thead><tr><th>Project</th><th>Version</th><th>Targets</th><th title="Configure diagnostics, CMakeCache.txt, File API codemodel, and Ninja graph edges match CMake 4.5.1">L1 configure</th><th title="Ninja dry-run commands (ninja -n -v) match CMake 4.5.1">L2 dry-run</th>${extraHead}</tr></thead><tbody>${rows}<tr id="proj-empty" hidden><td colspan="${colCount}" class="dim">No projects match.</td></tr></tbody></table></div>${sectionNote(track?.note)}</section>`;
 }
 
-export function renderHoldout(track) {
-  const sealedTotal = isMeasured(track?.reposTotal) && track.reposTotal < 240 ? 240 : (track?.reposTotal ?? 240);
+export function renderHoldout(track, { id = "holdout", label = "Blind holdout", version } = {}) {
+  // Early snapshots supplied the sealed count only in the public label.
+  const legacyTotal = /\((\d+) sealed repositories\)/i.exec(track?.label)?.[1];
+  const sealedTotal = track?.projectsTotal ?? Number(legacyTotal);
   const measured = isMeasured(track?.reposPassed) && isMeasured(track?.reposTotal);
   const st = measured ? normalizeStatus(track.status) : "pending";
-  const bannerSummary = measured
-    ? `${formatNumber(sealedTotal)} sealed repositories (${formatNumber(track.reposTotal)} eligible) \u00b7 ${formatRatio(track.reposPassed, track.reposTotal)} passed${isMeasured(track.passRate) ? ` (${formatPercent(track.passRate)})` : ""}`
-    : `${formatNumber(sealedTotal)} sealed repositories \u00b7 aggregate counts only`;
+  const scope = isMeasured(sealedTotal) ? `${formatNumber(sealedTotal)} sealed repositories` : "";
+  const result = measured
+    ? `${formatRatio(track.reposPassed, track.reposTotal)} eligible repositories passed${isMeasured(track.passRate) ? ` (${formatPercent(track.passRate)})` : ""}`
+    : "No results for this release";
+  const bannerSummary = [version && `Wefti ${version}`, scope, result].filter(Boolean).join(" · ");
 
   const aggregateBar = measured
     ? horizontalBar({
@@ -183,7 +187,7 @@ export function renderHoldout(track) {
       detail: isMeasured(track.passRate)
         ? `${formatPercent(track.passRate)} (${formatRatio(track.reposPassed, track.reposTotal)} repositories)`
         : "",
-      testId: "holdout-aggregate"
+      testId: `${id}-aggregate`
     })
     : "";
 
@@ -202,7 +206,7 @@ export function renderHoldout(track) {
       rate: row.passRate,
       status: rowStatus,
       detail: isMeasured(row.passRate) ? `${formatPercent(row.passRate)} (${formatRatio(row.passed, row.eligible)} eligible)` : "",
-      testId: `holdout-level-${k}`
+      testId: `${id}-level-${k}`
     });
   }).join("");
 
@@ -210,17 +214,17 @@ export function renderHoldout(track) {
   const catsMeasured = cats.some((c) => isMeasured(c?.reposPassed));
   const showCats = catsMeasured || (!measured && !levelBars);
   const catBars = showCats
-    ? cats.map((c, i) => horizontalBar({ label: c.category, passed: c.reposPassed, total: c.reposTotal, rate: c.passRate, status: c.status, testId: `holdout-cat-${i}` })).join("")
+    ? cats.map((c, i) => horizontalBar({ label: c.category, passed: c.reposPassed, total: c.reposTotal, rate: c.passRate, status: c.status, testId: `${id}-cat-${i}` })).join("")
     : "";
 
   const rawFailures = track?.failureCategories && typeof track.failureCategories === "object" ? track.failureCategories : null;
   const failEntries = rawFailures ? Object.entries(rawFailures).filter(([, n]) => isMeasured(n) && n > 0) : [];
   const failHtml = failEntries.length
-    ? `<div class="failure-chips" data-test="holdout-failure-categories"><span class="eyebrow">Failure categories</span>${failEntries.map(([k, n]) => `<span class="chip">${escapeHtml(k)} ${escapeHtml(formatNumber(n))}</span>`).join("")}</div>`
+    ? `<div class="failure-chips" data-test="${id}-failure-categories"><span class="eyebrow">Failure categories</span>${failEntries.map(([k, n]) => `<span class="chip">${escapeHtml(k)} ${escapeHtml(formatNumber(n))}</span>`).join("")}</div>`
     : "";
 
   const note = [cleanNote(track?.policy), cleanNote(track?.note)].filter(Boolean).join(" ");
-  return `<section id="holdout" class="report-section" data-animate data-reveal data-test="section-holdout"><h2>Blind holdout</h2><figure class="panel" aria-label="Blind holdout aggregate results"><div class="holdout-banner"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>${escapeHtml(bannerSummary)}</span>${measured ? statusHtml(st) : ""}</div><div class="rate-bars" style="margin-bottom:0">${aggregateBar}${levelBars}${catBars}</div>${failHtml}</figure>${sectionNote(note)}</section>`;
+  return `<section id="${id}" class="report-section" data-animate data-reveal data-test="section-${id}"><h2>${escapeHtml(label)}</h2><figure class="panel" aria-label="${escapeHtml(label)} aggregate results"><div class="holdout-banner"><svg class="i" aria-hidden="true"><use href="#i-lock"/></svg><span>${escapeHtml(bannerSummary)}</span>${measured ? statusHtml(st) : ""}</div><div class="rate-bars" style="margin-bottom:0">${aggregateBar}${levelBars}${catBars}</div>${failHtml}</figure>${sectionNote(note)}</section>`;
 }
 
 export function shardDetail(shard) {
@@ -401,10 +405,19 @@ export function renderBenchmarks(benchTrack, data = null) {
 
 export function renderReport(data) {
   const t = data?.tracks || {};
-  return [renderSummary(data), renderRunCmake(t.runCmakeOs), renderCore(t.coreConformance, t.policies), renderProjects(t.bossFight), renderHoldout(t.unseenHoldout), renderVcpkg(t.vcpkgMatrix), renderSpeed(t.benchmarksAndGates), renderBenchmarks(t.benchmarksAndGates, data)].join("");
+  return [
+    renderSummary(data),
+    renderRunCmake(t.runCmakeOs),
+    renderCore(t.coreConformance, t.policies),
+    renderProjects(t.bossFight),
+    ...holdoutTracks(t).map(({ id, label, track }) => renderHoldout(track, { id, label, version: data.weftiVersion })),
+    renderVcpkg(t.vcpkgMatrix),
+    renderSpeed(t.benchmarksAndGates),
+    renderBenchmarks(t.benchmarksAndGates, data)
+  ].join("");
 }
 
-function buildRail(doc, data) {
+export function buildRail(doc, data) {
   const t = data?.tracks || {};
   const diff = t.benchmarksAndGates?.differentialFuzz;
   const giants = normalizeGiants(t.benchmarksAndGates);
@@ -429,13 +442,13 @@ function buildRail(doc, data) {
     { id: "runcmake", label: "Tests/RunCMake", status: t.runCmakeOs?.status },
     { id: "core", label: "Core and policies", status: fold([t.coreConformance, t.policies]) },
     { id: "projects", label: "Large projects", status: t.bossFight?.status },
-    { id: "holdout", label: "Blind holdout", status: t.unseenHoldout?.status },
+    ...holdoutTracks(t).map(({ id, label, track }) => ({ id, label, status: track.status })),
     { id: "vcpkg", label: "vcpkg ports", status: t.vcpkgMatrix?.status },
     { id: "speed", label: "Speed and memory", status: fold(bList) },
     { id: "gates", label: "Soundness gates", status: fold(gList) }
   ];
   items[0].status = fold(items.slice(1));
-  const links = items.map((it, i) => `<a href="#${it.id}" data-rail-link="${it.id}"${i === 0 ? ' class="is-current"' : ""}>${statusIcon(it.status)}<span>${escapeHtml(it.label)}</span></a>`).join("");
+  const links = items.map((it, i) => `<a href="#${it.id}" data-rail-link="${it.id}"${i === 0 ? ' class="is-current" aria-current="location"' : ""}>${statusIcon(it.status)}<span>${escapeHtml(it.label)}</span></a>`).join("");
   ["report-rail", "report-rail-mobile"].forEach((id) => { const el = doc.getElementById(id); if (el) el.innerHTML = links; });
   if (typeof IntersectionObserver === "undefined") return;
   const mobileRail = doc.getElementById("report-rail-mobile");
@@ -445,8 +458,10 @@ function buildRail(doc, data) {
     doc.querySelectorAll("[data-rail-link]").forEach((a) => {
       const current = a.dataset.railLink === hit.target.id;
       a.classList.toggle("is-current", current);
-      if (current && mobileRail && mobileRail.contains(a) && typeof a.scrollIntoView === "function") {
-        a.scrollIntoView({ behavior: "auto", inline: "nearest", block: "nearest" });
+      if (current) a.setAttribute("aria-current", "location");
+      else a.removeAttribute("aria-current");
+      if (current && mobileRail && mobileRail.contains(a)) {
+        mobileRail.scrollLeft = a.offsetLeft - (mobileRail.clientWidth - a.offsetWidth) / 2;
       }
     });
   }, { rootMargin: "-20% 0px -65% 0px", threshold: 0.01 });
@@ -589,8 +604,6 @@ async function init(doc) {
     initSegPills(root);
     revealScan(root);
     motion.scan(root);
-    const fEl = root.querySelector("[data-fuzz-target]");
-    if (fEl) motion.observeReveal(doc.getElementById("gates"), () => animateCountUp(fEl, Number(fEl.dataset.fuzzTarget), { duration: 800 }));
     scrollToHash(doc);
     if (typeof window !== "undefined") {
       window.addEventListener("hashchange", () => scrollToHash(doc));

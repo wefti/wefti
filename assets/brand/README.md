@@ -1,58 +1,51 @@
 # Wefti brand kit
 
-This directory holds the weaver bird mascot marks, wordmarks, favicons, avatars, and social preview cards for Wefti.
+The mark shows a weaver bird in a hanging nest. The bird and the top leaf share an accent color.
+Use the lowercase wordmark in graphics. Write **Wefti** in text and `wefti` in commands.
 
-## Assets
+## Choose an asset
 
-| File | Dimensions or viewBox | Surface | Purpose |
-| --- | --- | --- | --- |
-| `wefti-mark-light.svg` | `0 0 128 128` | Light surfaces, `#FFFFFF` to `#F5F1E8` | Deep charcoal mascot mark |
-| `wefti-mark-dark.svg` | `0 0 128 128` | Dark surfaces, `#0C0F12` to `#1A1F26` | Warm ivory mascot mark |
-| `wefti-mark.svg` | `0 0 128 128` | Adaptive via `prefers-color-scheme` | Standalone mascot mark |
-| `wefti-wordmark-light.svg` | `0 0 250 88` | Light surfaces | Horizontal mascot mark and Wefti wordmark |
-| `wefti-wordmark-dark.svg` | `0 0 250 88` | Dark surfaces | Horizontal mascot mark and Wefti wordmark |
-| `wefti-mark-512.png` | `512 x 512` | Transparent | High-resolution two-tone mascot PNG |
-| `wefti-mark-256.png` | `256 x 256` | Transparent | Medium two-tone mascot PNG |
-| `wefti-mark-128.png` | `128 x 128` | Transparent | Extension and toolbar icon PNG |
-| `wefti-avatar-512.png` | `512 x 512` | `#F5F1E8` square tile | GitHub organization avatar |
-| `favicon.svg` | `0 0 128 128` | Light and dark browser tabs | Tight-cropped adaptive browser favicon |
-| `favicon-32x32.png` | `32 x 32` | Rounded parchment badge | Raster browser favicon fallback |
-| `apple-touch-icon.png` | `180 x 180` | `#F5F1E8` square tile | iOS and iPadOS home screen icon |
-| `icon-192.png` | `192 x 192` | `#F5F1E8` square tile | Web manifest icon |
-| `icon-512.png` | `512 x 512` | `#F5F1E8` square tile | High-resolution web manifest icon |
-| `og-card.svg` | `1200 x 630` | Social and link previews | Open Graph SVG source |
-| `og-card.png` | `1200 x 630` | Social and link previews | Rasterized Open Graph preview card |
-| `social-preview.svg` | `1280 x 640` | GitHub repository preview | Repository social preview SVG source |
-| `social-preview.png` | `1280 x 640` | GitHub repository preview | Rasterized GitHub repository preview card |
+| File | Size in pixels | Use |
+| --- | --- | --- |
+| `wefti-mark-light.svg`, `wefti-mark-dark.svg` | 128 × 128 | Use the variant that matches the background. |
+| `wefti-mark.svg` | 128 × 128 | Let the browser select the variant. |
+| `wefti-wordmark-light.svg`, `wefti-wordmark-dark.svg` | 250 × 88 | Show the bird and the product name together. |
+| `wefti-mark-128.png`, `wefti-mark-256.png`, `wefti-mark-512.png` | 128, 256, 512 square | Use the mark with a transparent background. |
+| `wefti-avatar-512.png` | 512 × 512 | Use the square graphite tile for the organization avatar. |
+| `favicon.svg`, `favicon-32x32.png` | 128, 32 square | Use the adaptive browser icon with a raster fallback. |
+| `apple-touch-icon.png`, `icon-192.png`, `icon-512.png` | 180, 192, 512 square | Use the graphite tile for home screens. |
+| `og-card.svg`, `og-card.png` | 1200 × 630 | Use the PNG for link previews. |
+| `social-preview.svg`, `social-preview.png` | 1280 × 640 | Use the PNG for the GitHub repository preview. |
 
-Self-contained copies of the web assets also live in `site/assets/` so GitHub Pages can serve `site/` directly.
+Keep the proportions of the mark. Leave space around the twig and the nest.
+Keep release numbers and benchmark results on the release and report pages.
 
-## Color tokens
+## Colors
 
-### Light mode
+| Use | Light theme | Dark theme |
+| --- | --- | --- |
+| Background | `#faf9f6` | `#151516` |
+| Text | `#1c1c1b` | `#faf9f7` |
+| Secondary text | `#444443` | `#d2d1cd` |
+| Bird and leaf | `#cf4d0c` | `#ff8246` |
+| Links | `#b33400` | `#ff8246` |
+| Selected control with white text | `#bd4000` | `#bd4000` |
 
-| Role | Token | Hex | RGB |
-| --- | --- | --- | --- |
-| Primary ink | `--ink` | `#13171D` | `rgb(19, 23, 29)` |
-| Secondary ink | `--ink-2` | `#4A4E54` | `rgb(74, 78, 84)` |
-| Parchment canvas | `--bg` | `#F5F1E8` | `rgb(245, 241, 232)` |
-| Woven ochre accent | `--accent` | `#9A5B13` | `rgb(154, 91, 19)` |
-| Leaf green | `--pass` | `#166C41` | `rgb(22, 108, 65)` |
+## Regenerate the assets
 
-### Dark mode
+The first path in `wefti-mark-light.svg` defines the mark. The terminal artwork generator uses the same 21 subpaths.
+Keep their order when you edit the mark.
 
-| Role | Token | Hex | RGB |
-| --- | --- | --- | --- |
-| Primary ink | `--ink` | `#F3EFE8` | `rgb(243, 239, 232)` |
-| Secondary ink | `--ink-2` | `#ABA79E` | `rgb(171, 167, 158)` |
-| Slate canvas | `--bg` | `#0C0F12` | `rgb(12, 15, 18)` |
-| Woven straw accent | `--accent` | `#D99B43` | `rgb(217, 155, 67)` |
-| Leaf green | `--pass` | `#5EC98E` | `rgb(94, 201, 142)` |
+Install Node.js and `rsvg-convert` from librsvg. Use Helvetica Neue and Menlo for the reference raster images.
+Run this command from the repository root.
 
-## Usage
+```sh
+node assets/brand/render.mjs
+```
 
-The mascot shows a weaver bird inside a hanging woven teardrop nest on a twig with two leaves. Leave clear padding around all four sides of the mark and wordmark, use the light variant on light backgrounds and the dark variant on dark backgrounds, and keep the silhouette free of drop shadows or distortion.
+The script rebuilds the SVG and PNG files. It copies the web assets to `site/assets/`.
+Check the text width on both social cards if the system uses different fonts.
 
 ## License
 
-All files in `assets/brand/` are dual-licensed under `MIT OR Apache-2.0`, the same license as the Wefti Rust engine. See `LICENSE-MIT` and `LICENSE-APACHE` at the repository root.
+The files in this directory use `MIT OR Apache-2.0`. See `LICENSE-MIT` and `LICENSE-APACHE` at the repository root.

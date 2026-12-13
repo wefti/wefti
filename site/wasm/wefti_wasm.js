@@ -40,6 +40,8 @@ export function explain_json(requestJson) {
   return run("explain", requestJson);
 }
 
+// Each request has one byte budget for stdout and stderr together.
+const MAX_OUTPUT_BYTES = 8 * 1024 * 1024;
 const SUCCESS = 0;
 const BADF = 8;
 const INVAL = 28;
@@ -56,7 +58,10 @@ async function run(op, requestJson) {
     throw new Error("Initialize the wefti runtime before sending a request.");
   }
   const input = encoder.encode(JSON.stringify({ ...JSON.parse(requestJson), op }));
-  const outputs = { 1: [], 2: [] };
+  const outputs = { 1: new Uint8Array(), 2: new Uint8Array() };
+  const lengths = { 1: 0, 2: 0 };
+  const decode = (fd) => decoder.decode(outputs[fd].subarray(0, lengths[fd]));
+  const overflow = new Error("The playground output exceeded the 8 MiB limit.");
   const open = new Set([0, 1, 2]);
   const exit = new Error("WASI command exited.");
   let offset = 0;
@@ -95,10 +100,20 @@ async function run(op, requestJson) {
       return SUCCESS;
     },
     fd_write(fd, ptr, count, result) {
-      if (!(fd in outputs) || !open.has(fd)) return BADF;
+      if (!Object.hasOwn(outputs, fd) || !open.has(fd)) return BADF;
       let total = 0;
       for (const buffer of iovecs(ptr, count)) {
-        outputs[fd].push(buffer.slice());
+        if (lengths[1] + lengths[2] + buffer.length > MAX_OUTPUT_BYTES) throw overflow;
+        const end = lengths[fd] + buffer.length;
+        // Reuse storage for small writes. Do not retain a separate object for each write.
+        if (end > outputs[fd].length) {
+          const capacity = Math.min(MAX_OUTPUT_BYTES, Math.max(end, outputs[fd].length * 2, 4096));
+          const next = new Uint8Array(capacity);
+          next.set(outputs[fd]);
+          outputs[fd] = next;
+        }
+        outputs[fd].set(buffer, lengths[fd]);
+        lengths[fd] = end;
         total += buffer.length;
       }
       writeU32(result, total);
@@ -162,7 +177,7 @@ async function run(op, requestJson) {
           else if (timeout > (absolute ? now : 0n)) continue;
         } else if (type === 1 && id === 0 && open.has(id)) {
           available = input.length - offset;
-        } else if (type !== 2 || !(id in outputs) || !open.has(id)) {
+        } else if (type !== 2 || !Object.hasOwn(outputs, id) || !open.has(id)) {
           error = type > 2 ? INVAL : BADF;
         }
         const event = events + ready * 32;
@@ -188,19 +203,16 @@ async function run(op, requestJson) {
   try {
     instance.exports._start();
   } catch (error) {
+    if (error === overflow) throw error;
     if (error !== exit) {
       // A Rust panic writes its message to stderr and then traps.
-      const stderr = decode(outputs[2]).trim();
+      const stderr = decode(2).trim();
       throw stderr ? new Error(stderr, { cause: error }) : error;
     }
   }
   if (exitCode !== 0) {
-    const stderr = decode(outputs[2]).trim();
+    const stderr = decode(2).trim();
     throw new Error(stderr || `The wefti runtime exited with code ${exitCode}.`);
   }
-  return decode(outputs[1]);
-}
-
-function decode(chunks) {
-  return chunks.map((chunk) => decoder.decode(chunk, { stream: true })).join("") + decoder.decode();
+  return decode(1);
 }

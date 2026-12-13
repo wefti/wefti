@@ -22,12 +22,12 @@
   <meta property="og:image" content="https://wefti.dev/assets/og-card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="wefti is a drop-in CMake 4.5.1 replacement in safe Rust. One binary runs as cmake, ccmake, ctest, and cpack.">
+  <meta property="og:image:alt" content="Wefti. A CMake replacement in Rust. One binary runs cmake, ctest, cpack, and ccmake.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="Cache CMake Configure in CI: Portable Probe Cache, FetchContent Lockfiles, and Hermetic Audits">
   <meta name="twitter:description" content="Cache CMake configure in CI with Wefti: SHA-256 verified probe archives, an optional HTTPS remote cache, FetchContent lockfiles, and hermetic audits.">
   <meta name="twitter:image" content="https://wefti.dev/assets/og-card.png">
-  <meta name="twitter:image:alt" content="wefti is a drop-in CMake 4.5.1 replacement in safe Rust. One binary runs as cmake, ccmake, ctest, and cpack.">
+  <meta name="twitter:image:alt" content="Wefti. A CMake replacement in Rust. One binary runs cmake, ctest, cpack, and ccmake.">
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32x32.png">
   <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
@@ -142,7 +142,7 @@
               "name": "How do I cache CMake configure results in GitHub Actions?",
               "acceptedAnswer": {
                 "@type": "Answer",
-                "text": "Add wefti/wefti/actions/setup-wefti@v0.4.1 and configure with wefti -S . -B build. Wefti uses GitHub Actions Cache v2 to share verified probes and configure results between runners. Run wefti cache status after configure to see what was restored."
+                "text": "Add wefti/wefti/actions/setup-wefti and configure with wefti -S . -B build. Pass the cache token to the configure step to share verified probes and configure results between runners. Run wefti cache status after configure to see what was restored."
               }
             },
             {
@@ -211,6 +211,7 @@
       <a class="brand" href="./" aria-label="Wefti home">
         <img class="mark-dark" src="./assets/wefti-mark-dark.svg" alt="" width="22" height="22">
         <img class="mark-light" src="./assets/wefti-mark-light.svg" alt="" width="22" height="22">
+        <span>wefti</span>
       </a>
       <nav class="nav" id="navigation" aria-label="Primary">
         <a href="./">Overview</a>
@@ -297,13 +298,16 @@ wefti -S . -B build -G Ninja</code></pre>
 
     <section class="guide-section" id="github-actions">
       <h2>GitHub Actions workflow</h2>
-      <p>The Node.js 24 setup action enables GitHub Actions Cache v2 for later steps. Wefti restores a cache pack during configure and saves a pack after a successful configure that writes new entries, if the write policy allows it.</p>
+      <p>Give the setup step the ID <code>wefti</code>. Pass its cache token to the configure step to use GitHub Actions Cache v2. Wefti restores a cache pack during configure and saves a pack after a successful configure that writes new entries, if the write policy allows it.</p>
 <pre class="guide-code"><code>steps:
   - uses: actions/checkout@v6
-  - uses: wefti/wefti/actions/setup-wefti@v0.4.1
+  - id: wefti
+    uses: wefti/wefti/actions/setup-wefti@d0e05f54e4d8460c67e5365589fb35856ac77635
     with:
       version: v0.4.1
   - run: wefti -S . -B build
+    env:
+      ACTIONS_RUNTIME_TOKEN: ${{ steps.wefti.outputs.cache-token }}
   - run: wefti cache status</code></pre>
       <p>See the <a href="./cmake-github-actions.html">GitHub Actions guide</a> for cache settings.</p>
       <h3>Share a portable probe archive</h3>
@@ -447,7 +451,7 @@ wefti --fresh -S . -B build -G Ninja</code></pre>
       <div class="faq-list">
       <details class="faq-item">
         <summary>How do I cache CMake configure results in GitHub Actions?</summary>
-        <div class="faq-answer"><div class="faq-inner"><p>Add <code>wefti/wefti/actions/setup-wefti@v0.4.1</code> and configure with <code>wefti -S . -B build</code>. Wefti uses GitHub Actions Cache v2 to share verified probes and configure results between runners. Run <code>wefti cache status</code> after configure to see what was restored.</p></div></div>
+        <div class="faq-answer"><div class="faq-inner"><p>Add <code>wefti/wefti/actions/setup-wefti</code> and configure with <code>wefti -S . -B build</code>. Pass the cache token to the configure step to share verified probes and configure results between runners. Run <code>wefti cache status</code> after configure to see what was restored.</p></div></div>
       </details>
       <details class="faq-item">
         <summary>Is it safe to import a probe cache from another runner?</summary>

@@ -110,26 +110,21 @@ function applyData(model, { bench, giants, extra } = {}) {
   }
 }
 
-export function initPipeline(root, motion) {
+export function initPipeline(root) {
   if (!root || typeof root.querySelector !== "function") return null;
   const bar = root.querySelector("[data-pipe-stages]");
   const detail = root.querySelector("[data-pipe-inspector]");
   if (!bar || !detail) return null;
-  const reduced = typeof window !== "undefined" && window.matchMedia?.("(prefers-reduced-motion: reduce)").matches;
   const buttons = Array.from(bar.querySelectorAll("[data-stage-btn]"));
   const order = buttons.map((b) => b.dataset.stageBtn);
   let selected = order[0];
-  let timer = null;
-  let cycle = null;
-  let userTook = false;
 
   const updateProgress = () => {
     root.style.setProperty("--done", String(order.indexOf(selected) / Math.max(1, order.length - 1)));
   };
 
-  const select = (id, animate = true) => {
+  const select = (id) => {
     if (!id) return;
-    const changed = id !== selected;
     selected = id;
     buttons.forEach((b) => {
       const on = b.dataset.stageBtn === id;
@@ -139,36 +134,11 @@ export function initPipeline(root, motion) {
       if (on && b.id) detail.setAttribute("aria-labelledby", b.id);
     });
     updateProgress();
-    if (!animate || !changed || reduced) { detail.innerHTML = renderDetail(PIPELINE_MODEL, id); return; }
-    detail.classList.add("is-swapping");
-    clearTimeout(timer);
-    timer = setTimeout(() => {
-      detail.innerHTML = renderDetail(PIPELINE_MODEL, selected);
-      detail.classList.remove("is-swapping");
-    }, 150);
+    detail.innerHTML = renderDetail(PIPELINE_MODEL, id);
   };
 
-  const stop = () => { clearInterval(cycle); cycle = null; };
-  const start = () => {
-    if (reduced || userTook || cycle) return;
-    cycle = setInterval(() => select(order[(order.indexOf(selected) + 1) % order.length]), 4200);
-  };
-  const take = () => { userTook = true; stop(); };
-
-  initRovingGroup(bar, "[data-stage-btn]", (b) => { take(); select(b.dataset.stageBtn); });
-  bar.addEventListener("pointerdown", take);
-  root.addEventListener("focusin", take);
-  select(selected, false);
-  if (typeof IntersectionObserver !== "undefined") {
-    new IntersectionObserver((entries) => {
-      const on = entries.some((e) => e.isIntersecting);
-      root.classList.toggle("is-running", on);
-      if (on) { updateProgress(); start(); } else stop();
-    }, { threshold: 0.35 }).observe(root);
-  } else {
-    root.classList.add("is-running");
-  }
-  motion?.observeLoop?.(root);
+  initRovingGroup(bar, "[data-stage-btn]", (button) => select(button.dataset.stageBtn));
+  select(selected);
   return {
     setData(data) {
       applyData(PIPELINE_MODEL, data);

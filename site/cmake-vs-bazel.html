@@ -22,12 +22,12 @@
   <meta property="og:image" content="https://wefti.dev/assets/og-card.png">
   <meta property="og:image:width" content="1200">
   <meta property="og:image:height" content="630">
-  <meta property="og:image:alt" content="wefti is a drop-in CMake 4.5.1 replacement written in Rust. One binary runs as cmake, ccmake, ctest, and cpack.">
+  <meta property="og:image:alt" content="Wefti. A CMake replacement in Rust. One binary runs cmake, ctest, cpack, and ccmake.">
   <meta name="twitter:card" content="summary_large_image">
   <meta name="twitter:title" content="CMake vs Bazel, and How to Get Hermetic, Reproducible CMake Builds with Wefti">
   <meta name="twitter:description" content="Keep CMake and add hermetic configure audits, FetchContent lockfiles, and a portable probe cache with Wefti. See where Bazel still does more.">
   <meta name="twitter:image" content="https://wefti.dev/assets/og-card.png">
-  <meta name="twitter:image:alt" content="wefti is a drop-in CMake 4.5.1 replacement written in Rust. One binary runs as cmake, ccmake, ctest, and cpack.">
+  <meta name="twitter:image:alt" content="Wefti. A CMake replacement in Rust. One binary runs cmake, ctest, cpack, and ccmake.">
   <link rel="icon" type="image/svg+xml" href="./assets/favicon.svg">
   <link rel="icon" type="image/png" sizes="32x32" href="./assets/favicon-32x32.png">
   <link rel="apple-touch-icon" href="./assets/apple-touch-icon.png">
@@ -211,6 +211,7 @@
       <a class="brand" href="./" aria-label="Wefti home">
         <img class="mark-dark" src="./assets/wefti-mark-dark.svg" alt="" width="22" height="22">
         <img class="mark-light" src="./assets/wefti-mark-light.svg" alt="" width="22" height="22">
+        <span>wefti</span>
       </a>
       <nav class="nav" id="navigation" aria-label="Primary">
         <a href="./">Overview</a>
@@ -289,7 +290,7 @@ wefti cache export probes.tar.gz</code></pre>
       <h2>What stays outside Wefti</h2>
       <p>The hermetic audit covers configure. It does not sandbox the compiler, the linker, or custom build commands, and it does not run actions on remote machines. If your repository needs sandboxed actions, remote execution, or one cache for every action at scale, Bazel does that work and Wefti does not.</p>
       <p>Hermetic and profile runs turn off incremental replay, so use them for audits and for CI checks. Use a plain native configure when you want the fastest repeat.</p>
-      <p>Use native <code>wefti cache remote</code> to check the connection, <code>wefti cache pull</code> to restore a pack, and <code>wefti cache push</code> to save eligible entries. On GitHub Actions, <code>wefti/wefti/actions/setup-wefti@v0.4.1</code> runs on Node.js 24 and enables GitHub Actions Cache v2. The names <code>cmake</code>, <code>ctest</code>, <code>cpack</code>, and <code>ccmake</code> use CMake 4.5.1 compatibility mode. See the <a href="./cmake-ci-cache.html">CI cache guide</a>.</p>
+      <p>Use native <code>wefti cache remote</code> to check the connection, <code>wefti cache pull</code> to restore a pack, and <code>wefti cache push</code> to save eligible entries. On GitHub Actions, <code>wefti/wefti/actions/setup-wefti</code> runs on Node.js 24. Pass its cache token to the configure step to use GitHub Actions Cache v2. The names <code>cmake</code>, <code>ctest</code>, <code>cpack</code>, and <code>ccmake</code> use CMake 4.5.1 compatibility mode. See the <a href="./cmake-ci-cache.html">CI cache guide</a>.</p>
       <p>A reproducible archive is a smaller goal that Wefti does reach. <code>cmake -E tar</code> and CPack archives record user and group 0, and <code>wefti cache export</code> writes the same bytes for the same cache content.</p>
       <p>Wefti v0.4.0 was faster than CMake 4.5.1 in 37 of 40 matched workloads. The peer benchmark measured Wefti, CMake, Meson, Muon, Premake5, and Xmake. See the <a href="./benchmarks.html#peer-results">peer results</a>.</p>
     </section>

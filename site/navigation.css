@@ -4,9 +4,8 @@
   z-index: 50;
   background: var(--glass);
   backdrop-filter: blur(20px);
-  transition: box-shadow .25s;
+  box-shadow: 0 1px 0 var(--line);
 }
-.topbar.is-scrolled { box-shadow: 0 1px 0 var(--line); }
 .topbar-inner {
   height: var(--topbar-h);
   max-width: var(--max-w);
@@ -16,26 +15,38 @@
   gap: clamp(18px, 2.5vw, 36px);
   padding: 0 var(--gutter);
 }
-.topbar .brand { margin-right: auto; }
-.topbar .brand img { width: 34px; height: 34px; margin-left: -5px; transition: transform .42s var(--ease-out); }
-.topbar .brand:hover img { transform: scale(1.06); }
+.topbar .brand { margin-right: auto; min-height: 44px; gap: 5px; font: 700 26px/1 var(--sans); letter-spacing: -.055em; }
+.topbar .brand img { width: 34px; height: 34px; margin-left: -5px; }
 .topbar-actions, .nav { display: flex; align-items: center; }
 .topbar-actions { gap: 10px; }
 .nav { gap: clamp(18px, 2.3vw, 34px); }
 .nav a {
   color: var(--ink-2);
-  font: 400 13px/1 var(--mono);
+  font: 500 14px/1 var(--sans);
+  position: relative;
   padding: 14px 0;
   text-decoration: none;
-  transition: color .22s, transform .22s var(--ease-out);
+  transition: color .18s;
 }
 .nav a:last-child { margin-left: 12px; }
 .nav a:hover, .nav a[aria-current] { color: var(--ink); }
-.nav a:hover { transform: translateY(-2px); }
+.nav a[aria-current]::after {
+  content: "";
+  position: absolute;
+  inset: auto 0 3px;
+  height: 2px;
+  background: var(--accent);
+}
+.topbar-actions .icon-btn { width: 40px; height: 40px; }
+.nav a:hover { color: var(--accent); }
 #theme-toggle .i { width: 18px; height: 18px; transition: transform .5s var(--ease-out); }
 #theme-toggle:hover .i { transform: rotate(35deg); }
 :root[data-theme=light] .theme-sun, :root[data-theme=dark] .theme-moon,
 :root:not(.js) #theme-toggle, #menu-toggle { display: none; }
+@media (min-width: 841px) and (max-width: 960px) {
+  .topbar-inner, .nav { gap: 15px; }
+  .nav a:last-child { margin-left: 0; }
+}
 @media (max-width: 840px) {
   .topbar-inner { gap: 8px; }
   #menu-toggle { display: inline-flex; }
@@ -44,7 +55,7 @@
   #menu-toggle[aria-expanded=true] path:last-child { transform: rotate(-45deg) translateY(-3px); }
   .nav { order: 1; gap: 18px; overflow-x: auto; }
   .topbar-inner:has(#menu-toggle[hidden]) { flex-wrap: wrap; height: auto; padding-top: 8px; }
-  .topbar-inner:has(#menu-toggle[hidden]) .nav { flex-basis: 100%; }
+  .topbar-inner:has(#menu-toggle[hidden]) .nav { flex-basis: 100%; flex-wrap: wrap; gap: 0 18px; }
   .topbar-inner:has(#menu-toggle:not([hidden])) .nav {
     display: none;
     position: absolute;
@@ -60,6 +71,9 @@
   .topbar-inner:has(#menu-toggle[aria-expanded=true]) .nav { display: block; animation: reveal-child .3s var(--ease-out); }
   .nav a { display: block; font-size: 15px; min-width: max-content; }
   .nav a:last-child { margin: 0; }
+  .nav a[aria-current] { color: var(--accent); }
+  .nav a[aria-current]::after { display: none; }
+  .topbar:has(#menu-toggle[hidden]) { position: static; }
 }
 @media (max-width: 480px) {
   .topbar-actions { gap: 5px; }

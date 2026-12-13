@@ -60,7 +60,7 @@
     "scoopBucketRepo": "https://github.com/wefti/scoop-bucket",
     "pypi": "pip install wefti",
     "pypiCmake": "pip install wefti-cmake",
-    "githubAction": "wefti/wefti/actions/setup-wefti@v0.4.1",
+    "githubAction": "wefti/wefti/actions/setup-wefti@d0e05f54e4d8460c67e5365589fb35856ac77635",
     "preCommit": ".pre-commit-hooks.yaml",
     "container": "docker run --rm -v \"$PWD\":/work ghcr.io/wefti/wefti:0.4.1 -S . -B build",
     "vsix": "https://github.com/wefti/wefti/releases/download/v0.4.1/wefti-0.4.1.vsix"
@@ -716,7 +716,7 @@
         "cache try_compile ci",
         "vcpkg conan github actions cmake"
       ],
-      "answer": "Use wefti/wefti/actions/setup-wefti@v0.4.1 and configure with wefti. The action enables GitHub Actions Cache v2 for the Wefti cache.",
+      "answer": "Use the setup-wefti revision in install.githubAction. Pass its cache-token output to the configure step as ACTIONS_RUNTIME_TOKEN to use GitHub Actions Cache v2.",
       "commands": [
         "wefti -S . -B build",
         "wefti cache export probes.tar.gz",
@@ -854,7 +854,7 @@
     },
     {
       "name": "lukka/get-cmake",
-      "relation": "setup-wefti installs Wefti and enables GitHub Actions Cache v2.",
+      "relation": "setup-wefti installs Wefti and provides a token for GitHub Actions Cache v2.",
       "pages": [
         "https://wefti.dev/cmake-github-actions.html"
       ]
@@ -965,7 +965,7 @@
     },
     {
       "name": "GitHub Actions setup-wefti",
-      "detail": "wefti/wefti/actions/setup-wefti@v0.4.1 enables GitHub Actions Cache v2.",
+      "detail": "Pass the cache-token output from setup-wefti to the configure step to use GitHub Actions Cache v2.",
       "page": "https://wefti.dev/cmake-github-actions.html"
     },
     {

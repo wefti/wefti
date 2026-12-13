@@ -1211,6 +1211,16 @@ class SiteSeoTests(unittest.TestCase):
             for platform in platforms:
                 self.assertIn(f"{platform['passRate']:.2f}%", page.main_text, filename)
 
+    def test_build_stages_have_the_same_commands_without_javascript(self) -> None:
+        raw, _ = parse_page("index.html")
+        dial = raw.split('id="step-dial"', 1)[1].split("</div>", 1)[0]
+        buttons = re.findall(r'data-command="([^"]+)">([^<]+)</button>', dial)
+        self.assertEqual([stage for _, stage in buttons], ["configure", "build", "test", "package"])
+        fallback = re.search(r'<noscript>\s*<ol class="stage-list">(.+?)</ol>\s*</noscript>', raw, re.S)
+        self.assertIsNotNone(fallback)
+        commands = re.findall(r"<li>(\w+) <code>([^<]+)</code></li>", fallback[1])
+        self.assertEqual(commands, [(stage.capitalize(), command) for command, stage in buttons])
+
     def test_static_home_snapshot_matches_scorecard(self) -> None:
         raw, page = parse_page("index.html")
         scorecard = json.loads((SITE_DIR / "data/latest.json").read_text(encoding="utf-8"))
@@ -1275,23 +1285,44 @@ class SiteSeoTests(unittest.TestCase):
         self.assertIn("three runs per tool and scenario", dataset["measurementTechnique"])
         self.assertIn("GN, which was unavailable", dataset["description"])
 
-    def test_site_share_images_use_the_current_receipt(self) -> None:
+    def test_setup_wefti_examples_pass_the_cache_token_to_configure(self) -> None:
         facts = json.loads((SITE_DIR / "data/facts.json").read_text())
-        parity = facts["verifiedParity"]
-        counts = f"{parity['runcmakeTotalCasesPassed']:,} / {parity['runcmakeTotalCases']:,}"
-        for name in ("og-card", "social-preview"):
+        action = facts["install"]["githubAction"]
+        release = facts["currentRelease"]["version"]
+        self.assertNotEqual(action, "wefti/wefti/actions/setup-wefti@v0.4.1", "This tag lacks cache-token.")
+        for filename, count in (("install.html", 1), ("cmake-github-actions.html", 3),
+                                ("cmake-ci-cache.html", 1), ("llms-full.txt", 1)):
+            with self.subTest(page=filename):
+                text = (SITE_DIR / filename).read_text()
+                actions = re.findall(r"^ +(?:- )?uses: wefti/wefti/actions/setup-wefti@", text, re.M)
+                setup = (r"^( +)- id: wefti\n\1  uses: " + re.escape(action)
+                         + r"\n\1  with:\n\1    version: v" + re.escape(release) + r"$")
+                ids = re.findall(setup, text, re.M)
+                self.assertEqual(len(ids), len(actions))
+                self.assertTrue(ids)
+                token = re.escape("ACTIONS_RUNTIME_TOKEN: ${{ steps.wefti.outputs.cache-token }}")
+                steps = re.split(r"^ +- ", text, flags=re.M)
+                configure = [step for step in steps if re.search(r"^ *run: wefti -S ", step, re.M)]
+                self.assertEqual(len(configure), count)
+                for step in configure:
+                    self.assertRegex(step, r"(?m)^( +)env:\n\1  " + token)
+                self.assertEqual(len(re.findall(token, text)), count)
+
+    def test_site_share_images_describe_the_product(self) -> None:
+        for name, dimensions in (("og-card", (1200, 630)), ("social-preview", (1280, 640))):
             with self.subTest(asset=name):
                 svg = ET.parse(SITE_DIR / "assets" / f"{name}.svg").getroot()
                 visible_text = " ".join(svg.itertext())
-                self.assertIn(counts, visible_text)
-                self.assertIn(f"RunCMake cases in v{facts['project']['version']}", visible_text)
+                self.assertIn("A CMake replacement in Rust.", visible_text)
+                self.assertNotRegex(visible_text, r"v\d+\.\d+|RunCMake|\d+\s*/\s*\d+|\d+(?:\.\d+)?x\b")
                 self.assertIn(urlparse(SITE_ORIGIN).netloc, visible_text)
                 size = struct.unpack(">II", (SITE_DIR / "assets" / f"{name}.png").read_bytes()[16:24])
+                self.assertEqual(size, dimensions)
                 self.assertEqual(size, (int(svg.get("width")), int(svg.get("height"))))
-        self.assertEqual(
-            (SITE_DIR / "assets/wefti-mark-512.png").read_bytes(),
-            (ROOT / "assets/brand/wefti-mark-512.png").read_bytes(),
-        )
+        for asset in (ROOT / "assets/brand").iterdir():
+            served = SITE_DIR / "assets" / asset.name
+            if served.is_file():
+                self.assertEqual(served.read_bytes(), asset.read_bytes(), asset.name)
         expected = [f"{SITE_ORIGIN}assets/{name}" for name in ("og-card.png", "social-preview.png", "wefti-mark-512.png")]
         for filename, types in EXPECTED_GRAPHS.items():
             if "TechArticle" not in types:

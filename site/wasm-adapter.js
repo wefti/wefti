@@ -22,7 +22,7 @@
 
 export const WASM_ENGINE_COMMIT = "a9c2289f";
 
-export const PLAYGROUND_EXAMPLES = {
+export const PLAYGROUND_EXAMPLES = Object.assign(Object.create(null), {
   "hello-cpp20": {
     id: "hello-cpp20",
     title: "Hello C++20",
@@ -220,7 +220,7 @@ target_compile_definitions(scope_check PRIVATE
 `
     }
   }
-};
+});
 
 export class WeftiWasmAdapter {
   constructor() {

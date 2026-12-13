@@ -1,8 +1,8 @@
 /* wefti home page controller. MIT OR Apache-2.0. */
 
-import { copyWithFeedback, escapeHtml, formatMiB, formatNumber, initRovingGroup, initSegPill, isPreFreezeGate, loadBenchmarkData, loadLatestData, normalizeStatus, revealScan, statusHtml } from "./app.js";
+import { copyWithFeedback, escapeHtml, formatMiB, formatNumber, holdoutTracks, initRovingGroup, initSegPill, isPreFreezeGate, loadBenchmarkData, loadLatestData, normalizeStatus, revealScan, statusHtml } from "./app.js";
 import { GIANT_VIEWS, WORKLOAD_GROUP_LABELS, chartLegendHtml, footprintRows, footprintSvg, formatSpeed, giantChartRows, giantViewNote, giantViewRows, giantViewSvg, isMeasured, mountChart, noopChartRows, normalizeGiants, osStripsHtml, pairedBarsSvg, peerScenarioRows, peerScenarios, speedupBars, speedupStripSvg, statRow, statTile, workloadChartRows } from "./charts.js";
-import { countUpScan, createMotionController, prefersReducedMotion } from "./motion.js";
+import { createMotionController, prefersReducedMotion } from "./motion.js";
 import { initAssembly } from "./assembly.js";
 import { initFeatures } from "./features.js";
 import { initOverviewChart } from "./overview.js";
@@ -193,7 +193,6 @@ function renderSnapshot(el, data) {
   const fuzz = g("fuzz", { passed: null, failures: null, status: "pending" });
   const wasi = g("wasi", { passed: null, total: 6, status: "pending" });
   const core = data?.tracks?.coreConformance || { suitesAt100: null, suitesTotal: 62, status: "pending" };
-  const hold = data?.tracks?.unseenHoldout || { reposPassed: null, reposTotal: 240, status: "pending" };
   const fuzzPre = isPreFreezeGate(fuzz, data);
   const wasiPre = isPreFreezeGate(wasi, data);
   const fails = fuzz.failures ?? 0;
@@ -202,7 +201,13 @@ function renderSnapshot(el, data) {
     statTile({ label: "Seeded fuzz inputs", value: fuzz.passed, detail: fails === 0 ? "0 panics" : fails === 1 ? "1 failure" : `${formatNumber(fails)} failures`, status: fuzzPre ? "partial" : fuzz.status, tag: fuzzPre ? "pre-freeze" : "", testId: "gauge-fuzz" }),
     statTile({ label: "WASI smoke", value: wasi.passed, total: wasi.total ?? 6, status: wasiPre ? "partial" : wasi.status, tag: wasiPre ? "pre-freeze" : "", testId: "gauge-wasi" }),
     statTile({ label: "Core conformance", value: core.suitesAt100, total: core.suitesTotal ?? 62, unit: isMeasured(core.suitesAt100) ? "" : "suites", detail: "at 100%", status: core.status, testId: "gauge-core" }),
-    statTile({ label: "Sealed holdout", value: hold.reposPassed, total: hold.reposTotal ?? 240, unit: isMeasured(hold.reposPassed) ? "" : "repos", detail: hold.levelPassRates?.L2?.eligible ? "L2 build graph" : "L1 strict parity", status: hold.status, testId: "gauge-holdout" })
+    ...holdoutTracks(data.tracks || {}).map(({ id, label, track }) => statTile({
+      label: id === "holdout" ? "Sealed holdout" : label,
+      value: track.reposPassed, total: track.reposTotal, status: track.status,
+      detail: track.levelPassRates?.L1 && Object.keys(track.levelPassRates).length === 1
+        ? "L1 strict parity" : "Eligible repositories",
+      testId: `gauge-${id}`
+    }))
   ].join("");
 }
 
@@ -405,31 +410,6 @@ function initCompare(doc) {
   });
 }
 
-function initFaq(doc) {
-  const items = Array.from(doc.querySelectorAll("#faq details.faq-item"));
-  const reduced = prefersReducedMotion();
-  items.forEach((item) => {
-    const summary = item.querySelector("summary");
-    const answer = item.querySelector(".faq-answer");
-    if (!summary || !answer) return;
-    if (item.open) item.classList.add("is-open");
-    summary.addEventListener("click", (e) => {
-      e.preventDefault();
-      if (!item.open) {
-        item.open = true;
-        requestAnimationFrame(() => requestAnimationFrame(() => item.classList.add("is-open")));
-        return;
-      }
-      item.classList.remove("is-open");
-      if (reduced) { item.open = false; return; }
-      const done = () => { if (!item.classList.contains("is-open")) item.open = false; };
-      answer.addEventListener("transitionend", done, { once: true });
-      setTimeout(done, 420);
-    });
-    item.addEventListener("toggle", () => { if (item.open) item.classList.add("is-open"); else item.classList.remove("is-open"); });
-  });
-}
-
 async function init() {
   const motion = createMotionController(document);
   initTerminal(document);
@@ -438,8 +418,7 @@ async function init() {
   initScenes(document);
   const race = initRace(document, motion);
   initCompare(document);
-  initFaq(document);
-  const pipeline = initPipeline(document.getElementById("pipeline-widget"), motion);
+  const pipeline = initPipeline(document.getElementById("pipeline-widget"));
 
   const [waffles, gauges, speed, errEl] = ["waffle-panel", "gauge-grid", "speed-panel", "home-load-error"].map((id) => document.getElementById(id));
   const raceEl = document.getElementById("race-widget");
@@ -475,7 +454,6 @@ async function init() {
     syncCmpGate("generators", data?.tracks?.runCmakeOs?.status);
     waffles.innerHTML = osStripsHtml(data?.tracks?.runCmakeOs?.platforms || DEFAULT_PLATFORMS);
     renderSnapshot(gauges, data);
-    countUpScan(gauges);
     const giants = normalizeGiants(data?.tracks?.benchmarksAndGates);
     initOverviewChart(document, giants);
     renderSpeed(speed, data?.tracks?.benchmarksAndGates?.benchmarks, motion, giants);

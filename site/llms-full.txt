@@ -164,7 +164,7 @@ Use [cmake-rs](https://github.com/rust-lang/cmake-rs) to call CMake from Cargo. 
 | Sublime Text | Editor | LSP package client with the `source.cmake` selector |
 | CLion | Editor | LSP4IJ plugin |
 | pre-commit | Integration | Hooks `wefti-fmt`, `wefti-fmt-fix`, and `wefti-lint`, from version 0.3.1 |
-| GitHub Actions | Integration | `wefti/wefti/actions/setup-wefti@v0.4.1` with GitHub Actions Cache v2 |
+| GitHub Actions | Integration | `wefti/wefti/actions/setup-wefti` with GitHub Actions Cache v2 |
 | scikit-build-core | Integration | Runs the `cmake` that it finds. The `wefti-cmake` wheel provides that name |
 | vcpkg | Integration | Toolchain file, replay and probe cache keep working |
 | Conan | Integration | `conan_toolchain.cmake` toolchain file |
@@ -339,7 +339,7 @@ Check [channel availability](https://wefti.dev/install.html#channel-status) for 
 - Run `wefti shim enable` and put the directory it prints first on `PATH` to use the CMake aliases.
 - Update an existing install with `wefti self-update`.
 - Install the Python wheels with `pip install wefti` and `pip install wefti-cmake`.
-- Use `wefti/wefti/actions/setup-wefti@v0.4.1` in GitHub Actions. Use `rev: v0.4.1` for the hooks in `.pre-commit-hooks.yaml`.
+- Use the pinned `setup-wefti` example in the [GitHub Actions guide](https://wefti.dev/cmake-github-actions.html). Use `rev: v0.4.1` for the hooks in `.pre-commit-hooks.yaml`.
 - If you have access to the image, run `docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:0.4.1 -S . -B build`.
 
 ## 7. Installation, aliasing, upgrade, and uninstall
@@ -465,7 +465,19 @@ Yes. The hooks `wefti-fmt`, `wefti-fmt-fix`, and `wefti-lint` use rev v0.4.1. Th
 
 ### How do I cache try_compile in GitHub Actions?
 
-Use `setup-wefti@v0.4.1` and configure with `wefti`. The action enables GitHub Actions Cache v2 for the Wefti cache. Details, [GitHub Actions](https://wefti.dev/cmake-github-actions.html).
+Pass the cache token to the configure step to use GitHub Actions Cache v2. Without the token, Wefti uses the local cache. See [GitHub Actions](https://wefti.dev/cmake-github-actions.html).
+
+```yaml
+steps:
+  - uses: actions/checkout@v6
+  - id: wefti
+    uses: wefti/wefti/actions/setup-wefti@d0e05f54e4d8460c67e5365589fb35856ac77635
+    with:
+      version: v0.4.1
+  - run: wefti -S . -B build
+    env:
+      ACTIONS_RUNTIME_TOKEN: ${{ steps.wefti.outputs.cache-token }}
+```
 
 ### Can I use Wefti with scikit-build-core and uv?
 
