@@ -983,12 +983,13 @@ CMake Generate step failed.  Build files cannot be regenerated correctly.
 "
     );
     assert_eq!(result.stderr, expected);
+    let nl = if cfg!(windows) { "\r\n" } else { "\n" };
     for (name, content) in [
-        ("a.txt", "a \n"),
-        ("b.txt", ""),
-        ("c.txt", "c yes\n"),
-        ("d.txt", ""),
-        ("g.txt", "g\n"),
+        ("a.txt", format!("a {nl}")),
+        ("b.txt", String::new()),
+        ("c.txt", format!("c yes{nl}")),
+        ("d.txt", String::new()),
+        ("g.txt", format!("g{nl}")),
     ] {
         assert_eq!(read(&host, &format!("/work/out/{name}")), content, "{name}");
     }
