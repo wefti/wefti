@@ -3023,11 +3023,12 @@ fn strict_allows_each_audited_child_tool_inside_the_roots() -> HostResult<()> {
 
 #[test]
 fn warn_checks_a_nested_program_with_the_changed_environment() -> HostResult<()> {
+    let home = format!("HOME={}", path::from_native(&absolute("/private")));
     let args = [
         "-E",
         "env",
         "--unset=TOKEN",
-        "HOME=/private",
+        home.as_str(),
         "curl",
         "--netrc",
         "--output",
