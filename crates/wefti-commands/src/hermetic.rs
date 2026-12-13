@@ -26,7 +26,6 @@ mod host;
 mod report;
 mod transfer;
 
-pub use child::NATIVE_SUBCOMMANDS;
 use report::{InputKind, Observations};
 
 const MAX_WARN_USER_VIOLATIONS: usize = 20;

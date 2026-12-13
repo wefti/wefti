@@ -22,7 +22,6 @@ mod dirs;
 mod fetch_observe;
 mod file_path;
 mod hermetic;
-pub use hermetic::NATIVE_SUBCOMMANDS;
 mod install;
 mod instrumentation;
 mod policy_misc;

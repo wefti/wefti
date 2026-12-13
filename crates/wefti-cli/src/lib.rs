@@ -54,8 +54,6 @@ mod workflow;
 
 #[cfg(test)]
 mod driver_tests;
-#[cfg(test)]
-mod native_subcommand_tests;
 
 use std::collections::BTreeMap;
 use std::ffi::OsStr;

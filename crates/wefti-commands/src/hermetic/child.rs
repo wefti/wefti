@@ -3,13 +3,9 @@ use std::path::{Path, PathBuf};
 use wefti_base::{BString, ByteSlice};
 use wefti_eval::HermeticMode;
 use wefti_eval::hermetic::ViolationKind;
-use wefti_host::{Follow, HostResult, path};
+use wefti_host::{HostResult, path};
 
 use super::{HermeticHost, Spawn, require_allowed, transfer};
-
-mod cli;
-
-use cli::{Arg, ConfigureArgs, Documentation, Kind};
 
 const MODE_SETTING: &str = "WEFTI_HERMETIC";
 
@@ -71,39 +67,6 @@ const REGISTRY_TOOLS: &[&[u8]] = &[
     b"env_vs8_wince",
     b"env_vs9_wince",
     b"write_regv",
-];
-
-/// The native `wefti` subcommands that the first argument selects. `lsp`
-/// starts the language server. A test in `wefti-cli` compares this list with
-/// the dispatch.
-pub const NATIVE_SUBCOMMANDS: &[&[u8]] = &[
-    b"add",
-    b"audit",
-    b"build",
-    b"cache",
-    b"ccmake",
-    b"cpack",
-    b"ctest",
-    b"diff-config",
-    b"doctor",
-    b"env",
-    b"explain",
-    b"fmt",
-    b"graph",
-    b"init",
-    b"lint",
-    b"lsp",
-    b"modernize",
-    b"new",
-    b"preset",
-    b"remove",
-    b"sbom",
-    b"self-update",
-    b"shim",
-    b"test",
-    b"unused",
-    b"verify",
-    b"watch",
 ];
 
 pub(super) fn settings(
@@ -232,6 +195,12 @@ fn entry_point(command: &Command<'_>, windows: bool) -> Option<&'static str> {
         })
 }
 
+/// Check one command line of a Wefti entry point.
+///
+/// Strict mode allows only a sole `--version` or `--help` argument and the
+/// audited `cmake -E` tools. Each other command line is unchecked: the child
+/// reads options, files, and settings that this check does not parse, for
+/// example a configure, `-P`, `--preset`, `--build`, or a native subcommand.
 fn check_one<'a>(host: &HermeticHost, command: &Command<'a>) -> HostResult<Option<Command<'a>>> {
     let Some(entry) = entry_point(command, host.windows) else {
         return Ok(None);
@@ -246,168 +215,28 @@ fn check_one<'a>(host: &HermeticHost, command: &Command<'a>) -> HostResult<Optio
             &[entry.as_bytes(), b" ", SHIM_OPTION_PREFIX].concat(),
         )?;
     }
-    match (entry, args.first().map(|arg| arg.as_slice())) {
-        ("wefti" | "cmake", Some(b"-E")) => {
-            check_tool(host, command, args.get(1..).unwrap_or_default())
-        }
-        ("wefti", Some(name)) if NATIVE_SUBCOMMANDS.contains(&name) => {
-            check_subcommand(
-                host,
-                command,
-                &[b"wefti ", name].concat(),
-                args.get(1..).unwrap_or_default(),
-            )?;
-            if matches!(name, b"self-update" | b"shim") {
-                host.guard_write_path(&command.executable)?;
-            }
-            Ok(None)
-        }
-        ("wefti" | "cmake", _) => {
-            check_options(host, command, entry)?;
-            Ok(None)
-        }
-        // A direct `ctest`, `cpack`, or `ccmake` is the same program as
-        // `wefti ctest`, `wefti cpack`, or `wefti ccmake`. `wefti-lsp` reads
-        // projects and can start a configure.
-        (name, _) => {
-            check_subcommand(host, command, name.as_bytes(), args)?;
+    match (entry, args) {
+        (_, [only]) if matches!(only.as_slice(), b"--version" | b"--help") => Ok(None),
+        ("wefti" | "cmake", [flag, tool @ ..]) if flag == "-E" => check_tool(host, command, tool),
+        _ => {
+            unchecked_command(host, command, entry.as_bytes(), args)?;
             Ok(None)
         }
     }
 }
 
-/// Check a native subcommand, for example `wefti ctest` or a direct `ctest`.
-///
-/// A native subcommand reads options and files that this check does not parse,
-/// and it can start other processes. Only a sole `--version` or `--help`
-/// argument is safe.
-fn check_subcommand(
+/// Record a command that the policy cannot check, and check its working
+/// directory and each operand as a write path. Strict mode denies it.
+fn unchecked_command(
     host: &HermeticHost,
     command: &Command<'_>,
     operation: &[u8],
     args: &[BString],
 ) -> HostResult<()> {
-    if let [only] = args
-        && matches!(only.as_slice(), b"--version" | b"--help")
-    {
-        return Ok(());
-    }
     unchecked(host, ViolationKind::UnapprovedProcess, operation)?;
     host.guard_write_path(&command.cwd)?;
     for arg in args.iter().filter(|arg| !arg.starts_with(b"-")) {
         host.guard_write_path(&command.cwd.join(path::to_native(arg)))?;
-    }
-    Ok(())
-}
-
-/// Check a `cmake` or `wefti` command line that is not a `-E` tool or a
-/// native subcommand.
-///
-/// Only a configure gets the hermetic checks in the child. A script, build,
-/// install, workflow, or other mode runs without them, so strict mode denies
-/// it as an unchecked operation. The check reads the arguments in the order
-/// and with the rules of the front end (see [`cli`]), so that no option value
-/// can hide a mode or a path.
-fn check_options(host: &HermeticHost, command: &Command<'_>, entry: &str) -> HostResult<()> {
-    let local = |value: &[u8]| command.cwd.join(path::to_native(value));
-    let mode = |option: &[u8]| {
-        unchecked(
-            host,
-            ViolationKind::UnapprovedProcess,
-            &[entry.as_bytes(), b" ", option].concat(),
-        )
-    };
-    let args = command.args;
-    // The front end selects these modes by the first argument, before all
-    // other options.
-    if let [first, rest @ ..] = args {
-        let value = rest.first().map(|arg| arg.as_slice());
-        match first.as_slice() {
-            option @ (b"--install" | b"--open") => {
-                if let Some(file) = value {
-                    host.guard_path(&local(file))?;
-                }
-                return mode(option);
-            }
-            option @ b"--build" => {
-                if let Some(dir) = value {
-                    host.guard_write_path(&local(dir))?;
-                }
-                return mode(option);
-            }
-            option @ b"--workflow" => return mode(option),
-            _ => {}
-        }
-    }
-    // Then a documentation request at any position runs, and the other
-    // options have no effect. `--version <file>` and `--help-<topic> <name>
-    // <file>` write the file.
-    match cli::documentation(args) {
-        Documentation::Outputs(outputs) => {
-            for output in outputs {
-                host.guard_write_path(&local(output))?;
-            }
-            return Ok(());
-        }
-        Documentation::Unknown(option) => return mode(option),
-        Documentation::None => {}
-    }
-    // Any argument that starts with `-P` selects script mode.
-    if let Some(script) = cli::script(args) {
-        if let Some(file) = script {
-            host.guard_path(&local(file))?;
-        }
-        return mode(b"-P");
-    }
-    let mut configure = false;
-    let mut build_dir = false;
-    for arg in ConfigureArgs::new(args.iter().map(|arg| arg.as_slice())) {
-        let (flag, kind, value) = match arg {
-            Arg::Positional(arg) => {
-                let dir = local(arg);
-                if host
-                    .inner
-                    .metadata(&dir.join("CMakeCache.txt"), Follow::No)
-                    .is_ok()
-                {
-                    host.guard_write_path(&dir)?;
-                    build_dir = true;
-                } else {
-                    host.guard_path(&dir)?;
-                    configure = true;
-                }
-                continue;
-            }
-            Arg::Option { flag, kind, value } => (flag, kind, value),
-        };
-        match kind {
-            Kind::Flag | Kind::Text => {}
-            Kind::Read | Kind::Source => {
-                configure |= kind == Kind::Source;
-                if let Some(file) = value {
-                    host.guard_path(&local(file))?;
-                }
-            }
-            Kind::Write | Kind::Build => {
-                build_dir |= kind == Kind::Build;
-                if let Some(file) = value {
-                    host.guard_write_path(&local(file))?;
-                }
-            }
-            Kind::Mode => return mode(flag),
-            // `--hermetic` takes precedence over `WEFTI_HERMETIC` in the child.
-            Kind::Setting => {
-                let decision = host
-                    .audit(|audit, site| audit.check_setting_change(site, MODE_SETTING.as_bytes()));
-                require_allowed(decision, ViolationKind::SettingChange)?;
-            }
-            // The front end rejects an unknown option, but this check cannot
-            // know each option of each version.
-            Kind::Unknown => mode(flag)?,
-        }
-    }
-    if configure && !build_dir {
-        host.guard_write_path(&command.cwd)?;
     }
     Ok(())
 }
@@ -503,20 +332,10 @@ fn check_tool<'a>(
                 host.guard_write_path(&local(file))?;
             }
         }
-        _ => {
-            // The tool can start a process, for example a compiler or a
-            // linker, it can read a path that this check does not parse, or
-            // the tool is unknown.
-            unchecked(
-                host,
-                ViolationKind::UnapprovedProcess,
-                &[b"cmake -E ", name].concat(),
-            )?;
-            host.guard_write_path(&command.cwd)?;
-            for file in files() {
-                host.guard_write_path(&local(file))?;
-            }
-        }
+        // The tool can start a process, for example a compiler or a linker,
+        // it can read a path that this check does not parse, or the tool is
+        // unknown.
+        _ => unchecked_command(host, command, &[b"cmake -E ", name].concat(), rest)?,
     }
     Ok(None)
 }
@@ -618,23 +437,32 @@ fn check_env<'a>(
             rest = after;
             break;
         }
-        let (name, value, after) = if arg == "--modify" {
+        let (name, value, modify, after) = if arg == "--modify" {
             let Some((operation, after)) = after.split_first() else {
                 return Ok(None);
             };
             let name = operation
                 .split_once_str("=")
                 .map_or(operation.as_slice(), |(name, _)| name);
-            (name, None, after)
+            (name, None, true, after)
         } else if let Some(name) = arg.strip_prefix(b"--unset=") {
-            (name, None, after)
+            (name, None, false, after)
         } else if let Some((name, value)) = arg.split_once_str("=") {
-            (name, Some(BString::from(value)), after)
+            (name, Some(BString::from(value)), false, after)
         } else {
             break;
         };
         changed.push(name);
         if name == b"PATH" || (host.windows && name.eq_ignore_ascii_case(b"PATH")) {
+            // A modified search path depends on the value in the child, so
+            // this check cannot find the program that the tool starts.
+            if modify {
+                unchecked(
+                    host,
+                    ViolationKind::UnapprovedProcess,
+                    b"cmake -E env --modify PATH",
+                )?;
+            }
             search_path = value;
         }
         rest = after;
