@@ -18,6 +18,7 @@ WORKFLOW = ROOT / ".github" / "workflows" / "release.yml"
 SAMPLE_VERSION = "0.4.1"
 SAMPLE_TAG = f"v{SAMPLE_VERSION}"
 SUBPROCESS_TIMEOUT_SECONDS = 15
+ATTEST_ACTION = "actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be"
 EXPECTED_ARCHIVES = (
     f"wefti-{SAMPLE_VERSION}-aarch64-apple-darwin.tar.gz",
     f"wefti-{SAMPLE_VERSION}-x86_64-apple-darwin.tar.gz",
@@ -138,6 +139,36 @@ class ReleaseWorkflowTests(unittest.TestCase):
             (dist / f"{name}.sha256").unlink()
         return dist
 
+    def test_every_action_is_pinned_to_a_commit(self) -> None:
+        # A tag or a branch can move. A full commit SHA cannot.
+        text = WORKFLOW.read_text(encoding="utf-8")
+        uses = re.findall(r"(?m)^\s*(?:-\s+)?uses:\s*(.+?)\s*$", text)
+        self.assertGreater(len(uses), 10)
+        for line in uses:
+            self.assertRegex(line, r"^[\w.-]+/[\w./-]+@[0-9a-f]{40} # \S+$")
+
+    def test_release_installs_npm_tools_only_from_the_lockfile(self) -> None:
+        text = WORKFLOW.read_text(encoding="utf-8")
+        self.assertNotIn("npx", text)
+        self.assertNotRegex(text, r"npm (?:install|i|exec)\b")
+        self.assertNotRegex(text, r"npm ci(?! --ignore-scripts)")
+        job = self.jobs["publish-vscode-extension"]
+        self.assertEqual(job["permissions"], {"contents": "read"})
+        install_idx, install = find_step(job, "Install the publishing tools")
+        self.assertEqual(install["working-directory"], "editors/vscode")
+        self.assertEqual(install["run"].strip(), "npm ci --ignore-scripts")
+        for name in ("Publish to the Visual Studio Marketplace", "Publish to Open VSX"):
+            publish_idx, _ = find_step(job, name)
+            self.assertLess(install_idx, publish_idx)
+        manifest = json.loads((ROOT / "editors/vscode/package.json").read_text(encoding="utf-8"))
+        lock = json.loads((ROOT / "editors/vscode/package-lock.json").read_text(encoding="utf-8"))
+        for tool, version in (("@vscode/vsce", "4.1.1"), ("ovsx", "1.4.0")):
+            self.assertEqual(manifest["devDependencies"][tool], version)
+            entry = lock["packages"][f"node_modules/{tool}"]
+            self.assertEqual(entry["version"], version)
+            self.assertTrue(entry["integrity"].startswith("sha512-"))
+        self.assertEqual(manifest["scripts"]["package"], "vsce package --no-dependencies")
+
     def test_wheel_check_runs_before_upload_and_uses_the_local_packages(self) -> None:
         job = self.jobs["build-wheels"]
         repack, _ = find_step(job, "Repack the verified archives into wheels")
@@ -156,7 +187,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
             {"contents": "read", "id-token": "write", "attestations": "write"},
         )
         _, attest_step = find_step(prepare, "Attest build provenance")
-        self.assertEqual(attest_step["uses"], "actions/attest-build-provenance@v2")
+        self.assertEqual(attest_step["uses"], ATTEST_ACTION)
         self.assertEqual(
             attest_step["with"]["subject-path"].strip().splitlines(),
             ["dist/*.tar.gz", "dist/*.zip", "dist/SHA256SUMS.txt"],
@@ -198,7 +229,7 @@ class ReleaseWorkflowTests(unittest.TestCase):
         self.assertIn('sha256sum -- "$vsix" > "$vsix.sha256"', pkg_step["run"])
         self.assertIn('sha256sum --strict --check "$vsix.sha256"', pkg_step["run"])
 
-        self.assertEqual(attest_step["uses"], "actions/attest-build-provenance@v2")
+        self.assertEqual(attest_step["uses"], ATTEST_ACTION)
         expected_paths = [
             "editors/vscode/wefti-${{ steps.version.outputs.value }}.vsix",
             "editors/vscode/wefti-${{ steps.version.outputs.value }}.vsix.sha256",
@@ -353,13 +384,16 @@ class ReleaseWorkflowTests(unittest.TestCase):
             vsix_dir.mkdir()
             shutil.copy2(vsix_path, vsix_dir / vsix_name)
             shutil.copy2(sidecar_path, vsix_dir / f"{vsix_name}.sha256")
-            npx_log = work / "npx-args.txt"
-            write_executable(
-                stub_bin / "npx",
-                "#!/usr/bin/env bash\n"
-                "set -euo pipefail\n"
-                f'printf "%s\\n" "$@" > "{npx_log}"\n',
-            )
+            tool_bin = work / "editors/vscode/node_modules/.bin"
+            tool_bin.mkdir(parents=True)
+            tool_log = work / "tool-args.txt"
+            for tool in ("vsce", "ovsx"):
+                write_executable(
+                    tool_bin / tool,
+                    "#!/usr/bin/env bash\n"
+                    "set -euo pipefail\n"
+                    f'printf "%s\\n" {tool} "$@" > "{tool_log}"\n',
+                )
 
             market_res = run_bash_step(
                 market_step["run"],
@@ -371,8 +405,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
             )
             self.assertEqual(market_res.returncode, 0, market_res.stderr)
             self.assertEqual(
-                npx_log.read_text(encoding="utf-8").splitlines(),
-                ["--yes", "@vscode/vsce@4.1.1", "publish", "--skip-duplicate", "--packagePath", f"vsix/{vsix_name}"],
+                tool_log.read_text(encoding="utf-8").splitlines(),
+                ["vsce", "publish", "--skip-duplicate", "--packagePath", f"vsix/{vsix_name}"],
             )
 
             ovsx_res = run_bash_step(
@@ -385,8 +419,8 @@ class ReleaseWorkflowTests(unittest.TestCase):
             )
             self.assertEqual(ovsx_res.returncode, 0, ovsx_res.stderr)
             self.assertEqual(
-                npx_log.read_text(encoding="utf-8").splitlines(),
-                ["--yes", "ovsx@1.4.0", "publish", "--skip-duplicate", f"vsix/{vsix_name}"],
+                tool_log.read_text(encoding="utf-8").splitlines(),
+                ["ovsx", "publish", "--skip-duplicate", f"vsix/{vsix_name}"],
             )
 
 

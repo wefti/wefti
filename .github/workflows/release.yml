@@ -40,11 +40,11 @@ jobs:
       RELEASE_TARGET: ${{ matrix.target }}
     steps:
       - &checkout
-        uses: actions/checkout@v6
+        uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6.1.0
         with:
           persist-credentials: false
       - &python
-        uses: actions/setup-python@v6
+        uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6.3.0
         with:
           python-version: "3.12"
       - &version
@@ -62,11 +62,11 @@ jobs:
             exit 1
           fi
           printf 'value=%s\n' "$version" >> "$GITHUB_OUTPUT"
-      - uses: dtolnay/rust-toolchain@master
+      - uses: dtolnay/rust-toolchain@d915a31d3cb64096b97269d1c7dd6373c82e7d31 # master
         with:
           toolchain: "1.99.1"
           targets: ${{ matrix.target }}
-      - uses: Swatinem/rust-cache@v2
+      - uses: Swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0 # v2.9.3
         with:
           key: release-${{ matrix.target }}
 
@@ -78,7 +78,7 @@ jobs:
           MACOSX_DEPLOYMENT_TARGET: "11.0"
         run: scripts/dist.sh --target "$RELEASE_TARGET"
 
-      - uses: ilammy/msvc-dev-cmd@v1
+      - uses: ilammy/msvc-dev-cmd@0b201ec74fa43914dc39ae48a89fd1d8cb592756 # v1.13.0
         if: runner.os == 'Windows'
         with:
           arch: ${{ matrix.msvc_arch }}
@@ -182,7 +182,7 @@ jobs:
             Remove-Item -LiteralPath $work -Recurse -Force
           }
 
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: wefti-${{ matrix.target }}
           path: |
@@ -203,7 +203,7 @@ jobs:
       - *checkout
       - *python
       - *version
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           pattern: wefti-*
           path: dist
@@ -248,13 +248,13 @@ jobs:
           ruby -ryaml -e 'ARGV.each { |f| data = YAML.safe_load_file(f); abort("Expected YAML mapping in #{f}") unless data.is_a?(Hash) }' dist/manifests/winget/*.yaml
       # Users check a download with: gh attestation verify <file> --repo wefti/wefti
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: |
             dist/*.tar.gz
             dist/*.zip
             dist/SHA256SUMS.txt
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: release
           path: |
@@ -262,7 +262,7 @@ jobs:
             dist/*.zip
             dist/SHA256SUMS.txt
           if-no-files-found: error
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: manifests
           path: dist/manifests
@@ -276,7 +276,7 @@ jobs:
     permissions:
       contents: read
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: manifests
           path: dist/manifests
@@ -294,7 +294,7 @@ jobs:
     steps:
       - *checkout
       - *python
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: release
           path: dist
@@ -334,12 +334,12 @@ jobs:
           CMAKE
           "$bin/cmake" -S "$root" -B "$root/build"
           "$bin/ctest" --test-dir "$root/build" --no-tests=error --output-on-failure
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: wheels-wefti
           path: wheels-wefti/*.whl
           if-no-files-found: error
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: wheels-wefti-cmake
           path: wheels-wefti-cmake/*.whl
@@ -357,7 +357,7 @@ jobs:
       - *checkout
       - *python
       - *version
-      - uses: actions/setup-node@v7
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
       - name: Package the extension
@@ -371,7 +371,8 @@ jobs:
             printf 'Expected version %s in editors/vscode/package.json. Found %s.\n' "$RELEASE_VERSION" "$package_version" >&2
             exit 1
           fi
-          npm ci
+          # The lockfile pins every package. No install script runs.
+          npm ci --ignore-scripts
           # vscode:prepublish checks the types and builds the bundle.
           vsix="wefti-$RELEASE_VERSION.vsix"
           npm run package -- --out "$vsix"
@@ -379,12 +380,12 @@ jobs:
           sha256sum --strict --check "$vsix.sha256"
       # Users check the VSIX and sidecar with: gh attestation verify <file> --repo wefti/wefti
       - name: Attest build provenance
-        uses: actions/attest-build-provenance@v2
+        uses: actions/attest-build-provenance@e8998f949152b193b063cb0ec769d69d929409be # v2.4.0
         with:
           subject-path: |
             editors/vscode/wefti-${{ steps.version.outputs.value }}.vsix
             editors/vscode/wefti-${{ steps.version.outputs.value }}.vsix.sha256
-      - uses: actions/upload-artifact@v6
+      - uses: actions/upload-artifact@b7c566a772e6b6bfb58ed0dc250532a479d7789f # v6.0.0
         with:
           name: vscode-extension
           path: |
@@ -401,11 +402,11 @@ jobs:
     permissions:
       contents: write
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: release
           path: dist
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: vscode-extension
           path: dist
@@ -438,11 +439,11 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: wheels-wefti
           path: wheels-wefti
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: wheels-wefti
           # A rerun after a partial upload must finish the upload.
@@ -460,11 +461,11 @@ jobs:
     permissions:
       id-token: write
     steps:
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: wheels-wefti-cmake
           path: wheels-wefti-cmake
-      - uses: pypa/gh-action-pypi-publish@release/v1
+      - uses: pypa/gh-action-pypi-publish@7245906fb61fa33a13554f9d5fb856fe61758086 # v1.14.3
         with:
           packages-dir: wheels-wefti-cmake
           skip-existing: true
@@ -475,12 +476,20 @@ jobs:
     needs: release
     runs-on: ubuntu-24.04
     timeout-minutes: 15
+    permissions:
+      contents: read
     steps:
-      - uses: actions/setup-node@v7
+      - *checkout
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
         with:
           node-version: "22"
+      # vsce and ovsx come from the lockfile, not from a live registry lookup.
+      - name: Install the publishing tools
+        working-directory: editors/vscode
+        shell: bash
+        run: npm ci --ignore-scripts
       - id: download
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: vscode-extension
           path: vsix
@@ -493,7 +502,7 @@ jobs:
             echo "::error::VSCE_PAT is not set, so the Visual Studio Marketplace did not change. Add the secret and rerun this job."
             exit 1
           fi
-          npx --yes @vscode/vsce@4.1.1 publish --skip-duplicate --packagePath vsix/*.vsix
+          editors/vscode/node_modules/.bin/vsce publish --skip-duplicate --packagePath vsix/*.vsix
       - name: Publish to Open VSX
         # A Marketplace failure must not stop the Open VSX publication.
         if: ${{ !cancelled() && steps.download.outcome == 'success' }}
@@ -505,7 +514,7 @@ jobs:
             echo "::error::OVSX_PAT is not set, so Open VSX did not change. Add the secret and rerun this job."
             exit 1
           fi
-          npx --yes ovsx@1.4.0 publish --skip-duplicate vsix/*.vsix
+          editors/vscode/node_modules/.bin/ovsx publish --skip-duplicate vsix/*.vsix
 
   publish-ghcr:
     name: Publish the container image
@@ -520,7 +529,7 @@ jobs:
       IMAGE: ghcr.io/wefti/wefti
     steps:
       - *checkout
-      - uses: actions/download-artifact@v7
+      - uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: release
           path: dist
@@ -555,7 +564,7 @@ jobs:
               -C "context/${pair%:*}" --strip-components=1
           done
       # The smoke test runs the arm64 image on this x86_64 runner.
-      - uses: docker/setup-qemu-action@v4
+      - uses: docker/setup-qemu-action@99012661954931238ded8c8b007157a8430204e1 # v4.4.0
       - name: Test the image on each platform
         shell: bash
         run: |
@@ -620,7 +629,7 @@ jobs:
       contents: read
     steps:
       - id: download
-        uses: actions/download-artifact@v7
+        uses: actions/download-artifact@37930b1c2abaa49bbe596cd826c3c89aef350131 # v7.0.0
         with:
           name: manifests
           path: manifests

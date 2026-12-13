@@ -260,12 +260,14 @@
     "typecheck": "tsc --noEmit",
     "test": "node --test test/manifest.test.mjs",
     "vscode:prepublish": "npm run typecheck && npm run compile",
-    "package": "npx --yes @vscode/vsce@4.1.1 package --no-dependencies"
+    "package": "vsce package --no-dependencies"
   },
   "devDependencies": {
     "@types/node": "~20.19.0",
     "@types/vscode": "~1.85.0",
+    "@vscode/vsce": "4.1.1",
     "esbuild": "0.28.2",
+    "ovsx": "1.4.0",
     "typescript": "~5.9.3",
     "vscode-languageclient": "~9.0.1"
   }
