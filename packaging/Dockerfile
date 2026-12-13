@@ -5,7 +5,9 @@
 #
 # The Linux release binaries come from Ubuntu 24.04 and need symbols up to glibc 2.39.
 # Thus the base must have Debian 13 or later. Debian 12 has only glibc 2.36.
-FROM debian:trixie-slim
+# The digest pins the multi-platform image index. A moved tag cannot change the base.
+# To update the base, put the new index digest of debian:trixie-slim here.
+FROM debian:trixie-slim@sha256:8aa5a7bf5a1955bddbe7d74fcdd0b91ab30e74362a8b73af672b0481b35b44a0
 
 # BuildKit sets TARGETARCH for each platform.
 ARG TARGETARCH

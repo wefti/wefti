@@ -50,6 +50,12 @@ class PackageMetadataTests(unittest.TestCase):
         self.assertIn("CMake 4.5.1", labels["description"])
         self.assertEqual(text.count("LABEL "), 1, "keep every label in one LABEL instruction")
 
+    def test_dockerfile_pins_the_base_image_by_digest(self) -> None:
+        text = (ROOT / "packaging" / "Dockerfile").read_text(encoding="utf-8")
+        bases = re.findall(r"(?m)^FROM\s+(\S+)", text)
+        self.assertEqual(len(bases), 1)
+        self.assertRegex(bases[0], r"^debian:trixie-slim@sha256:[0-9a-f]{64}$")
+
     def test_vscode_manifest_keywords_and_description(self) -> None:
         manifest = json.loads((ROOT / "editors/vscode/package.json").read_text(encoding="utf-8"))
         keywords = manifest["keywords"]
