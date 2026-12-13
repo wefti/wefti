@@ -173,6 +173,77 @@ class QualifyPoolTest(unittest.TestCase):
         self.assertCountEqual(parallel["ledger"].read_text(encoding="utf-8").splitlines(),
                               serial["ledger"].read_text(encoding="utf-8").splitlines())
 
+    def test_a_scratch_directory_that_stays_does_not_stop_the_wave(self) -> None:
+        clean, _ = self._main("clean")
+        scratch = self.root / "scratch"
+        scratch.mkdir()
+        works = []
+        real_rmtree = unseen_qualify.shutil.rmtree
+
+        def leave_a_file(entry, work, env, tools):
+            works.append(work)
+            (work / "run").mkdir()
+            (work / "run/late.log").write_text("late write", encoding="utf-8")
+            return _fake_qualify(entry, work, env, tools)
+
+        def not_empty(path, ignore_errors=False, **kwargs):
+            if Path(path) not in works:
+                real_rmtree(path, ignore_errors=ignore_errors, **kwargs)
+            elif not ignore_errors:
+                raise OSError(66, "Directory not empty", str(path))
+
+        error = io.StringIO()
+        with redirect_stderr(error), mock.patch.object(unseen_qualify, "SCRATCH", str(scratch)), \
+                mock.patch.object(unseen_qualify, "CLEANUP_DELAYS", (0, 0)), \
+                mock.patch.object(unseen_qualify.shutil, "rmtree", not_empty):
+            paths, stdout = self._main("stays", leave_a_file, "--jobs", "4")
+        self.assertEqual(self._files(paths), self._files(clean))
+        self.assertCountEqual(paths["ledger"].read_text(encoding="utf-8").splitlines(),
+                              clean["ledger"].read_text(encoding="utf-8").splitlines())
+        self.assertNotIn('"evaluation"', paths["ledger"].read_text(encoding="utf-8"))
+        self.assertEqual(error.getvalue().count("could not remove the scratch directory"), len(works))
+        self.assertNotIn(OWNER, error.getvalue() + stdout)
+        self.assertTrue(all(work.parent == scratch.resolve() for work in works))
+        real_rmtree(scratch)
+
+    def test_a_late_write_during_cleanup_gets_another_removal(self) -> None:
+        scratch = self.root / "scratch"
+        scratch.mkdir()
+        real_rmtree = unseen_qualify.shutil.rmtree
+        calls = []
+
+        def busy_once(path, ignore_errors=False, **kwargs):
+            calls.append(Path(path))
+            if len(calls) == 1:
+                raise OSError(66, "Directory not empty", str(path))
+            real_rmtree(path, ignore_errors=ignore_errors, **kwargs)
+
+        error = io.StringIO()
+        entry = self.entries[1]
+        with redirect_stderr(error), mock.patch.object(unseen_qualify, "SCRATCH", str(scratch)), \
+                mock.patch.object(unseen_qualify, "CLEANUP_DELAYS", (0, 0)), \
+                mock.patch.object(unseen_qualify.shutil, "rmtree", busy_once), \
+                mock.patch.object(unseen_qualify, "qualify", _fake_qualify):
+            record = unseen_qualify.attempt(entry, {}, {})
+        self.assertEqual(record, _fake_qualify(entry, None, {}, {}))
+        self.assertEqual(len(calls), 2)
+        self.assertEqual(list(scratch.iterdir()), [])
+        self.assertEqual(error.getvalue(), "")
+
+    def test_a_qualification_error_is_an_evaluation_outcome_and_cleans_up(self) -> None:
+        scratch = self.root / "scratch"
+        scratch.mkdir()
+
+        def broken(entry, work, env, tools):
+            (work / "partial").write_text("x", encoding="utf-8")
+            raise OSError("disk full")
+
+        with mock.patch.object(unseen_qualify, "SCRATCH", str(scratch)), \
+                mock.patch.object(unseen_qualify, "qualify", broken):
+            record = unseen_qualify.attempt(self.entries[0], {}, {})
+        self.assertEqual(record, {**unseen_qualify.BLANK_RECORD, "outcome": "evaluation"})
+        self.assertEqual(list(scratch.iterdir()), [])
+
     def test_a_small_stratum_stops_the_run_without_names(self) -> None:
         small = f"{OWNER}/c2t1n"
         self.pool = self._write_pool([entry for entry in self.entries

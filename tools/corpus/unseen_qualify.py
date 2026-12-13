@@ -58,6 +58,7 @@ CLONE_TIMEOUT = 240
 SUBMODULE_CLONE_TIMEOUT = 600
 DRY_RUN = ["ninja", "-C", "build", "-n", "-v"]
 ADMITTED = "admitted"
+CLEANUP_DELAYS = (0.5, 2.0)
 BLANK_RECORD = {"outcome": None, "oracle_seconds": None, "source_mib": None, "submodules": False,
                 "policy_minimum": False}
 
@@ -167,6 +168,44 @@ def qualify(entry, work, env, tools):
     return record
 
 
+def remove_scratch(work):
+    """Remove a scratch directory. Try again when a late write stops the removal, then leave it.
+
+    A child process that a timeout stopped can still write into the tree while
+    rmtree runs, which gives ENOTEMPTY. Each attempt has its own directory, so a
+    directory that stays does not change the record of any attempt.
+    """
+    for delay in CLEANUP_DELAYS:
+        try:
+            shutil.rmtree(work)
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            time.sleep(delay)
+    shutil.rmtree(work, ignore_errors=True)
+    if not os.path.lexists(work):
+        return True
+    print(f"warning: could not remove the scratch directory {work}", file=sys.stderr, flush=True)
+    return False
+
+
+def attempt(entry, env, tools):
+    """Qualify one entry in a new scratch directory and return its ledger fields.
+
+    An error in the qualification gives the outcome "evaluation". An error when
+    the tool removes the scratch directory does not change the outcome, and it
+    does not stop the wave.
+    """
+    work = Path(tempfile.mkdtemp(prefix="wefti-qualify-", dir=SCRATCH)).resolve()
+    try:
+        return qualify(entry, work, env, tools)
+    except (OSError, KeyError, TypeError, ValueError):
+        return {**BLANK_RECORD, "outcome": "evaluation"}
+    finally:
+        remove_scratch(work)
+
+
 def write_atomic(path, data):
     path.parent.mkdir(parents=True, exist_ok=True)
     partial = path.with_name(path.name + ".tmp")
@@ -258,14 +297,7 @@ def qualify_pool(args, env, tools, environment_sha256):
               "environment_sha256": environment_sha256}
     known = read_ledger(args.ledger, header)
 
-    def attempt(entry):
-        with tempfile.TemporaryDirectory(prefix="wefti-qualify-", dir=SCRATCH) as work:
-            try:
-                return qualify(entry, Path(work).resolve(), env, tools)
-            except (OSError, KeyError, TypeError, ValueError):
-                return {**BLANK_RECORD, "outcome": "evaluation"}
-
-    run_waves(groups, known, args.ledger, attempt, args.jobs)
+    run_waves(groups, known, args.ledger, lambda entry: attempt(entry, env, tools), args.jobs)
     dev, holdout, rows, outcomes = [], [], [], Counter()
     for stratum, candidates in groups.items():
         key = stratum_key(stratum)
@@ -337,7 +369,8 @@ def parse_args(argv=None):
 def main(argv=None):
     parser, args = parse_args(argv)
     try:
-        with tempfile.TemporaryDirectory(prefix="wefti-qualify-tools-", dir=SCRATCH) as directory:
+        with tempfile.TemporaryDirectory(prefix="wefti-qualify-tools-", dir=SCRATCH,
+                                         ignore_cleanup_errors=True) as directory:
             root = Path(directory).resolve()
             env, tools = oracle_environment(root, args.oracle)
             environment_sha256 = environment_fingerprint(env, root)["sha256"]
