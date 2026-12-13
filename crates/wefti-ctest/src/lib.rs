@@ -119,9 +119,6 @@ pub struct CtestOutcome {
 /// Error that prevents the runner from starting tests.
 #[derive(Clone, Debug, PartialEq, Eq, thiserror::Error)]
 pub enum CtestError {
-    /// A test filter or property contains an invalid regular expression.
-    #[error("Invalid regular expression: {}", .0)]
-    BadRegex(BString),
     /// Matching a test name or label exceeded the regular expression step limit.
     #[error("Regular expression matching exceeded the step limit")]
     RegexLimit,

@@ -519,16 +519,11 @@ fn write_test_body(
             .join("\n");
         measurement(&mut xml, "text/string", "Environment", &environment);
         xml.push_str("\t\t\t\t<Measurement>\n");
-        let limit = if status.failed() {
-            run.output.max_failed_test_output_size
-        } else {
-            run.output.max_passed_test_output_size
-        };
         element(
             &mut xml,
             5,
             "Value",
-            &truncate_output(&contents, limit, run.output.test_output_truncation),
+            &recorded_output(&contents, status.failed(), run.output),
         );
         xml.push_str("\t\t\t\t</Measurement>\n");
         if let Some((instrumentation, file)) = instrumentation.as_ref().zip(record.snippet.as_ref())
@@ -558,6 +553,33 @@ fn write_test_body(
 
 fn element_value<'a>(text: &'a [u8], start: &[u8], end: &[u8]) -> Option<&'a [u8]> {
     text.strip_prefix(start)?.strip_suffix(end)
+}
+
+/// The output limit of a passed test when no option sets one.
+const DEFAULT_PASSED_OUTPUT_SIZE: i32 = 1024;
+/// The output limit of a failed test when no option sets one.
+const DEFAULT_FAILED_OUTPUT_SIZE: i32 = 300 * 1024;
+
+/// Return the test output that CTest keeps for its reports.
+///
+/// CTest cuts the output of a passed test to 1024 bytes and of a failed test to
+/// 300 KiB, unless an option sets a different limit. A limit of zero or less keeps all
+/// of the output.
+pub(crate) fn recorded_output<'a>(
+    output: &'a [u8],
+    failed: bool,
+    options: &wefti_presets::TestOutput,
+) -> std::borrow::Cow<'a, [u8]> {
+    let limit = if failed {
+        options
+            .max_failed_test_output_size
+            .unwrap_or(DEFAULT_FAILED_OUTPUT_SIZE)
+    } else {
+        options
+            .max_passed_test_output_size
+            .unwrap_or(DEFAULT_PASSED_OUTPUT_SIZE)
+    };
+    truncate_output(output, Some(limit), options.test_output_truncation)
 }
 
 fn truncate_output<'a>(

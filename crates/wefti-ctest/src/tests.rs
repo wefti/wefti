@@ -5,7 +5,7 @@ use std::time::Duration;
 
 use wefti_host::{Host, HostError, Output, ProcessResult, PureHost, RunOutput, RunRequest, Stream};
 
-use crate::{CtestError, CtestOptions, run};
+use crate::{CtestOptions, run};
 
 type TestResult = Result<(), Box<dyn Error>>;
 
@@ -142,7 +142,12 @@ fn filters_by_name_label_and_configuration() -> TestResult {
         include: Some("[".into()),
         ..options
     };
-    assert!(matches!(run(host, &options), Err(CtestError::BadRegex(_))));
+    let outcome = run(host.clone(), &options)?;
+    assert!(outcome.passed.is_empty() && outcome.failed.is_empty());
+    let stdout = host.stream_bytes(Stream::Stdout).to_string();
+    assert!(stdout.contains(
+        "RegularExpression::compile(): Unmatched [].\nRegularExpression::compile(): Error in compile.\n"
+    ));
     Ok(())
 }
 

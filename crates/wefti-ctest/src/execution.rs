@@ -226,6 +226,10 @@ pub(crate) fn request(
 ) -> Result<RunRequest, String> {
     let mut command = test.command.clone();
     resolve_program(host, test, &mut command, options);
+    // CTest runs and reports a program name without a directory part by its full path.
+    if let Some(found) = find_in_path(host, &test.directory, &command.program) {
+        command.program = from_native(&found);
+    }
     let cwd = test.working_directory();
     let timeout = parse_timeout(test.property(b"TIMEOUT")).or(options.timeout);
     Ok(RunRequest {
@@ -257,6 +261,31 @@ pub(crate) fn resolve_program(
         &test.working_directory(),
         options.config.as_ref(),
     );
+}
+
+/// Return the file that a relative `program` names in a directory of `PATH`.
+///
+/// A relative `PATH` directory is relative to `base`. The result is `None` for an
+/// absolute `program` and for a program that no `PATH` directory holds.
+pub(crate) fn find_in_path(
+    host: &dyn Host,
+    base: &std::path::Path,
+    program: &[u8],
+) -> Option<std::path::PathBuf> {
+    if program.is_empty() || program == b"NOT_AVAILABLE" {
+        return None;
+    }
+    let program = to_native(program);
+    if program.is_absolute() {
+        return None;
+    }
+    let search = to_native(&host.env_get(b"PATH").unwrap_or_default());
+    std::env::split_paths(&search)
+        .map(|dir| base.join(dir).join(&program))
+        .find(|file| {
+            host.metadata(file, Follow::Yes)
+                .is_ok_and(|metadata| metadata.kind == FileKind::File)
+        })
 }
 
 pub(crate) fn resolve_program_at(

@@ -448,3 +448,94 @@ fn large_realistic_fixture_plans() -> Result<(), CtestError> {
     assert_eq!(plan.prerequisites.last().copied(), Some(10_001));
     Ok(())
 }
+
+#[test]
+fn invalid_regular_expressions_match_nothing_and_report_once() -> Result<(), CtestError> {
+    let host = tree(concat!(
+        "add_test(use run)\n",
+        "set_tests_properties(use PROPERTIES LABELS a FIXTURES_REQUIRED fx)\n",
+        "add_test(setup run)\n",
+        "set_tests_properties(setup PROPERTIES FIXTURES_SETUP fx)\n",
+        "add_test(checks run)\n",
+        "set_tests_properties(checks PROPERTIES PASS_REGULAR_EXPRESSION \"(;x\" ",
+        "FAIL_REGULAR_EXPRESSION \"[\" SKIP_REGULAR_EXPRESSION \"+;y\")\n",
+    ))?;
+    let error = |message: &str| {
+        format!(
+            "RegularExpression::compile(): {message}\nRegularExpression::compile(): Error in compile.\n"
+        )
+    };
+    let property_errors = [
+        error("Unmatched parentheses."),
+        error("Unmatched []."),
+        error("?+* follows nothing."),
+    ]
+    .concat();
+
+    // A bad include filter selects no test. A bad exclude filter excludes no test.
+    let options = CtestOptions {
+        include: Some("(".into()),
+        ..CtestOptions::default()
+    };
+    let plan = select(&host, &options, &SelectionOptions::default())?;
+    assert_selection(&plan, &[]);
+    assert_eq!(plan.regex_messages.before_project, "");
+    assert_eq!(plan.regex_messages.filters, error("Unmatched parentheses."));
+    assert_eq!(plan.regex_messages.properties, property_errors);
+    let options = CtestOptions {
+        exclude: Some("(".into()),
+        ..CtestOptions::default()
+    };
+    let plan = select(&host, &options, &SelectionOptions::default())?;
+    assert_selection(&plan, &[(1, "use"), (2, "setup"), (3, "checks")]);
+    let checks = &plan.tests.get(2).ok_or(CtestError::RegexLimit)?.checks;
+    assert_eq!(
+        (checks.pass.len(), checks.fail.len(), checks.skip.len()),
+        (2, 1, 2)
+    );
+
+    // A bad label include selects no test. A bad label exclude excludes no test.
+    let options = CtestOptions {
+        include_labels: vec!["(".into(), "a".into()],
+        ..CtestOptions::default()
+    };
+    let plan = select(&host, &options, &SelectionOptions::default())?;
+    assert_selection(&plan, &[]);
+    assert_eq!(
+        plan.regex_messages.before_project,
+        error("Unmatched parentheses.")
+    );
+    let options = CtestOptions {
+        exclude_labels: vec!["[".into()],
+        ..CtestOptions::default()
+    };
+    let plan = select(&host, &options, &SelectionOptions::default())?;
+    assert_selection(&plan, &[(1, "use"), (2, "setup"), (3, "checks")]);
+    assert_eq!(plan.regex_messages.before_project, error("Unmatched []."));
+
+    // CTest joins -FA with -FS and with -FC, so a bad -FA reports twice and a bad
+    // joined setup expression excludes no setup test.
+    let options = CtestOptions {
+        include: Some("use".into()),
+        ..CtestOptions::default()
+    };
+    let selection = SelectionOptions {
+        exclude_fixture: Some("(".into()),
+        exclude_fixture_setup: Some("fx".into()),
+        ..SelectionOptions::default()
+    };
+    let plan = select(&host, &options, &selection)?;
+    assert_selection(&plan, &[(1, "use"), (2, "setup")]);
+    assert_eq!(plan.regex_messages.properties, property_errors);
+    assert_eq!(
+        plan.regex_messages.fixtures,
+        error("Unmatched parentheses.").repeat(2)
+    );
+    let selection = SelectionOptions {
+        exclude_fixture: Some("f".into()),
+        exclude_fixture_setup: Some("z".into()),
+        ..SelectionOptions::default()
+    };
+    assert_selection(&select(&host, &options, &selection)?, &[(1, "use")]);
+    Ok(())
+}

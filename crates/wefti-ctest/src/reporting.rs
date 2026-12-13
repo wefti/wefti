@@ -133,16 +133,25 @@ impl<'a> Report<'a> {
         );
     }
 
+    /// Write regular expression messages to the terminal only, as CTest does.
+    fn regex_messages(&self, messages: &[u8]) {
+        if !messages.is_empty() && !self.options.quiet {
+            self.host.write_out(Stream::Stdout, messages);
+        }
+    }
+
     pub(crate) fn announce_tests(&self, plan: &Plan) {
         if !self.options.verbose {
             return;
         }
         self.write(format_args!("Constructing a list of tests\n"));
+        self.regex_messages(&plan.regex_messages.properties);
         // CTest writes this line only after it reads a test file.
         if plan.test_file_read {
             self.write(format_args!("Done constructing a list of tests\n"));
         }
         self.write(format_args!("Updating test list for fixtures\n"));
+        self.regex_messages(&plan.regex_messages.fixtures);
         for addition in &plan.fixture_additions {
             self.write(format_args!(
                 "Added {} test {} required by fixture {}\n",
@@ -457,8 +466,12 @@ impl<'a> Report<'a> {
             result.elapsed.as_secs_f64(),
             width = self.number_width + 1,
         ));
-        if !self.options.verbose && result.status.failed() && self.options.output_on_failure {
-            // The output ends with a newline, and CTest then writes one more.
+        if !self.options.verbose
+            && matches!(result.status, Status::Failed | Status::Timeout)
+            && self.options.output_on_failure
+        {
+            // The output ends with a newline, and CTest then writes one more. A test that
+            // did not run has no output, and CTest writes nothing for it.
             self.emit(Stream::Stdout, &result.output);
             self.emit(Stream::Stdout, b"\n");
         }
@@ -842,7 +855,6 @@ fn resolved_command(
         return None;
     }
     crate::execution::resolve_program(host, test, &mut command, options);
-    let program = path::to_native(&command.program);
     let exists = |path: &Path| {
         host.metadata(path, Follow::Yes)
             .is_ok_and(|metadata| metadata.kind == FileKind::File)
@@ -857,17 +869,9 @@ fn resolved_command(
             return Some(command);
         }
     }
-    if program.is_absolute() {
-        return None;
-    }
-    for dir in std::env::split_paths(&path::to_native(&host.env_get(b"PATH").unwrap_or_default())) {
-        let file = test.directory.join(dir).join(&program);
-        if exists(&file) {
-            command.program = path::from_native_cmake(&file);
-            return Some(command);
-        }
-    }
-    None
+    let file = crate::execution::find_in_path(host, &test.directory, &command.program)?;
+    command.program = path::from_native_cmake(&file);
+    Some(command)
 }
 
 fn configuration_candidates(program: &Path, config: Option<&BString>) -> Vec<std::path::PathBuf> {

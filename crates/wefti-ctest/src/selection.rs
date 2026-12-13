@@ -61,6 +61,26 @@ pub(crate) struct Plan {
     pub(crate) test_file_read: bool,
     /// The resource settings of the top-level `CTestTestfile.cmake`.
     pub(crate) testfile: crate::resources::TestfileSettings,
+    /// Messages for the regular expressions that did not compile.
+    pub(crate) regex_messages: RegexMessages,
+}
+
+/// The messages that CTest prints for regular expressions that do not compile.
+///
+/// CTest does not stop for such an expression. An include filter then matches no test,
+/// an exclude filter excludes no test, and a test property ignores the expression.
+#[derive(Debug, Default)]
+pub(crate) struct RegexMessages {
+    /// Messages for the label filters, which CTest prints before the project line.
+    pub(crate) before_project: BString,
+    /// Messages for the name filters, which CTest prints after the project line.
+    pub(crate) filters: BString,
+    /// Messages for the test properties. In verbose mode, CTest prints them while it
+    /// constructs the list of tests.
+    pub(crate) properties: BString,
+    /// Messages for the fixture filters. In verbose mode, CTest prints them after it
+    /// starts to update the test list for fixtures.
+    pub(crate) fixtures: BString,
 }
 
 /// A test that the selection includes only because a selected test requires its fixture.
@@ -132,12 +152,39 @@ impl Plan {
             fixture_additions: Vec::new(),
             test_file_read: false,
             testfile: crate::resources::TestfileSettings::default(),
+            regex_messages: RegexMessages::default(),
         }
     }
 }
 
-fn compile(pattern: &BString) -> Result<Regex, CtestError> {
-    Regex::new(pattern.as_slice()).map_err(|_| CtestError::BadRegex(pattern.clone()))
+/// Compile `pattern`. If it does not compile, add the CTest message to `messages`.
+fn compile(pattern: &[u8], messages: &mut BString) -> Option<Regex> {
+    Regex::new(pattern)
+        .inspect_err(|error| {
+            messages.extend_from_slice(
+                format!("{error}\nRegularExpression::compile(): Error in compile.\n").as_bytes(),
+            );
+        })
+        .ok()
+}
+
+/// A regular expression from a filter or a test property. An expression that does
+/// not compile matches no value.
+pub(crate) struct Pattern(Option<Regex>);
+
+impl Pattern {
+    /// Compile a filter that is set and not empty.
+    fn new(pattern: Option<&BString>, messages: &mut BString) -> Option<Self> {
+        pattern
+            .filter(|pattern| !pattern.is_empty())
+            .map(|pattern| Self(compile(pattern, messages)))
+    }
+
+    fn matches(&self, value: &[u8]) -> Result<bool, CtestError> {
+        self.0
+            .as_ref()
+            .map_or(Ok(false), |pattern| matches(pattern, value))
+    }
 }
 
 fn matches(pattern: &Regex, value: &[u8]) -> Result<bool, CtestError> {
@@ -148,9 +195,9 @@ fn matches(pattern: &Regex, value: &[u8]) -> Result<bool, CtestError> {
         .map_err(|_| CtestError::RegexLimit)
 }
 
-pub(crate) fn first_match(patterns: &[Regex], value: &[u8]) -> Result<Option<usize>, CtestError> {
+pub(crate) fn first_match(patterns: &[Pattern], value: &[u8]) -> Result<Option<usize>, CtestError> {
     for (index, pattern) in patterns.iter().enumerate() {
-        if matches(pattern, value)? {
+        if pattern.matches(value)? {
             return Ok(Some(index));
         }
     }
@@ -158,72 +205,62 @@ pub(crate) fn first_match(patterns: &[Regex], value: &[u8]) -> Result<Option<usi
 }
 
 pub(crate) struct OutputChecks {
-    pub(crate) pass: Vec<Regex>,
-    pub(crate) fail: Vec<Regex>,
-    pub(crate) skip: Vec<Regex>,
+    pub(crate) pass: Vec<Pattern>,
+    pub(crate) fail: Vec<Pattern>,
+    pub(crate) skip: Vec<Pattern>,
 }
 
 impl OutputChecks {
-    fn new(test: &Test) -> Result<Self, CtestError> {
-        let compile_list = |key: &[u8]| {
+    /// Compile the output checks of `test`. An expression that does not compile
+    /// stays in its list and matches no output. Its message goes to `messages`.
+    fn new(test: &Test, messages: &mut BString) -> Self {
+        let mut compile_list = |key: &[u8]| {
             test.list(key)
                 .iter()
-                .map(compile)
-                .collect::<Result<Vec<_>, _>>()
+                .map(|pattern| Pattern(compile(pattern, messages)))
+                .collect()
         };
-        Ok(Self {
-            pass: compile_list(b"PASS_REGULAR_EXPRESSION")?,
-            fail: compile_list(b"FAIL_REGULAR_EXPRESSION")?,
-            skip: compile_list(b"SKIP_REGULAR_EXPRESSION")?,
-        })
+        Self {
+            pass: compile_list(b"PASS_REGULAR_EXPRESSION"),
+            fail: compile_list(b"FAIL_REGULAR_EXPRESSION"),
+            skip: compile_list(b"SKIP_REGULAR_EXPRESSION"),
+        }
     }
 }
 
 struct Filters {
-    include: Option<Regex>,
-    exclude: Option<Regex>,
-    include_labels: Vec<Regex>,
-    exclude_labels: Vec<Regex>,
+    include: Option<Pattern>,
+    exclude: Option<Pattern>,
+    include_labels: Vec<Pattern>,
+    exclude_labels: Vec<Pattern>,
 }
 
 impl Filters {
-    fn new(options: &CtestOptions) -> Result<Self, CtestError> {
-        Ok(Self {
-            include: options
-                .include
-                .as_ref()
-                .filter(|pattern| !pattern.is_empty())
-                .map(compile)
-                .transpose()?,
-            exclude: options
-                .exclude
-                .as_ref()
-                .filter(|pattern| !pattern.is_empty())
-                .map(compile)
-                .transpose()?,
-            include_labels: options
-                .include_labels
+    fn new(options: &CtestOptions, messages: &mut RegexMessages) -> Self {
+        let mut labels = |patterns: &[BString]| {
+            patterns
                 .iter()
-                .filter(|pattern| !pattern.is_empty())
-                .map(compile)
-                .collect::<Result<_, _>>()?,
-            exclude_labels: options
-                .exclude_labels
-                .iter()
-                .filter(|pattern| !pattern.is_empty())
-                .map(compile)
-                .collect::<Result<_, _>>()?,
-        })
+                .filter_map(|pattern| Pattern::new(Some(pattern), &mut messages.before_project))
+                .collect()
+        };
+        let include_labels = labels(&options.include_labels);
+        let exclude_labels = labels(&options.exclude_labels);
+        Self {
+            include: Pattern::new(options.include.as_ref(), &mut messages.filters),
+            exclude: Pattern::new(options.exclude.as_ref(), &mut messages.filters),
+            include_labels,
+            exclude_labels,
+        }
     }
 
     fn includes(&self, test: &Test) -> Result<bool, CtestError> {
         if let Some(pattern) = &self.include
-            && !matches(pattern, &test.name)?
+            && !pattern.matches(&test.name)?
         {
             return Ok(false);
         }
         if let Some(pattern) = &self.exclude
-            && matches(pattern, &test.name)?
+            && pattern.matches(&test.name)?
         {
             return Ok(false);
         }
@@ -233,11 +270,11 @@ impl Filters {
     }
 }
 
-fn labels_match(patterns: &[Regex], labels: &[BString]) -> Result<bool, CtestError> {
+fn labels_match(patterns: &[Pattern], labels: &[BString]) -> Result<bool, CtestError> {
     for pattern in patterns {
         let mut matched = false;
         for label in labels {
-            if matches(pattern, label)? {
+            if pattern.matches(label)? {
                 matched = true;
                 break;
             }
@@ -268,26 +305,36 @@ fn fixture_index(tests: impl Iterator<Item = (usize, Vec<BString>)>) -> TestInde
     index
 }
 
+/// The fixture exclusions (`-FA`, `-FS`, and `-FC`).
 #[derive(Default)]
 struct FixtureFilters {
-    any: Option<Regex>,
-    setup: Option<Regex>,
-    cleanup: Option<Regex>,
+    setup: Option<Pattern>,
+    cleanup: Option<Pattern>,
 }
 
 impl FixtureFilters {
-    fn new(options: &SelectionOptions) -> Result<Self, CtestError> {
-        let fixture_regex = |pattern: Option<&BString>| {
-            pattern
-                .filter(|pattern| !pattern.is_empty())
-                .map(compile)
-                .transpose()
+    /// CTest joins `-FA` with `-FS` and with `-FC` as `(<FA>)|(<FS>)` and
+    /// `(<FA>)|(<FC>)`, and compiles each result. If one does not compile, that role
+    /// excludes no fixture.
+    fn new(options: &SelectionOptions, messages: &mut BString) -> Self {
+        let any = options
+            .exclude_fixture
+            .as_ref()
+            .filter(|pattern| !pattern.is_empty());
+        let mut role = |pattern: Option<&BString>| {
+            let pattern = pattern.filter(|pattern| !pattern.is_empty());
+            let joined = match (any, pattern) {
+                (Some(any), Some(pattern)) => {
+                    let parts: [&[u8]; 5] = [b"(", any, b")|(", pattern, b")"];
+                    Some(BString::from(parts.concat()))
+                }
+                (any, pattern) => any.or(pattern).cloned(),
+            };
+            Pattern::new(joined.as_ref(), messages)
         };
-        Ok(Self {
-            any: fixture_regex(options.exclude_fixture.as_ref())?,
-            setup: fixture_regex(options.exclude_fixture_setup.as_ref())?,
-            cleanup: fixture_regex(options.exclude_fixture_cleanup.as_ref())?,
-        })
+        let setup = role(options.exclude_fixture_setup.as_ref());
+        let cleanup = role(options.exclude_fixture_cleanup.as_ref());
+        Self { setup, cleanup }
     }
 }
 
@@ -323,14 +370,16 @@ fn fixture_selection(
             continue;
         }
         for name in test.list(b"FIXTURES_REQUIRED") {
-            if !visited.insert(name.clone()) || match_optional(filters.any.as_ref(), &name)? {
+            if !visited.insert(name.clone()) {
                 continue;
             }
             for (role, helpers, excluded) in [
                 ("setup", &setups, &filters.setup),
                 ("cleanup", &cleanups, &filters.cleanup),
             ] {
-                if match_optional(excluded.as_ref(), &name)? {
+                if let Some(excluded) = excluded
+                    && excluded.matches(&name)?
+                {
                     continue;
                 }
                 for &helper in helpers.get(&name).into_iter().flatten() {
@@ -351,10 +400,6 @@ fn fixture_selection(
         }
     }
     Ok(additions)
-}
-
-fn match_optional(pattern: Option<&Regex>, value: &[u8]) -> Result<bool, CtestError> {
-    pattern.map_or(Ok(false), |pattern| matches(pattern, value))
 }
 
 const MAX_DEPENDENCY_EDGES: usize = 16 * 1024 * 1024;
@@ -456,13 +501,14 @@ fn build_graph_with_budget(mut tests: Vec<PlannedTest>, budget: usize) -> Result
 }
 
 pub(crate) fn plan(tests: Vec<Test>, options: &CtestOptions) -> Result<Plan, CtestError> {
-    let filters = Filters::new(options)?;
+    let mut messages = RegexMessages::default();
+    let filters = Filters::new(options, &mut messages);
     let tests = configured_tests(tests, options);
     let selected = tests
         .iter()
         .map(|(_, test)| filters.includes(test))
         .collect::<Result<_, _>>()?;
-    finish_plan(tests, selected, &FixtureFilters::default())
+    finish_plan(tests, selected, None, messages)
 }
 
 /// Select tests with the full command line filters and set their scheduling order.
@@ -474,6 +520,7 @@ pub(crate) fn plan_with(
     selection: &SelectionOptions,
 ) -> Result<Plan, CtestError> {
     let mut tests = configured_tests(tests, options);
+    let mut messages = RegexMessages::default();
     let selected = if selection.rerun_failed {
         let failures: BTreeSet<_> = state::last_failed(host, dir)?
             .into_iter()
@@ -484,9 +531,9 @@ pub(crate) fn plan_with(
             .map(|(number, _)| failures.is_empty() || failures.contains(number))
             .collect()
     } else {
-        select_tests(host, dir, options, selection, &mut tests)?
+        select_tests(host, dir, options, selection, &mut tests, &mut messages)?
     };
-    let mut plan = finish_plan(tests, selected, &FixtureFilters::new(selection)?)?;
+    let mut plan = finish_plan(tests, selected, Some(selection), messages)?;
     if !options.show_only {
         plan.schedule_order = schedule_order(host, dir, &plan, options, selection)?;
     }
@@ -510,27 +557,39 @@ fn configured_tests(tests: Vec<Test>, options: &CtestOptions) -> Vec<(usize, Tes
         .collect()
 }
 
+/// Add the fixture tests to the selection and build the plan.
+///
+/// CTest compiles the output checks of every test that discovery keeps, also of the
+/// tests that the selection leaves out, and then the fixture filters.
 fn finish_plan(
     tests: Vec<(usize, Test)>,
     mut selected: Vec<bool>,
-    fixture_filters: &FixtureFilters,
+    selection: Option<&SelectionOptions>,
+    mut messages: RegexMessages,
 ) -> Result<Plan, CtestError> {
-    let fixture_additions = fixture_selection(&tests, &mut selected, fixture_filters)?;
+    let checks: Vec<_> = tests
+        .iter()
+        .map(|(_, test)| OutputChecks::new(test, &mut messages.properties))
+        .collect();
+    let fixture_filters = selection.map_or_else(FixtureFilters::default, |selection| {
+        FixtureFilters::new(selection, &mut messages.fixtures)
+    });
+    let fixture_additions = fixture_selection(&tests, &mut selected, &fixture_filters)?;
     let tests = tests
         .into_iter()
+        .zip(checks)
         .zip(selected)
         .filter(|(_, selected)| *selected)
-        .map(|((number, test), _)| {
-            Ok(PlannedTest {
-                number,
-                checks: OutputChecks::new(&test)?,
-                test,
-                required_setups: Vec::new(),
-            })
+        .map(|(((number, test), checks), _)| PlannedTest {
+            number,
+            checks,
+            test,
+            required_setups: Vec::new(),
         })
-        .collect::<Result<_, _>>()?;
+        .collect();
     let mut plan = build_graph(tests)?;
     plan.fixture_additions = fixture_additions;
+    plan.regex_messages = messages;
     Ok(plan)
 }
 
@@ -540,8 +599,9 @@ fn select_tests(
     options: &CtestOptions,
     selection: &SelectionOptions,
     tests: &mut Vec<(usize, Test)>,
+    messages: &mut RegexMessages,
 ) -> Result<Vec<bool>, CtestError> {
-    let mut filters = Filters::new(options)?;
+    let mut filters = Filters::new(options, messages);
     // CTest removes name exclusions during discovery if there is no name inclusion filter.
     if filters.include.is_none()
         && let Some(exclude) = filters.exclude.take()
@@ -549,7 +609,7 @@ fn select_tests(
         let mut kept = Vec::with_capacity(tests.len());
         let mut removed = 0;
         for (number, test) in std::mem::take(tests) {
-            if matches(&exclude, &test.name)? {
+            if exclude.matches(&test.name)? {
                 removed += 1;
             } else {
                 kept.push((number - removed, test));

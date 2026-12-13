@@ -970,3 +970,287 @@ fn list_presets_hides_test_presets_with_an_unavailable_generator() -> TestResult
     );
     Ok(())
 }
+
+#[test]
+fn show_only_json_lists_fixture_dependencies_like_ctest() -> TestResult {
+    let host = tree(
+        r#"
+add_test(setup "/bin/echo" "s")
+set_tests_properties(setup PROPERTIES FIXTURES_SETUP "fx" _CMAKE_DEFAULT_FIXTURE_REPEAT_MODE "AROUND_EACH_REPEAT")
+add_test(use "/bin/echo" "u")
+set_tests_properties(use PROPERTIES FIXTURES_REQUIRED "fx" DEPENDS "other" FIXTURE_REPEAT_MODE "AROUND_EACH_REPEAT")
+add_test(cleanup "/bin/echo" "c")
+set_tests_properties(cleanup PROPERTIES FIXTURES_CLEANUP "fx")
+"#,
+    )?;
+    host.seed_file(Path::new("/bin/echo"), b"")?;
+    assert_eq!(invoke(&host, &["--show-only=json-v1"]), 0);
+    // The text that CTest 4.5.1 writes for the same tests, in `/work`.
+    assert_eq!(
+        host.stream_bytes(Stream::Stdout).to_string(),
+        r#"{
+  "backtraceGraph" : 
+  {
+    "commands" : [],
+    "files" : [],
+    "nodes" : []
+  },
+  "kind" : "ctestInfo",
+  "tests" : 
+  [
+    {
+      "command" : 
+      [
+        "/bin/echo",
+        "s"
+      ],
+      "name" : "setup",
+      "properties" : 
+      [
+        {
+          "name" : "FIXTURES_SETUP",
+          "value" : 
+          [
+            "fx"
+          ]
+        },
+        {
+          "name" : "WORKING_DIRECTORY",
+          "value" : "/work"
+        }
+      ]
+    },
+    {
+      "command" : 
+      [
+        "/bin/echo",
+        "u"
+      ],
+      "name" : "use",
+      "properties" : 
+      [
+        {
+          "name" : "DEPENDS",
+          "value" : 
+          [
+            "other",
+            "setup"
+          ]
+        },
+        {
+          "name" : "FIXTURES_REQUIRED",
+          "value" : 
+          [
+            "fx"
+          ]
+        },
+        {
+          "name" : "FIXTURE_REPEAT_MODE",
+          "value" : "AROUND_EACH_REPEAT"
+        },
+        {
+          "name" : "WORKING_DIRECTORY",
+          "value" : "/work"
+        }
+      ]
+    },
+    {
+      "command" : 
+      [
+        "/bin/echo",
+        "c"
+      ],
+      "name" : "cleanup",
+      "properties" : 
+      [
+        {
+          "name" : "DEPENDS",
+          "value" : 
+          [
+            "use",
+            "setup"
+          ]
+        },
+        {
+          "name" : "FIXTURES_CLEANUP",
+          "value" : 
+          [
+            "fx"
+          ]
+        },
+        {
+          "name" : "WORKING_DIRECTORY",
+          "value" : "/work"
+        }
+      ]
+    }
+  ],
+  "version" : 
+  {
+    "major" : 1,
+    "minor" : 0
+  }
+}"#
+    );
+    Ok(())
+}
+
+#[test]
+fn junit_output_keeps_ctest_output_limits() -> TestResult {
+    let host = tree(
+        r#"
+add_test(pass "/work/tool" pass)
+add_test(fail "/work/tool" fail)
+"#,
+    )?;
+    host.seed_file(Path::new("/work/tool"), b"")?;
+    host.set_command_handler(|_, request, _| {
+        let failed = request.pipeline[0].args[0] == "fail";
+        let text = format!("{}\n", "a".repeat(3000));
+        let status = ProcessResult::Exited(i32::from(failed));
+        Ok(output(status, text.as_bytes()))
+    })?;
+    let system_out = |host: &PureHost| -> Result<Vec<String>, Box<dyn Error>> {
+        let junit = String::from_utf8(host.read(
+            Path::new("/work/junit.xml"),
+            wefti_host::ReadRange::All { limit: 1 << 20 },
+        )?)?;
+        Ok(junit
+            .split("<system-out>")
+            .skip(1)
+            .filter_map(|part| part.split_once("</system-out>"))
+            .map(|(text, _)| text.to_owned())
+            .collect())
+    };
+    let notice = |limit: usize| {
+        format!(
+            "...\n[This part of the test output was removed since it exceeds the threshold of {limit} bytes.]\n"
+        )
+    };
+    // CTest keeps 1024 bytes of a passed test and 300 KiB of a failed test.
+    assert_eq!(invoke(&host, &["--output-junit", "junit.xml"]), 8);
+    let full = format!("{}\n", "a".repeat(3000));
+    assert_eq!(
+        system_out(&host)?,
+        [
+            format!("{}{}", "a".repeat(1024), notice(1024)),
+            full.clone()
+        ]
+    );
+    let args = [
+        "--output-junit",
+        "junit.xml",
+        "--test-output-size-passed",
+        "0",
+        "--test-output-size-failed",
+        "100",
+    ];
+    assert_eq!(invoke(&host, &args), 8);
+    assert_eq!(
+        system_out(&host)?,
+        [full, format!("{}{}", "a".repeat(100), notice(100))]
+    );
+    Ok(())
+}
+
+#[test]
+fn runs_and_shows_a_program_name_by_its_path_entry() -> TestResult {
+    let host = tree("add_test(shell sh -c \"echo hi\")\n")?;
+    host.seed_file(Path::new("/usr/local/bin/sh"), b"")?;
+    host.env_set(b"PATH", Some(b"/missing:/usr/local/bin:/bin"));
+    let programs = Arc::new(Mutex::new(Vec::new()));
+    let seen = programs.clone();
+    host.set_command_handler(move |_, request, _| {
+        seen.lock()
+            .map_err(|_| HostError::unsupported("Cannot record command."))?
+            .push(request.pipeline[0].program.clone());
+        Ok(output(ProcessResult::Exited(0), b"hi\n"))
+    })?;
+    assert_eq!(invoke(&host, &["-V"]), 0);
+    assert_eq!(
+        *programs.lock().map_err(|_| "lock")?,
+        [BString::from("/usr/local/bin/sh")]
+    );
+    let stdout = host.stream_bytes(Stream::Stdout).to_string();
+    assert!(
+        stdout.contains("\n1: Test command: /usr/local/bin/sh \"-c\" \"echo hi\"\n"),
+        "{stdout}"
+    );
+    Ok(())
+}
+
+#[test]
+fn output_on_failure_writes_no_blank_line_after_a_test_that_did_not_run() -> TestResult {
+    let host = tree(
+        r#"
+add_test(missing "/work/tool")
+set_tests_properties(missing PROPERTIES REQUIRED_FILES "/absent")
+add_test(next "/work/tool")
+"#,
+    )?;
+    host.seed_file(Path::new("/work/tool"), b"")?;
+    host.set_command_handler(|_, _, _| Ok(output(ProcessResult::Exited(0), b"")))?;
+    assert_eq!(invoke(&host, &["--output-on-failure"]), 8);
+    let stdout = host.stream_bytes(Stream::Stdout).to_string();
+    assert!(
+        stdout.contains("***Not Run   0.00 sec\n    Start 2: next\n"),
+        "{stdout}"
+    );
+    Ok(())
+}
+
+#[test]
+fn invalid_output_expressions_stay_in_their_lists_and_match_nothing() -> TestResult {
+    let host = tree(
+        r#"
+add_test(pass "/work/tool")
+set_tests_properties(pass PROPERTIES PASS_REGULAR_EXPRESSION "(;x")
+add_test(fail "/work/tool")
+set_tests_properties(fail PROPERTIES FAIL_REGULAR_EXPRESSION "(;u")
+add_test(skip "/work/tool")
+set_tests_properties(skip PROPERTIES SKIP_REGULAR_EXPRESSION "(;u")
+"#,
+    )?;
+    host.seed_file(Path::new("/work/tool"), b"")?;
+    host.set_command_handler(|_, _, _| Ok(output(ProcessResult::Exited(0), b"u\n")))?;
+    assert_eq!(invoke(&host, &[]), 8);
+    let stdout = host.stream_bytes(Stream::Stdout).to_string();
+    for line in [
+        "***Failed  Required regular expression not found. Regex=[(\nx\n]",
+        "***Failed  Error regular expression found in output. Regex=[u]",
+        "***Skipped",
+    ] {
+        assert!(stdout.contains(line), "{line}\n{stdout}");
+    }
+    Ok(())
+}
+
+#[test]
+fn verbose_mode_writes_regex_messages_inside_the_list_steps() -> TestResult {
+    let host = tree(
+        r#"
+add_test(use "/work/tool")
+set_tests_properties(use PROPERTIES PASS_REGULAR_EXPRESSION "(")
+"#,
+    )?;
+    host.seed_file(Path::new("/work/tool"), b"")?;
+    host.set_command_handler(|_, _, _| Ok(output(ProcessResult::Exited(0), b"")))?;
+    invoke(&host, &["-V", "-N", "-R", "[", "-FA", "+"]);
+    let stdout = host.stream_bytes(Stream::Stdout).to_string();
+    let error = |message: &str| {
+        format!(
+            "RegularExpression::compile(): {message}\nRegularExpression::compile(): Error in compile.\n"
+        )
+    };
+    let expected = [
+        error("Unmatched []."),
+        "Constructing a list of tests\n".to_string(),
+        error("Unmatched parentheses."),
+        "Done constructing a list of tests\nUpdating test list for fixtures\n".to_string(),
+        error("?+* follows nothing.").repeat(2),
+        "Added 0 tests to meet fixture requirements\n".to_string(),
+    ]
+    .concat();
+    assert!(stdout.contains(&expected), "{stdout}");
+    Ok(())
+}

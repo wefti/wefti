@@ -1,7 +1,6 @@
 //! JUnit XML reports for `--output-junit` and `ctest_test(OUTPUT_JUNIT)`.
 
 use std::borrow::Cow;
-use std::collections::BTreeMap;
 use std::fmt::Write as _;
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
@@ -13,7 +12,7 @@ use wefti_host::{Host, HostError, HostResult, WriteMode};
 use crate::dart::Configuration;
 use crate::execution::{SkipReason, Status};
 use crate::reporting::{TestRecord, format_date, labels};
-use crate::selection::{Plan, PlannedTest};
+use crate::selection::PlannedTest;
 
 pub(crate) struct WriteError {
     pub(crate) temporary: PathBuf,
@@ -24,11 +23,16 @@ pub(crate) fn write(
     host: &dyn Host,
     file: &Path,
     configuration: &Configuration,
-    plan: &Plan,
-    statuses: &[Option<Status>],
-    records: &BTreeMap<usize, TestRecord>,
-    elapsed: Duration,
+    run: &crate::dart::TestRun<'_>,
 ) -> Result<(), WriteError> {
+    let crate::dart::TestRun {
+        plan,
+        statuses,
+        records,
+        elapsed,
+        output: output_options,
+        ..
+    } = *run;
     let tests = statuses.iter().flatten().count();
     let count = |matches: fn(Status) -> bool| {
         statuses
@@ -60,6 +64,7 @@ pub(crate) fn write(
                 test,
                 *status,
                 records.get(&test.number).unwrap_or(&empty),
+                output_options,
             );
         }
     }
@@ -91,7 +96,13 @@ fn write_report_file(host: &dyn Host, file: &Path, data: &[u8]) -> Result<(), Wr
     Ok(())
 }
 
-fn testcase(xml: &mut String, test: &PlannedTest, status: Status, record: &TestRecord) {
+fn testcase(
+    xml: &mut String,
+    test: &PlannedTest,
+    status: Status,
+    record: &TestRecord,
+    output_options: &wefti_presets::TestOutput,
+) {
     let name = escape(&test.name, true);
     let time = significant_seconds(record.elapsed);
     let (state, element) = match status {
@@ -120,6 +131,7 @@ fn testcase(xml: &mut String, test: &PlannedTest, status: Status, record: &TestR
         );
     }
     let output = output(test, status, record);
+    let output = crate::dart::recorded_output(&output, status.failed(), output_options);
     let _ = writeln!(
         xml,
         "\t\t<system-out>{}</system-out>\n\t</testcase>",

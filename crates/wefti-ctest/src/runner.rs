@@ -104,8 +104,25 @@ pub(crate) fn run_tests_with_events(
             );
         }
     };
+    // CTest prints the regular expression messages also in quiet mode.
+    let regex_messages = &plan.regex_messages;
+    let write_messages = |messages: &BString| {
+        if !messages.is_empty() {
+            host.write_out(Stream::Stdout, messages);
+        }
+    };
+    // In verbose mode, the list of tests writes the property and fixture messages
+    // between its own lines.
+    let messages_in_list = options.verbose && !options.quiet && !invocation.print_labels;
+    let write_list_messages = || {
+        write_messages(&regex_messages.properties);
+        write_messages(&regex_messages.fixtures);
+    };
+    write_messages(&regex_messages.before_project);
     if let Some(format @ (ShowOnly::JsonV1 | ShowOnly::JsonV1Raw)) = invocation.execution.show_only
     {
+        write_messages(&regex_messages.filters);
+        write_list_messages();
         if !options.quiet {
             reporting::show_json(host.as_ref(), &plan, options, format == ShowOnly::JsonV1Raw);
         }
@@ -114,6 +131,10 @@ pub(crate) fn run_tests_with_events(
     }
     if show_project {
         report.project(&run.dir);
+    }
+    write_messages(&regex_messages.filters);
+    if !messages_in_list {
+        write_list_messages();
     }
     if invocation.print_labels {
         if !options.quiet {
@@ -127,6 +148,9 @@ pub(crate) fn run_tests_with_events(
         return Ok(TestRunOutcome::default());
     }
     if let Some(name) = plan.dependency_cycle() {
+        if messages_in_list {
+            write_list_messages();
+        }
         let failure = CtestError::DependencyCycle(name.clone());
         if full_selection {
             return Err(failure);
@@ -579,15 +603,7 @@ impl TestRun<'_> {
             configuration = self.configuration()?;
             &configuration
         };
-        if let Err(error) = junit::write(
-            host,
-            &file,
-            config,
-            report.plan,
-            report.statuses,
-            report.records,
-            report.elapsed,
-        ) {
+        if let Err(error) = junit::write(host, &file, config, report) {
             let message = if matches!(
                 error.source.kind,
                 std::io::ErrorKind::NotADirectory | std::io::ErrorKind::AlreadyExists
