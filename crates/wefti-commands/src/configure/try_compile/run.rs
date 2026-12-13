@@ -185,8 +185,20 @@ pub(super) fn build_child(
         verbose: source_signature,
         ..BuildOptions::default()
     };
-    let combined = wefti_build::execute(&merged_graph, child.host(), &options)
+    let mut combined = wefti_build::execute(&merged_graph, child.host(), &options)
         .map_err(|error| ChildError::Build(error.to_string()))?;
+    if matches!(
+        model.generator,
+        Some(GeneratorKind::Ninja | GeneratorKind::NinjaMultiConfig)
+    ) && !ninja_keeps_color(
+        child
+            .host()
+            .env_get(b"CLICOLOR_FORCE")
+            .as_ref()
+            .map(|value| value.as_slice()),
+    ) {
+        combined.output = strip_ansi_csi(&combined.output);
+    }
     if let (Some(profile), Some(start)) = (profile, build_start) {
         profile.span(b"probe.build", start);
     }
@@ -756,6 +768,51 @@ fn build_log_header(
     log_header(directory, &command)
 }
 
+/// Return whether Ninja keeps color codes in the output that CMake captures.
+///
+/// CMake captures the probe build output through a pipe, which is not a
+/// terminal. Then Ninja keeps the codes only if `CLICOLOR_FORCE` is set to a
+/// value other than `0`.
+fn ninja_keeps_color(clicolor_force: Option<&[u8]>) -> bool {
+    clicolor_force.is_some_and(|value| value != b"0")
+}
+
+/// Remove the ANSI control sequences (CSI) from build output, as Ninja does
+/// when it does not show color.
+///
+/// A sequence starts with `ESC [` and ends with the next ASCII letter. Ninja
+/// also drops an `ESC` that does not start a sequence, and stops at an `ESC`
+/// at the end of the output. Without this, color diagnostics (for example
+/// from `CMAKE_COLOR_DIAGNOSTICS`) put `[` characters in the output of the
+/// compiler ABI probe, and `CMakeParseImplicitIncludeInfo` cannot split it
+/// into lines.
+fn strip_ansi_csi(text: &[u8]) -> BString {
+    if !text.contains(&0x1b) {
+        return BString::from(text);
+    }
+    let mut stripped = Vec::with_capacity(text.len());
+    let mut bytes = text.iter().copied().peekable();
+    while let Some(byte) = bytes.next() {
+        if byte != 0x1b {
+            stripped.push(byte);
+            continue;
+        }
+        match bytes.peek() {
+            None => break,
+            Some(b'[') => {
+                bytes.next();
+                for byte in bytes.by_ref() {
+                    if byte.is_ascii_alphabetic() {
+                        break;
+                    }
+                }
+            }
+            Some(_) => {}
+        }
+    }
+    stripped.into()
+}
+
 fn log_header(directory: &Path, command: &[BString]) -> BString {
     let command = command
         .iter()
@@ -881,5 +938,30 @@ fn apply_output(cx: &mut Cx<'_>, options: &Options<'_>, build_output: &[u8], res
             .concat()
             .into(),
         );
+    }
+}
+
+#[cfg(test)]
+mod color_tests {
+    use super::{ninja_keeps_color, strip_ansi_csi};
+
+    #[test]
+    fn ninja_output_drops_ansi_control_sequences() {
+        let colored = b"clang: \x1b[0;1;35mwarning: \x1b[0m\x1b[1m-Wl,-v: 'linker' input unused [-Wunused-command-line-argument]\x1b[0m\n";
+        assert_eq!(
+            strip_ansi_csi(colored),
+            "clang: warning: -Wl,-v: 'linker' input unused [-Wunused-command-line-argument]\n"
+        );
+        // A lone `ESC` is dropped, and an `ESC` at the end stops the output.
+        assert_eq!(strip_ansi_csi(b"a\x1bb[c\x1b"), "ab[c");
+        assert_eq!(strip_ansi_csi(b"plain [text]"), "plain [text]");
+    }
+
+    #[test]
+    fn clicolor_force_keeps_ninja_color() {
+        assert!(!ninja_keeps_color(None));
+        assert!(!ninja_keeps_color(Some(b"0")));
+        assert!(ninja_keeps_color(Some(b"1")));
+        assert!(ninja_keeps_color(Some(b"")));
     }
 }
