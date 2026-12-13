@@ -964,6 +964,33 @@ get_property(missing GLOBAL PROPERTY PACKAGES_NOT_FOUND)
 }
 
 #[test]
+fn find_package_moves_a_repeated_package_to_the_end_of_its_list() -> HostResult<()> {
+    let (host, mut interp) = setup_package();
+    for name in ["A", "B"] {
+        host.seed_file(
+            &Path::new("/work/cfg").join(format!("{name}Config.cmake")),
+            format!("set({name}_FOUND TRUE)").as_bytes(),
+        )?;
+    }
+    let script = r#"
+find_package(A CONFIG NO_DEFAULT_PATH PATHS /work/cfg)
+find_package(B CONFIG NO_DEFAULT_PATH PATHS /work/cfg)
+find_package(A CONFIG NO_DEFAULT_PATH PATHS /work/cfg)
+find_package(X CONFIG QUIET NO_DEFAULT_PATH)
+find_package(Y CONFIG QUIET NO_DEFAULT_PATH)
+find_package(X CONFIG QUIET NO_DEFAULT_PATH)
+get_property(packages GLOBAL PROPERTY PACKAGES_FOUND)
+get_property(missing GLOBAL PROPERTY PACKAGES_NOT_FOUND)
+"#;
+    let exit = run(&host, &mut interp, script)?;
+    assert_eq!(exit, 0, "{}", host.stream_bytes(Stream::Stderr));
+    // CMake 4.5.1 gives `B;A` and `Y;X`.
+    assert_eq!(var(&mut interp, b"packages"), "B;A");
+    assert_eq!(var(&mut interp, b"missing"), "Y;X");
+    Ok(())
+}
+
+#[test]
 fn find_package_handles_disabled_optional_and_required_packages() -> HostResult<()> {
     for (script, code, found, message) in [
         ("find_package(Missing CONFIG QUIET)", 0, Some("0"), ""),

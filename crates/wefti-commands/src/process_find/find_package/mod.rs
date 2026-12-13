@@ -406,12 +406,13 @@ fn record_result(cx: &mut Cx<'_>, name: &[u8], request: &Request, found: bool) {
         let old = props.get(property).cloned().unwrap_or_default();
         let mut values = list::split(&old, list::Empty::Drop);
         let listed = values.iter().any(|value| value == name);
-        if include && !listed {
-            values.push(name.into());
-        } else if !include && listed {
-            values.retain(|value| value != name);
-        } else {
+        if !include && !listed {
             continue;
+        }
+        // A package that is found again moves to the end of the list.
+        values.retain(|value| value != name);
+        if include {
+            values.push(name.into());
         }
         props.set(property.into(), list::join(values.iter()));
     }
