@@ -408,9 +408,17 @@ fn build_ninja_multi_config_streams_output_and_cleans_first() {
         build.args,
         argv(&[common.as_slice(), &["one", "two", "-k", "0"]].concat())
     );
+    // `-v` prints the CMake 4.5.1 header for each command and a final empty line.
     assert_eq!(
         host.stream_bytes(Stream::Stdout),
-        "build output\nbuild output\n"
+        concat!(
+            "Change Dir: '/work/out'\n",
+            "\nRun Clean Command: /tools/ninja -f build-Release.ninja -j 4 -v clean -k 0\n",
+            "build output\n",
+            "\nRun Build Command(s): /tools/ninja -f build-Release.ninja -j 4 -v one two -k 0\n",
+            "build output\n",
+            "\n",
+        )
     );
     assert_eq!(
         host.stream_bytes(Stream::Stderr),

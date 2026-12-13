@@ -217,6 +217,83 @@ fn cmake_build_reports_exact_missing_program_error_and_native_build_falls_back()
     Ok(())
 }
 
+/// A verbose `cmake --build` prints the build directory, a line for each
+/// command, and a final empty line on success and on failure, as CMake 4.5.1
+/// does. A failed spawn prints the `Generator:` line in place of the empty line.
+#[test]
+fn cmake_build_verbose_prints_the_command_header() -> TestResult {
+    let host = Arc::new(PureHost::new("/b".into(), "/wefti".into()));
+    host.seed_file(Path::new("/b/build.ninja"), b"")?;
+    host.seed_file(
+        Path::new("/b/CMakeCache.txt"),
+        b"CMAKE_GENERATOR:INTERNAL=Ninja\nCMAKE_PROJECT_NAME:STATIC=Example\nCMAKE_MAKE_PROGRAM:FILEPATH=/bin/ninja\n",
+    )?;
+    host.seed_file(Path::new("/bin/ninja"), b"")?;
+    host.set_command_handler(|host, request, _| {
+        let Some(command) = request.pipeline.first() else {
+            return Ok(RunOutput::default());
+        };
+        if command.args.iter().any(|arg| arg == "missing") {
+            let error = host
+                .metadata(Path::new("/missing"), Follow::Yes)
+                .err()
+                .ok_or_else(|| wefti_host::HostError::unsupported("Expected a missing path"))?;
+            return Ok(RunOutput {
+                results: vec![ProcessResult::SpawnFailed(error)],
+                ..RunOutput::default()
+            });
+        }
+        let code = i32::from(command.args.iter().any(|arg| arg == "broken"));
+        Ok(RunOutput {
+            results: vec![ProcessResult::Exited(code)],
+            ..RunOutput::default()
+        })
+    })?;
+    let mut seen = 0;
+    let mut build = |args: &[&str]| {
+        let argv: Vec<BString> = ["cmake", "--build", "/b"]
+            .iter()
+            .chain(args)
+            .map(|arg| BString::from(*arg))
+            .collect();
+        let code = wefti_cli::run(&argv, host.clone());
+        let stdout = host.stream_bytes(Stream::Stdout);
+        let tail = String::from_utf8_lossy(stdout.get(seen..).unwrap_or_default()).into_owned();
+        seen = stdout.len();
+        (code, tail)
+    };
+    assert_eq!(
+        build(&["-v"]),
+        (
+            0,
+            "Change Dir: '/b'\n\nRun Build Command(s): /bin/ninja -v\n\n".into()
+        )
+    );
+    assert_eq!(
+        build(&["--verbose", "--target", "broken"]),
+        (
+            1,
+            "Change Dir: '/b'\n\nRun Build Command(s): /bin/ninja -v broken\n\n".into()
+        )
+    );
+    assert_eq!(
+        build(&["-v", "--clean-first"]),
+        (
+            0,
+            "Change Dir: '/b'\n\nRun Clean Command: /bin/ninja -v clean\n\nRun Build Command(s): /bin/ninja -v\n\n".into()
+        )
+    );
+    assert_eq!(
+        build(&["-v", "--target", "missing"]),
+        (
+            1,
+            "Change Dir: '/b'\n\nRun Build Command(s): /bin/ninja -v missing\n\nGenerator: build tool execution failed, command was: /bin/ninja -v missing\n".into()
+        )
+    );
+    assert_eq!(build(&[]), (0, String::new()));
+    Ok(())
+}
+
 #[test]
 fn configure_without_ninja_installs_a_working_build_tree_shim() -> TestResult {
     let host = NativeHost::new()?;

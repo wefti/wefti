@@ -539,6 +539,11 @@ fn dispatch(
     // Run the commands in order. Stop at the first command that fails.
     let mut exit = CommandExit::Code(0);
     let clean_first = opts.clean_first && commands.len() > 1;
+    // A verbose build prints the build directory, each command line, and a final
+    // empty line, as `cmGlobalGenerator::Build` does. A failed spawn prints the
+    // `Generator:` line in place of the final empty line.
+    let header = request.verbose && !fallback;
+    let spawn_failed = std::cell::Cell::new(false);
     for (index, command) in commands.into_iter().enumerate() {
         let Some((program, args)) = command.argv.split_first() else {
             continue;
@@ -553,13 +558,27 @@ fn dispatch(
             args
         };
         let clean = clean_first && index == 0;
+        // Without a make program, the spawn error prints the whole header.
+        let unset_spawn = compat_ninja && unset;
+        if header && !unset_spawn {
+            if index == 0 {
+                build_directory_header(host, request.build_dir);
+            }
+            let line = printable_command(
+                std::iter::once(program)
+                    .chain(args)
+                    .map(|arg| String::from_utf8_lossy(arg).into_owned()),
+            );
+            command_header(host, clean, &line);
+        }
         let compat_error = |kind| {
+            spawn_failed.set(true);
             (compat_ninja
                 && matches!(
                     kind,
                     std::io::ErrorKind::NotFound | std::io::ErrorKind::PermissionDenied
                 ))
-            .then(|| ninja_spawn_error(host, &request, clean, kind))
+            .then(|| ninja_spawn_error(host, &request, clean, !unset_spawn, kind))
         };
         exit = if fallback {
             CommandExit::Code(crate::build_cmd::fallback(
@@ -568,7 +587,8 @@ fn dispatch(
                 host,
                 env.clone(),
             ))
-        } else if compat_ninja && unset {
+        } else if unset_spawn {
+            spawn_failed.set(true);
             ninja_spawn_error(
                 host,
                 &BuildRequest {
@@ -576,6 +596,7 @@ fn dispatch(
                     ..request
                 },
                 clean,
+                false,
                 unset_program_error(host, dir, &env),
             )
         } else {
@@ -599,10 +620,47 @@ fn dispatch(
             )
         };
         if exit.code() != 0 {
-            return exit;
+            break;
         }
     }
+    if header && !spawn_failed.get() {
+        host.write_out(Stream::Stdout, b"\n");
+    }
     exit
+}
+
+/// Print the first line of a verbose build: `Change Dir: '<dir>'`.
+fn build_directory_header(host: &dyn Host, build_dir: &[u8]) {
+    host.write_out(
+        Stream::Stdout,
+        format!("Change Dir: '{}'\n", String::from_utf8_lossy(build_dir)).as_bytes(),
+    );
+}
+
+/// Print the line of a verbose build before a command runs.
+fn command_header(host: &dyn Host, clean: bool, command: &str) {
+    let which = if clean {
+        "Run Clean Command"
+    } else {
+        "Run Build Command(s)"
+    };
+    host.write_out(Stream::Stdout, format!("\n{which}: {command}\n").as_bytes());
+}
+
+/// Join a command line as CMake prints it: an argument that is empty or has a
+/// space or a tab gets double quotes, and an inner double quote gets `\`.
+fn printable_command(args: impl IntoIterator<Item = String>) -> String {
+    args.into_iter()
+        .map(|arg| {
+            let escaped = arg.replace('"', r#"\""#);
+            if arg.is_empty() || arg.contains([' ', '\t']) {
+                format!(r#""{escaped}""#)
+            } else {
+                escaped
+            }
+        })
+        .collect::<Vec<_>>()
+        .join(" ")
 }
 
 fn executable(host: &dyn Host, dir: &Path, program: &BString, env: &[(BString, BString)]) -> bool {
@@ -670,10 +728,13 @@ fn unset_program_error(
     }
 }
 
+/// Report a failed spawn of the Ninja program. `header_printed` tells if the
+/// verbose header of the command is already on stdout.
 fn ninja_spawn_error(
     host: &dyn Host,
     request: &BuildRequest<'_>,
     clean_first: bool,
+    header_printed: bool,
     kind: std::io::ErrorKind,
 ) -> CommandExit {
     let problem = match kind {
@@ -714,31 +775,14 @@ fn ninja_spawn_error(
         }
     };
     if request.verbose {
-        let command = args
-            .iter()
-            .map(|arg| {
-                let escaped = arg.replace('"', r#"\""#);
-                if arg.is_empty() || arg.contains([' ', '\t']) {
-                    format!(r#""{escaped}""#)
-                } else {
-                    escaped
-                }
-            })
-            .collect::<Vec<_>>()
-            .join(" ");
-        let which = if clean_first {
-            "Run Clean Command"
-        } else {
-            "Run Build Command(s)"
-        };
+        let command = printable_command(args.iter().cloned());
+        if !header_printed {
+            build_directory_header(host, request.build_dir);
+            command_header(host, clean_first, &command);
+        }
         host.write_out(
             Stream::Stdout,
-            format!(
-                "Change Dir: '{}'\n\n{which}: {command}\n\nGenerator: {}\n",
-                String::from_utf8_lossy(request.build_dir),
-                reason(&command)
-            )
-            .as_bytes(),
+            format!("\nGenerator: {}\n", reason(&command)).as_bytes(),
         );
     }
     host.write_out(
