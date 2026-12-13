@@ -3092,8 +3092,8 @@ fn bind_file_output(
     let out_index = match sub {
         b"READ" | b"STRINGS" | b"MD5" | b"SHA1" | b"SHA224" | b"SHA256" | b"SHA384" | b"SHA512"
         | b"SHA3_224" | b"SHA3_256" | b"SHA3_384" | b"SHA3_512" | b"SIZE" | b"READ_SYMLINK"
-        | b"REAL_PATH" | b"TIMESTAMP" => Some(2usize),
-        b"RELATIVE_PATH" | b"TO_CMAKE_PATH" | b"TO_NATIVE_PATH" => Some(1usize),
+        | b"REAL_PATH" | b"TIMESTAMP" | b"TO_CMAKE_PATH" | b"TO_NATIVE_PATH" => Some(2usize),
+        b"RELATIVE_PATH" => Some(1usize),
         _ => None,
     };
     if let Some(idx) = out_index

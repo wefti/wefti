@@ -658,3 +658,22 @@ fn all_twelve_rules_are_catalogued_and_parse_round_trip() {
         assert!(doc.contains(id), "{id} missing from SARIF rules");
     }
 }
+
+#[test]
+fn file_path_conversions_bind_the_third_argument() {
+    let src = concat!(
+        "cmake_minimum_required(VERSION 3.20)\n",
+        "project(Demo)\n",
+        "set(source_paths \"a/b;c/d\")\n",
+        "file(TO_CMAKE_PATH \"${source_paths}\" source_path)\n",
+        "file(TO_NATIVE_PATH \"${source_paths}\" native_path)\n",
+        "file(RELATIVE_PATH relative_path /a /a/b)\n",
+        "message(STATUS \"${source_path} ${native_path} ${relative_path}\")\n",
+    );
+    assert!(
+        by_rule(&findings(src), "undefined-variable").is_empty(),
+        "{:?}",
+        findings(src)
+    );
+    assert_eq!(fixed(src, true), src);
+}
