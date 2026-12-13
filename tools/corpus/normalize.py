@@ -43,6 +43,7 @@ RULES = {
     "file_api.reply_hash": "The File API puts a content hash in reply file names and references.",
     "file_api.tool_path": "The File API records the executable and share paths of the selected CMake installation.",
     "compile_commands.order": "Compilation database entries are independent translation units whose array order is not significant.",
+    "cpack.cmake_root": "CPack configuration files record template paths in the CMake installation that configured the project.",
 }
 CACHE_TOOLS = {
     "CMAKE_COMMAND": "cmake",
@@ -196,6 +197,19 @@ def _replace_prefix(text: str, prefixes: tuple[str, ...], placeholder: str) -> s
         if text.startswith(prefix + "/"):
             return placeholder + text[len(prefix):]
     return text
+
+
+@lru_cache(maxsize=16)
+def _cmake_root_pattern(cmake_root: str) -> re.Pattern[str]:
+    paths = "|".join(map(re.escape, _cmake_root_variants(cmake_root)))
+    return re.compile(rf"(?<![\w./-])(?:{paths})(?=$|[/\\\s'\"`:;,|)&\]])")
+
+
+def cpack_cmake_root(text: str, cmake_root: str | None) -> str:
+    """Replace the CMake installation root in a CPack configuration file."""
+    if not cmake_root:
+        return text
+    return _cmake_root_pattern(cmake_root).sub("<cmake_root>", text)
 
 
 def _normalize_path(value: str, *, root: Path | None = None, cmake_root: str | None = None) -> str:
@@ -481,6 +495,12 @@ def normalize(
         if raw != data:
             rules.add("json.layout")
         return rewritten, rules
+    if file.file_class == "*Config.cmake" and file.relative.name.startswith("CPack"):
+        text = os.fsdecode(data)
+        replaced = cpack_cmake_root(text, cmake_root)
+        if replaced != text:
+            rules.add("cpack.cmake_root")
+            return os.fsencode(replaced), rules
     return data, rules
 
 
@@ -1897,7 +1917,13 @@ def diff_lines(file: File | None) -> list[str]:
 
 
 def _reply_cmake_roots(tree: Path, files: dict[Path, File]) -> dict[Path, str]:
+    """Map each File API reply folder and each build folder to its CMake root."""
     roots: dict[Path, str] = {}
+    for file in files.values():
+        if file.file_class == "CMakeCache.txt":
+            root = _internal_cache(_read_cache(tree / file.relative.parent)).get("CMAKE_ROOT")
+            if root and Path(root).is_absolute():
+                roots[file.relative.parent] = root
     reply_parents = {
         file.relative.parent
         for file in files.values()

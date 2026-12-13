@@ -318,5 +318,50 @@ class NinjaCanonPhonyOrderingTest(unittest.TestCase):
             )
 
 
+ORACLE_ROOT = "/opt/cmake/share/cmake-4.5"
+WEFTI_ROOT = "/src/wefti/modules/cmake-4.5"
+
+
+def write_build(tree: Path, cmake_root: str, cpack: str) -> None:
+    build = tree / "build"
+    build.mkdir(parents=True)
+    (build / "CMakeCache.txt").write_text(f"CMAKE_ROOT:INTERNAL={cmake_root}\n", encoding="utf-8")
+    (build / "CPackConfig.cmake").write_text(cpack, encoding="utf-8")
+
+
+def cpack_config(cmake_root: str, generator: str = "TGZ") -> str:
+    return (
+        f'set(CPACK_GENERATOR "{generator}")\n'
+        f'set(CPACK_RESOURCE_FILE_LICENSE "{cmake_root}/Templates/CPack.GenericLicense.txt")\n'
+        f'set(CPACK_MODULE_PATH "/project/cmake;{cmake_root}/Modules")\n'
+    )
+
+
+class CPackCMakeRootTest(unittest.TestCase):
+    def compare(self, oracle_text: str, wefti_text: str) -> dict:
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            write_build(root / "oracle", ORACLE_ROOT, oracle_text)
+            write_build(root / "wefti", WEFTI_ROOT, wefti_text)
+            result = normalize.compare(root / "oracle", root / "wefti", root / "diffs")
+        return next(row for row in result["files"] if row["oracle"] == "build/CPackConfig.cmake")
+
+    def test_each_installation_root_is_replaced(self) -> None:
+        row = self.compare(cpack_config(ORACLE_ROOT), cpack_config(WEFTI_ROOT))
+        self.assertEqual(row["status"], "identical_after_normalization")
+        self.assertEqual(row["rules"], ["cpack.cmake_root"])
+
+    def test_a_real_difference_stays_different(self) -> None:
+        row = self.compare(cpack_config(ORACLE_ROOT), cpack_config(WEFTI_ROOT, "ZIP"))
+        self.assertEqual(row["status"], "different")
+
+    def test_only_a_whole_path_component_matches(self) -> None:
+        text = f'set(A "{ORACLE_ROOT}/x;{ORACLE_ROOT}-old/y;/other{ORACLE_ROOT}")'
+        self.assertEqual(
+            normalize.cpack_cmake_root(text, ORACLE_ROOT),
+            f'set(A "<cmake_root>/x;{ORACLE_ROOT}-old/y;/other{ORACLE_ROOT}")',
+        )
+
+
 if __name__ == "__main__":
     unittest.main()
