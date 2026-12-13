@@ -43,7 +43,7 @@
           "headline": "How to Migrate from CMake to Wefti Without Rewriting CMakeLists.txt",
           "description": "Migrate from CMake to Wefti in five steps. Install Wefti beside CMake, compare builds with wefti verify and diff-config, and prepare to switch back.",
           "datePublished": "2026-12-01",
-          "dateModified": "2026-12-12",
+          "dateModified": "2026-12-13",
           "inLanguage": "en",
           "mainEntityOfPage": {
             "@type": "WebPage",
@@ -87,7 +87,7 @@
             {
               "@type": "HowToStep",
               "name": "Install Wefti beside CMake",
-              "text": "Install Wefti v0.4.1 without the CMake aliases. Your system cmake stays first on PATH.",
+              "text": "Install Wefti v0.4.2 without the CMake aliases. Your system cmake stays first on PATH.",
               "url": "https://wefti.dev/migrate-from-cmake.html#install-side-by-side"
             },
             {
@@ -277,10 +277,10 @@
     <section class="guide-section" id="install-side-by-side">
       <h2>1. Install Wefti beside CMake</h2>
       <p>Without <code>--alias-cmake</code>, your system <code>cmake</code> stays first on <code>PATH</code>.</p>
-<pre class="guide-code"><code>curl -fsSL https://wefti.dev/install.sh | bash -s -- --version 0.4.1
+<pre class="guide-code"><code>curl -fsSL https://wefti.dev/install.sh | bash -s -- --version 0.4.2
 wefti --version
 cmake --version</code></pre>
-      <p>On Windows, download the <a href="https://wefti.dev/install.ps1">PowerShell installer</a> and run <code>.\install.ps1 -Version 0.4.1</code>.</p>
+      <p>On Windows, download the <a href="https://wefti.dev/install.ps1">PowerShell installer</a> and run <code>.\install.ps1 -Version 0.4.2</code>.</p>
     </section>
 
     <section class="guide-section" id="verify-project">

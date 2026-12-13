@@ -2,12 +2,19 @@
 <feed xmlns="http://www.w3.org/2005/Atom">
   <id>https://wefti.github.io/wefti/feed.xml</id>
   <title>wefti releases</title>
-  <updated>2026-12-12T00:15:02Z</updated>
+  <updated>2026-12-13T19:47:00Z</updated>
   <link rel="self" href="https://wefti.dev/feed.xml" type="application/atom+xml" />
   <link rel="alternate" href="https://wefti.dev/dashboard.html" type="text/html" />
   <author>
     <name>wefti</name>
   </author>
+  <entry>
+    <id>https://github.com/wefti/wefti/releases/tag/v0.4.2</id>
+    <title>wefti v0.4.2</title>
+    <updated>2026-12-13T19:47:00Z</updated>
+    <link rel="alternate" href="https://github.com/wefti/wefti/releases/tag/v0.4.2" type="text/html" />
+    <summary>Hardens strict hermetic mode, download URL schemes, stamp caches, and setup-wefti token scoping with an opt-in cache-token output. Aligns Ninja critical-path scheduling, failure exit codes, File API reply naming, and CTest/CPack behavior with CMake 4.5.1, and refreshes the browser playground with real WASI wall-clock limits.</summary>
+  </entry>
   <entry>
     <id>https://github.com/wefti/wefti/releases/tag/v0.4.1</id>
     <title>wefti v0.4.1</title>

@@ -384,8 +384,8 @@ export PATH="~/.local/share/wefti/shims:$PATH"`,
       id: "update", icon: "i-update", name: "self-update",
       cmd: "wefti self-update --check",
       flags: [["--check", "Compare versions, change nothing"], ["--version <v>", "Install a given release"], ["--force", "Reinstall the same version"]],
-      out: `Current version  0.4.0
-Latest version   0.4.0
+      out: `Current version  0.4.2
+Latest version   0.4.2
 Wefti is up to date.`,
       marks: [["^Current version.*", "hi"], ["^Wefti is up to date\\.$", "ok"]]
     },
