@@ -1,6 +1,7 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Component, Path, PathBuf};
 use std::sync::Arc;
+use std::time::{Duration, Instant};
 
 use wefti_api::{ApiError, CacheDefine, ConfigureRequest, ConfigureResult, run_configure};
 use wefti_host::{Host, PureHost, Stream, path};
@@ -14,9 +15,14 @@ use crate::{response, strings};
 pub(crate) const WASM_MAX_RECURSION: u32 = 200;
 pub(crate) const WASM_STEP_BUDGET: u64 = 100_000;
 /// Wall-clock budget of one WebAssembly configure. It agrees with the editor service.
-pub(crate) const WASM_WALL_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
+pub(crate) const WASM_WALL_BUDGET: Duration = Duration::from_secs(5);
 
+#[cfg(test)]
 pub(crate) fn wasm_limits() -> wefti_base::Limits {
+    wasm_limits_with_budget(WASM_WALL_BUDGET)
+}
+
+fn wasm_limits_with_budget(wall_budget: Duration) -> wefti_base::Limits {
     wefti_base::Limits {
         // WebAssembly has a small call stack and no native stack guard, so recursion stops
         // at a low fixed depth that no script can raise.
@@ -25,11 +31,79 @@ pub(crate) fn wasm_limits() -> wefti_base::Limits {
         max_value_bytes: 1 << 20,
         max_file_read: 1 << 20,
         regex_steps: 100_000,
-        wall_budget: Some(WASM_WALL_BUDGET),
+        wall_budget: Some(wall_budget),
         max_command_arguments: 1 << 16,
         max_command_argument_bytes: 4 << 20,
         max_cache_bytes: 16 << 20,
         max_live_variable_bytes: 64 << 20,
+    }
+}
+
+/// Virtual host wrapper that reads the real WASI monotonic clock so the
+/// playground's `wall_budget` enforces elapsed wall time rather than
+/// `PureHost`'s simulated clock.
+struct TimedPureHost {
+    inner: Arc<PureHost>,
+    started: Instant,
+}
+
+impl TimedPureHost {
+    // Playground runs `PureHost` for filesystem isolation while enforcing real
+    // monotonic elapsed time against `wall_budget`.
+    #[allow(clippy::disallowed_methods)]
+    fn start() -> Instant {
+        Instant::now()
+    }
+
+    fn new(inner: Arc<PureHost>, started: Instant) -> Arc<Self> {
+        Arc::new(Self { inner, started })
+    }
+}
+
+impl Host for TimedPureHost {
+    wefti_host::forward_host!(inner, fs, env, process);
+    wefti_host::forward_host!(@method inner, write_out(stream: Stream, bytes: &[u8]));
+    wefti_host::forward_host!(@method inner, registry_host_view() -> Option<wefti_host::RegistryView>);
+    wefti_host::forward_host!(@method inner, registry_value(
+        root: wefti_host::RegistryRoot,
+        subkey: &[u8],
+        name: Option<&[u8]>,
+        view: wefti_host::RegistryView,
+    ) -> wefti_host::HostResult<Option<wefti_base::BString>>);
+    wefti_host::forward_host!(@method inner, registry_value_with_separator(
+        root: wefti_host::RegistryRoot,
+        subkey: &[u8],
+        name: Option<&[u8]>,
+        view: wefti_host::RegistryView,
+        separator: Option<&[u8]>,
+    ) -> wefti_host::HostResult<Option<wefti_base::BString>>);
+    wefti_host::forward_host!(@method inner, registry_value_names(
+        root: wefti_host::RegistryRoot,
+        subkey: &[u8],
+        view: wefti_host::RegistryView,
+    ) -> wefti_host::HostResult<Option<Vec<wefti_base::BString>>>);
+    wefti_host::forward_host!(@method inner, registry_subkeys(
+        root: wefti_host::RegistryRoot,
+        subkey: &[u8],
+        view: wefti_host::RegistryView,
+    ) -> wefti_host::HostResult<Option<Vec<wefti_base::BString>>>);
+    wefti_host::forward_host!(@method inner, read_stdin(limit: u64) -> wefti_host::HostResult<Vec<u8>>);
+    wefti_host::forward_host!(@method inner, is_terminal(stream: Stream) -> bool);
+    wefti_host::forward_host!(@method inner, terminal_size(stream: Stream) -> Option<(usize, usize)>);
+    wefti_host::forward_host!(@method inner, terminal_width(stream: Stream) -> Option<usize>);
+    wefti_host::forward_host!(@method inner, now() -> wefti_host::FileTime);
+    wefti_host::forward_host!(@method inner, now_for_cache() -> wefti_host::FileTime);
+    wefti_host::forward_host!(@method inner, note_clock_content());
+    wefti_host::forward_host!(@method inner, format_now(format: &[u8], utc: bool) -> Option<wefti_base::BString>);
+    wefti_host::forward_host!(@method inner, sleep(duration: Duration));
+    wefti_host::forward_host!(@method inner, time_zone() -> wefti_host::TimeZone);
+    wefti_host::forward_host!(@method inner, current_exe() -> wefti_host::HostResult<PathBuf>);
+    wefti_host::forward_host!(@method inner, initial_cwd() -> PathBuf);
+    wefti_host::forward_host!(@method inner, system() -> wefti_host::SystemInfo);
+    wefti_host::forward_host!(@method inner, effective_uid() -> Option<u32>);
+
+    fn monotonic(&self) -> Duration {
+        self.started.elapsed()
     }
 }
 
@@ -91,9 +165,22 @@ impl<'a> Project<'a> {
     }
 
     pub(super) fn evaluate(self) -> Result<Evaluated, Value> {
+        self.evaluate_with_budget(WASM_WALL_BUDGET)
+    }
+
+    pub(crate) fn evaluate_with_budget(self, budget: Duration) -> Result<Evaluated, Value> {
+        let started = TimedPureHost::start();
         let mut placeholders = BTreeSet::new();
         for attempt in 0..=PLACEHOLDER_RETRIES {
-            let (request, host, generator, build_type) = self.prepare(&placeholders)?;
+            let remaining = budget.saturating_sub(started.elapsed());
+            if attempt > 0 && remaining.is_zero() {
+                return Err(response::failure(
+                    "CONFIGURE",
+                    "Execution exceeded the configured wall-clock budget.",
+                ));
+            }
+            let (request, host, generator, build_type) =
+                self.prepare(&placeholders, started, remaining)?;
             let build = request.build_dir.clone();
             match run_configure(request) {
                 Ok(result) => {
@@ -134,6 +221,8 @@ impl<'a> Project<'a> {
     fn prepare(
         &self,
         placeholders: &BTreeSet<PathBuf>,
+        started: Instant,
+        wall_budget: Duration,
     ) -> Result<(ConfigureRequest, Arc<PureHost>, GeneratorKind, String), Value> {
         let source = Path::new(SOURCE);
         let host = Arc::new(PureHost::new(source.into(), virtual_path("/usr/bin/wefti")));
@@ -188,9 +277,10 @@ impl<'a> Project<'a> {
         let cmake_root = virtual_path(CMAKE_ROOT);
         toolchain::seed(&host, &build, &cmake_root).map_err(host_error)?;
 
-        let mut request = ConfigureRequest::new(source, &build, cmake_root, host.clone())
+        let timed_host = TimedPureHost::new(host.clone(), started);
+        let mut request = ConfigureRequest::new(source, &build, cmake_root, timed_host)
             .generator(generator)
-            .limits(wasm_limits())
+            .limits(wasm_limits_with_budget(wall_budget))
             .step_budget(WASM_STEP_BUDGET)
             .collect_index(true)
             .define(CacheDefine {

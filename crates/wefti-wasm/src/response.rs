@@ -423,8 +423,9 @@ fn generate(project: &mut Evaluated) -> Result<BTreeMap<String, String>, String>
 }
 
 fn write_install(project: &Evaluated, prefix: &[u8]) -> Result<(), String> {
+    use wefti_base::path_lex::Lexical;
     use wefti_gen_common::{export, install_script};
-    use wefti_resolve::{InstallActionKind, InstallManifest};
+    use wefti_resolve::{InstallActionKind, InstallEntry, InstallManifest};
 
     let generation = project
         .result
@@ -435,7 +436,9 @@ fn write_install(project: &Evaluated, prefix: &[u8]) -> Result<(), String> {
     let build = &project.build;
     let mut manifest = InstallManifest::default();
     let mut export_files = Vec::new();
+    let mut offsets = Vec::with_capacity(generation.install.actions.len() + 1);
     for action in &generation.install.actions {
+        offsets.push(manifest.actions.len());
         if let InstallActionKind::Export { plan } = action.kind {
             let export = generation
                 .exports
@@ -449,16 +452,59 @@ fn write_install(project: &Evaluated, prefix: &[u8]) -> Result<(), String> {
                 host,
             )
             .map_err(|error| error.to_string())?;
-            for file in files {
-                let mut action = action.clone();
-                action.kind = InstallActionKind::Export {
+            let Some((main, configurations)) = files.split_first() else {
+                continue;
+            };
+            let main = path::from_native_cmake(main);
+            let filename = Lexical::new(&main).filename();
+            let stem = filename.strip_suffix(b".cmake").unwrap_or(filename);
+            let filename_prefix = [stem, b"-"].concat();
+            let mut main_action = action.clone();
+            main_action.kind = InstallActionKind::Export {
+                plan: export_files.len(),
+            };
+            export_files.push(main);
+            manifest.actions.push(main_action);
+            for file in configurations {
+                let file = path::from_native_cmake(file);
+                let label = Lexical::new(&file)
+                    .filename()
+                    .strip_prefix(filename_prefix.as_slice())
+                    .and_then(|name| name.strip_suffix(b".cmake"))
+                    .unwrap_or_default();
+                let config = generation
+                    .configs
+                    .iter()
+                    .map(|config| config.0.as_slice())
+                    .find(|config| {
+                        let name: &[u8] = if config.is_empty() {
+                            b"noconfig"
+                        } else {
+                            config
+                        };
+                        name.eq_ignore_ascii_case(label)
+                    })
+                    .unwrap_or(label);
+                let mut config_action = action.clone();
+                config_action.configurations = vec![config.into()];
+                config_action.kind = InstallActionKind::Export {
                     plan: export_files.len(),
                 };
-                export_files.push(path::from_native_cmake(&file));
-                manifest.actions.push(action);
+                export_files.push(file);
+                manifest.actions.push(config_action);
             }
         } else {
             manifest.actions.push(action.clone());
+        }
+    }
+    offsets.push(manifest.actions.len());
+    manifest.directories = generation.install.directories.clone();
+    for entry in manifest.directories.values_mut().flatten() {
+        if let InstallEntry::Actions(range) = entry {
+            let Some((&start, &end)) = offsets.get(range.start).zip(offsets.get(range.end)) else {
+                return Err("Invalid range of install actions.".into());
+            };
+            *range = start..end;
         }
     }
     for plan in generation

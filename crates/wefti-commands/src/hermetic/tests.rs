@@ -3048,7 +3048,7 @@ fn warn_checks_a_nested_program_with_the_changed_environment() -> HostResult<()>
             .any(|(kind, _)| *kind == ViolationKind::UnapprovedProcess),
         "{records:?}"
     );
-    let netrc = path::from_native(&absolute("/private/.netrc")).to_string();
+    let netrc = path::from_native(&absolute("/private").join(".netrc")).to_string();
     assert!(
         records
             .iter()

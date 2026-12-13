@@ -613,6 +613,82 @@ fn a_configure_has_a_finite_wall_clock_budget() {
 }
 
 #[test]
+fn a_configure_stops_when_the_real_wall_clock_budget_expires() -> TestResult {
+    let mut files = BTreeMap::new();
+    files.insert(
+        "CMakeLists.txt".to_owned(),
+        "cmake_minimum_required(VERSION 3.25)\nproject(Loop NONE)\nforeach(i RANGE 50000)\n  set(v \"${i}\")\nendforeach()\n".to_owned(),
+    );
+    let mut request = BTreeMap::new();
+    request.insert("op".to_owned(), "configure".to_json());
+    request.insert("files".to_owned(), files.to_json());
+    let request = Value::Object(
+        request
+            .into_iter()
+            .map(|(k, v)| (wefti_base::BString::from(k), v))
+            .collect(),
+    );
+    let project = crate::project::Project::from_json(&request)
+        .map_err(|err| format!("parse project: {}", diag_text(&err)))?;
+    let error = match project.evaluate_with_budget(std::time::Duration::ZERO) {
+        Ok(_) => return Err("Expected the zero wall-clock budget to expire.".into()),
+        Err(error) => error,
+    };
+    let text = diag_text(&error);
+    assert!(
+        text.contains("Execution exceeded the configured wall-clock budget."),
+        "{text}"
+    );
+    Ok(())
+}
+
+#[test]
+fn ninja_multi_config_install_export_guards_each_configuration() -> TestResult {
+    let mut request = BTreeMap::new();
+    request.insert("op".to_owned(), "configure".to_json());
+    request.insert("generator".to_owned(), "Ninja Multi-Config".to_json());
+    request.insert("files".to_owned(), example("library-export")?.to_json());
+    let response = call(request.to_json())?;
+    assert_eq!(
+        response.get("ok").and_then(Value::as_bool),
+        Some(true),
+        "{}",
+        diag_text(&response)
+    );
+    let script = response
+        .get("files")
+        .and_then(|files| files.get("cmake_install.cmake"))
+        .and_then(Value::as_str)
+        .ok_or("Missing cmake_install.cmake")?;
+    for (guard, filename) in [
+        (
+            "if(CMAKE_INSTALL_CONFIG_NAME MATCHES \"^([Dd][Ee][Bb][Uu][Gg])$\")",
+            "-debug.cmake",
+        ),
+        (
+            "if(CMAKE_INSTALL_CONFIG_NAME MATCHES \"^([Rr][Ee][Ll][Ee][Aa][Ss][Ee])$\")",
+            "-release.cmake",
+        ),
+        (
+            "if(CMAKE_INSTALL_CONFIG_NAME MATCHES \"^([Rr][Ee][Ll][Ww][Ii][Tt][Hh][Dd][Ee][Bb][Ii][Nn][Ff][Oo])$\")",
+            "-relwithdebinfo.cmake",
+        ),
+    ] {
+        let guard_pos = script
+            .find(guard)
+            .ok_or_else(|| format!("Missing guard {guard} in:\n{script}"))?;
+        let file_pos = script
+            .find(filename)
+            .ok_or_else(|| format!("Missing {filename} in:\n{script}"))?;
+        assert!(
+            guard_pos < file_pos,
+            "Expected {guard} before {filename} in:\n{script}"
+        );
+    }
+    Ok(())
+}
+
+#[test]
 fn build_files_stop_at_the_size_and_entry_limits() -> TestResult {
     use std::path::Path;
     use wefti_host::{Host, PureHost};
