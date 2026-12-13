@@ -1096,3 +1096,33 @@ fn install_script_strips_one_trailing_prefix_slash() {
         "{content}"
     );
 }
+
+#[test]
+fn install_script_treats_drive_prefixes_as_absolute_only_on_windows() {
+    assert!(!install_script::is_cmake_absolute_for(b"c:dir", false));
+    assert!(!install_script::is_cmake_absolute_for(b"c:/dir", false));
+    assert!(!install_script::is_cmake_absolute_for(b"\\backdir", false));
+    assert!(install_script::is_cmake_absolute_for(b"/absdir", false));
+
+    assert!(install_script::is_cmake_absolute_for(b"c:dir", true));
+    assert!(install_script::is_cmake_absolute_for(b"C:/dir", true));
+    assert!(install_script::is_cmake_absolute_for(b"\\backdir", true));
+    assert!(install_script::is_cmake_absolute_for(b"/absdir", true));
+
+    if !cfg!(windows) {
+        let manifest = InstallManifest {
+            directories: Default::default(),
+            target_installers: Vec::new(),
+            actions: vec![action(
+                "c:dir".into(),
+                files(vec!["/src/f.txt".into()], None, Vec::new()),
+            )],
+        };
+        let content = install_script::render(&manifest, b"/work").unwrap();
+        let content = std::str::from_utf8(&content).unwrap();
+        assert!(
+            content.contains("file(INSTALL DESTINATION \"${CMAKE_INSTALL_PREFIX}/c:dir\""),
+            "{content}"
+        );
+    }
+}

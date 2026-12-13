@@ -362,8 +362,14 @@ fn split_export_file(file: &[u8]) -> (&[u8], &[u8]) {
 }
 
 fn is_cmake_absolute(path: &[u8]) -> bool {
-    matches!(path.first(), Some(b'/' | b'\\'))
-        || matches!(path, [drive, b':', ..] if drive.is_ascii_alphabetic())
+    is_cmake_absolute_for(path, cfg!(windows))
+}
+
+pub(crate) fn is_cmake_absolute_for(path: &[u8], windows: bool) -> bool {
+    path.starts_with(b"/")
+        || (windows
+            && (path.starts_with(b"\\")
+                || matches!(path, [drive, b':', ..] if drive.is_ascii_alphabetic())))
 }
 
 /// Append the block that CMake 4.5.1 writes before it installs a main export

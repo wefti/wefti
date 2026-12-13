@@ -267,6 +267,18 @@ fn file_prefix(kind: &str, name: &[u8], config: &[u8]) -> String {
     prefix
 }
 
+/// Return the name part of a target reply file.
+///
+/// CMake 4.5.1 replaces each `:` in a target name (for example `PkgConfig::foo`)
+/// with `_` so namespaced imported targets have valid reply filenames on all
+/// platforms.
+fn target_file_name(name: &[u8]) -> BString {
+    name.iter()
+        .map(|&byte| if byte == b':' { b'_' } else { byte })
+        .collect::<Vec<_>>()
+        .into()
+}
+
 /// Return the name part of a directory reply file.
 ///
 /// The name is the path of the build directory relative to the top build
@@ -274,9 +286,13 @@ fn file_prefix(kind: &str, name: &[u8], config: &[u8]) -> String {
 /// source directory relative to the top source directory, and a directory
 /// outside both trees has no name. Each `/` becomes `.`.
 fn directory_file_name(build: &[u8], source: &[u8]) -> BString {
+    directory_file_name_for(build, source, cfg!(windows))
+}
+
+fn directory_file_name_for(build: &[u8], source: &[u8], windows: bool) -> BString {
     [build, source]
         .into_iter()
-        .find(|path| !is_cmake_absolute(path))
+        .find(|path| !is_cmake_absolute_for(path, windows))
         .unwrap_or_default()
         .iter()
         .map(|&byte| {
@@ -290,9 +306,11 @@ fn directory_file_name(build: &[u8], source: &[u8]) -> BString {
         .into()
 }
 
-fn is_cmake_absolute(path: &[u8]) -> bool {
-    matches!(path.first(), Some(b'/' | b'\\'))
-        || matches!(path, [drive, b':', ..] if drive.is_ascii_alphabetic())
+fn is_cmake_absolute_for(path: &[u8], windows: bool) -> bool {
+    path.starts_with(b"/")
+        || (windows
+            && (path.starts_with(b"\\")
+                || matches!(path, [drive, b':', ..] if drive.is_ascii_alphabetic())))
 }
 
 fn relative_or_root(path: &[u8], root: &[u8]) -> BString {

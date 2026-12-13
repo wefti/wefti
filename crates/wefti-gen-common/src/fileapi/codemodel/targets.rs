@@ -29,6 +29,7 @@ use super::super::{Bool, FileApi, Kind, Members, Object, Value, array, members, 
 use super::{
     ConfigIndices, ProjectIndices, backtraces::Backtraces, file_prefix,
     includes::interface_includes, indices, installers, number, optional_array, projects::Project,
+    target_file_name,
 };
 
 pub(super) struct TargetRef<'a> {
@@ -478,9 +479,10 @@ impl FileApi<'_, '_> {
                     zero_check.into_iter().chain(dependencies),
                 );
             }
-            let file = self
-                .writer
-                .hashed(&file_prefix("target", name, config), &Object(body))?;
+            let file = self.writer.hashed(
+                &file_prefix("target", &target_file_name(name), config),
+                &Object(body),
+            )?;
             out.push((
                 index,
                 object([
@@ -648,9 +650,10 @@ impl FileApi<'_, '_> {
                         optional_array(&mut value, "interfaceIncludes", includes);
                     }
                     let name = &reference.target.metadata.name;
-                    let file = self
-                        .writer
-                        .hashed(&file_prefix("target", name, config), &Object(value))?;
+                    let file = self.writer.hashed(
+                        &file_prefix("target", &target_file_name(name), config),
+                        &Object(value),
+                    )?;
                     Ok(object([
                         ("name", Value::string(name.clone())),
                         ("id", Value::string(reference.id.as_str())),
@@ -669,7 +672,11 @@ impl FileApi<'_, '_> {
                     interface_includes(self.model, &mut usage, reference.target, target)?;
                 optional_array(&mut value, "interfaceIncludes", includes);
             }
-            let prefix = file_prefix("target", &reference.target.metadata.name, config);
+            let prefix = file_prefix(
+                "target",
+                &target_file_name(&reference.target.metadata.name),
+                config,
+            );
             payloads.push((reference, prefix, Object(value)));
         }
         let workers = std::thread::available_parallelism()

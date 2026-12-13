@@ -1,7 +1,11 @@
 //! Reply file names, as CMake 4.5.1 writes them.
 
-use super::super::reply_file_name;
-use super::{directory_file_name, file_prefix};
+use std::path::Path;
+
+use wefti_host::{Host, PureHost};
+
+use super::super::{ReplyWriter, reply_file_name};
+use super::{directory_file_name, directory_file_name_for, file_prefix, target_file_name};
 
 /// The directory reply that CMake 4.5.1 writes for a directory with the
 /// build and source path `path`.
@@ -61,14 +65,89 @@ fn long_reply_name_replaces_its_tail_with_a_hash_of_the_tail() {
 }
 
 #[test]
+fn target_name_replaces_colons_with_underscores() {
+    assert_eq!(target_file_name(b"PkgConfig::PROBE"), "PkgConfig__PROBE");
+    assert_eq!(target_file_name(b"foo:bar::baz"), "foo_bar__baz");
+    assert_eq!(target_file_name(b"weird+name.x-y_z"), "weird+name.x-y_z");
+    assert_eq!(
+        file_prefix("target", &target_file_name(b"PkgConfig::PROBE"), b"Debug"),
+        "target-PkgConfig__PROBE-Debug"
+    );
+}
+
+#[test]
 fn directory_name_prefers_the_build_path_then_the_source_path() {
     assert_eq!(
         directory_file_name(b"q*?<>|\"/x/y.z", b"s"),
         "q*?<>|\".x.y.z"
     );
-    assert_eq!(directory_file_name(b"/elsewhere/out", b"s/t"), "s.t");
-    assert_eq!(directory_file_name(b"C:/elsewhere/out", b"s/t"), "s.t");
-    assert_eq!(directory_file_name(b"/elsewhere/out", b"/other"), "");
-    assert_eq!(directory_file_name(b"C:/elsewhere/out", b"D:/other"), "");
+    assert_eq!(directory_file_name_for(b"a:b c", b"a:b c", false), "a:b c");
+    assert_eq!(
+        directory_file_name_for(b"c:dir/sub", b"c:dir/sub", false),
+        "c:dir.sub"
+    );
+    assert_eq!(
+        directory_file_name_for(b"C:/elsewhere/out", b"s/t", false),
+        "C:.elsewhere.out"
+    );
+    assert_eq!(
+        directory_file_name_for(b"/elsewhere/out", b"s/t", false),
+        "s.t"
+    );
+    assert_eq!(
+        directory_file_name_for(b"/elsewhere/out", b"/other", false),
+        ""
+    );
+    assert_eq!(
+        directory_file_name_for(b"/elsewhere/out", b"s/t", true),
+        "s.t"
+    );
+    assert_eq!(
+        directory_file_name_for(b"C:/elsewhere/out", b"s/t", true),
+        "s.t"
+    );
+    assert_eq!(
+        directory_file_name_for(b"/elsewhere/out", b"/other", true),
+        ""
+    );
+    assert_eq!(
+        directory_file_name_for(b"C:/elsewhere/out", b"D:/other", true),
+        ""
+    );
     assert_eq!(directory_file_name(b".", b"."), ".");
+}
+
+#[test]
+fn reply_writer_skips_unwritable_slash_names_without_failing() {
+    let host = PureHost::new("/build".into(), "/bin/wefti".into());
+    let dir = Path::new("/build/.cmake/api/v1/reply");
+    let mut writer = ReplyWriter {
+        host: &host,
+        dir,
+        files: Default::default(),
+        existing: Default::default(),
+        dir_ready: false,
+    };
+    let ok_name = writer
+        .hashed_bytes("target-app-Debug", b"{}\n")
+        .expect("valid reply writes");
+    assert!(
+        ok_name
+            .as_str()
+            .is_some_and(|s| s.starts_with("target-app-Debug-"))
+    );
+    let slash_name = writer
+        .hashed_bytes("target-app-a/b", b"{}\n")
+        .expect("slash config does not fail generation");
+    assert!(
+        slash_name
+            .as_str()
+            .is_some_and(|s| s.starts_with("target-app-a/b-"))
+    );
+    let escape_name = writer
+        .hashed_bytes("target-app-../../escape", b"{}\n")
+        .expect("traversal name does not fail or escape");
+    assert!(escape_name.as_str().is_some());
+    assert!(host.read_dir(dir).expect("reply dir").len() == 1);
+    assert!(host.read_dir(Path::new("/build")).expect("build dir").len() == 1);
 }

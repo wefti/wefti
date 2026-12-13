@@ -170,10 +170,20 @@ impl ReplyWriter<'_> {
         if self.files.contains(name.as_bytes()) {
             return Ok(());
         }
+        // CMake 4.5.1 never creates nested directories under `reply/` and does
+        // not fail generation when an unusual filename (such as a configuration
+        // containing `/` or a platform-reserved character) cannot be written.
+        if name.contains('/') || name.contains('\\') {
+            return Ok(());
+        }
         if !self.dir_ready {
-            self.host
-                .create_dir_all(self.dir)
-                .map_err(|err| write_error(self.dir, err))?;
+            if let Err(err) = self.host.create_dir_all(self.dir) {
+                return if err.kind == ErrorKind::PermissionDenied {
+                    Ok(())
+                } else {
+                    Err(write_error(self.dir, err))
+                };
+            }
             self.dir_ready = true;
         }
         let path = self.dir.join(name);
@@ -182,14 +192,15 @@ impl ReplyWriter<'_> {
             let temp = self.dir.join(format!(".wefti-{pid}-{attempt}.tmp"));
             match self.host.write(&temp, bytes, WriteMode::CreateNew) {
                 Ok(()) => {
-                    if let Err(err) = self.host.rename(&temp, &path) {
+                    if self.host.rename(&temp, &path).is_err() {
                         let _ = self.host.remove_file(&temp);
-                        return Err(write_error(&path, err));
+                        return Ok(());
                     }
                     self.files.insert(name.into());
                     return Ok(());
                 }
                 Err(err) if err.kind == ErrorKind::AlreadyExists => {}
+                Err(err) if err.kind == ErrorKind::PermissionDenied => return Ok(()),
                 Err(err) => return Err(write_error(&path, err)),
             }
         }
