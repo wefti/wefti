@@ -266,7 +266,9 @@ pub(crate) fn resolve_program(
 /// Return the file that a relative `program` names in a directory of `PATH`.
 ///
 /// A relative `PATH` directory is relative to `base`. The result is `None` for an
-/// absolute `program` and for a program that no `PATH` directory holds.
+/// absolute `program`, for an unset or empty `PATH`, and for a program that no
+/// `PATH` directory holds. On a host other than Windows, the file must have an
+/// execute bit, as in CTest 4.5.1.
 pub(crate) fn find_in_path(
     host: &dyn Host,
     base: &std::path::Path,
@@ -280,10 +282,11 @@ pub(crate) fn find_in_path(
         return None;
     }
     let windows = host.system().sysname.starts_with(b"Windows");
-    let raw = host.env_get(b"PATH").unwrap_or_default();
+    let raw = host.env_get(b"PATH").filter(|value| !value.is_empty())?;
     let is_file = |file: &std::path::Path| {
-        host.metadata(file, Follow::Yes)
-            .is_ok_and(|metadata| metadata.kind == FileKind::File)
+        host.metadata(file, Follow::Yes).is_ok_and(|metadata| {
+            metadata.kind == FileKind::File && (windows || metadata.mode & 0o111 != 0)
+        })
     };
     let separator = if windows { b';' } else { b':' };
     for entry in raw.as_slice().split(|byte| *byte == separator) {

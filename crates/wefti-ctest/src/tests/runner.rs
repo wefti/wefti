@@ -1157,6 +1157,7 @@ add_test(fail "/work/tool" fail)
 fn runs_and_shows_a_program_name_by_its_path_entry() -> TestResult {
     let host = tree("add_test(shell sh -c \"echo hi\")\n")?;
     host.seed_file(Path::new("/usr/local/bin/sh"), b"")?;
+    host.set_permissions(Path::new("/usr/local/bin/sh"), 0o755)?;
     host.env_set(b"PATH", Some(b"/missing:/usr/local/bin:/bin"));
     let programs = Arc::new(Mutex::new(Vec::new()));
     let seen = programs.clone();
@@ -1175,6 +1176,64 @@ fn runs_and_shows_a_program_name_by_its_path_entry() -> TestResult {
     assert!(
         stdout.contains("\n1: Test command: /usr/local/bin/sh \"-c\" \"echo hi\"\n"),
         "{stdout}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_path_entry_file_without_an_execute_bit_is_not_the_program() -> TestResult {
+    let host = tree("add_test(tool mytool)\n")?;
+    host.seed_file(Path::new("/opt/bin/mytool"), b"")?;
+    host.seed_file(Path::new("/usr/bin/mytool"), b"")?;
+    host.set_permissions(Path::new("/usr/bin/mytool"), 0o755)?;
+    host.env_set(b"PATH", Some(b"/opt/bin:/usr/bin"));
+    assert_eq!(
+        crate::execution::find_in_path(host.as_ref(), Path::new("/work"), b"mytool"),
+        Some(Path::new("/usr/bin/mytool").to_path_buf())
+    );
+    host.env_set(b"PATH", Some(b"/opt/bin"));
+    assert_eq!(
+        crate::execution::find_in_path(host.as_ref(), Path::new("/work"), b"mytool"),
+        None
+    );
+    Ok(())
+}
+
+#[test]
+fn an_unset_or_empty_path_does_not_find_a_program_in_the_test_directory() -> TestResult {
+    let host = tree(
+        "add_test(tool mytool)\nset_tests_properties(tool PROPERTIES WORKING_DIRECTORY \"/work/wd\")\n",
+    )?;
+    host.create_dir_all(Path::new("/work/wd"))?;
+    host.seed_file(Path::new("/work/mytool"), b"")?;
+    host.set_permissions(Path::new("/work/mytool"), 0o755)?;
+    let programs = Arc::new(Mutex::new(Vec::new()));
+    let seen = programs.clone();
+    host.set_command_handler(move |_, request, _| {
+        seen.lock()
+            .map_err(|_| HostError::unsupported("Cannot record command."))?
+            .push(request.pipeline[0].program.clone());
+        Ok(output(ProcessResult::Exited(0), b""))
+    })?;
+    for path in [None, Some(b"".as_slice())] {
+        host.env_set(b"PATH", path);
+        assert_eq!(
+            crate::execution::find_in_path(host.as_ref(), Path::new("/work"), b"mytool"),
+            None,
+            "PATH={path:?}"
+        );
+        invoke(&host, &["-V"]);
+        let programs = programs.lock().map_err(|_| "lock")?;
+        assert!(
+            !programs.contains(&BString::from("/work/mytool")),
+            "PATH={path:?}: {programs:?}"
+        );
+    }
+    // A `PATH` entry that names the directory still finds the program.
+    host.env_set(b"PATH", Some(b"/work"));
+    assert_eq!(
+        crate::execution::find_in_path(host.as_ref(), Path::new("/work"), b"mytool"),
+        Some(Path::new("/work/mytool").to_path_buf())
     );
     Ok(())
 }
