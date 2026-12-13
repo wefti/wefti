@@ -9,6 +9,7 @@ import io
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from tempfile import TemporaryDirectory
 import unittest
@@ -164,6 +165,13 @@ class ReplayTrapsManifestTests(unittest.TestCase):
 
         self.assertEqual(active_ids, ["T06", "T07", "T08", "T09", "T13", "T18", "T20", "T23"])
         self.assertEqual(len(pending_ids), 17)
+
+    def test_trap_defer_calls_do_not_read_variables_at_run_time(self):
+        # CMake expands DEFER CALL arguments when the deferred call runs, not when it is scheduled.
+        defer = re.compile(r"(?<!EVAL CODE \")cmake_language\(DEFER CALL[^)]*\$\{")
+        for trap in me.load_traps(_MEASURE_DIR / "replay_traps.toml"):
+            for name, text in trap.files.items():
+                self.assertIsNone(defer.search(text), f"{trap.id} {name}")
 
     def test_select_traps_supports_ids_names_commas_and_rejects_unknown(self):
         traps = me.load_traps(_MEASURE_DIR / "replay_traps.toml")

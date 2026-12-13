@@ -850,23 +850,31 @@ expect_not_replayed_calls = ["enum_vars"]
 "CMakeLists.txt" = """\
 cmake_minimum_required(VERSION 4.5)
 project(TrapEnumerate C)
+set(TRAP_ENUM_PARENT 1)
 add_subdirectory(control)
 add_subdirectory(leaf)
 """
 "control/CMakeLists.txt" = "add_library(control STATIC control.c)\n"
 "control/control.c" = "int control_fn(void) { return 0; }\n"
+# Count only the trap variables. CMake 4.5.1 also defines more variables on a
+# cold configure than on a warm configure, so a full count differs between lanes.
 "leaf/CMakeLists.txt" = """\
 function(enum_vars tgt)
   get_cmake_property(_vars VARIABLES)
+  list(FILTER _vars INCLUDE REGEX "^TRAP_ENUM_")
   list(LENGTH _vars _count)
   target_compile_definitions(${tgt} PRIVATE "VAR_COUNT=${_count}")
 endfunction()
+set(TRAP_ENUM_LEAF 1)
 add_library(leaf STATIC leaf.c)
 enum_vars(leaf)
 """
 "leaf/leaf.c" = "int leaf_fn(void) { return 1; }\n"
 
 [trap.mutate]
+
+[trap.expect_build_contains]
+"build.ninja" = ["VAR_COUNT=2"]
 
 
 [[trap]]
@@ -973,12 +981,14 @@ add_subdirectory(leaf)
 """
 "control/CMakeLists.txt" = "add_library(control STATIC control.c)\n"
 "control/control.c" = "int control_fn(void) { return 0; }\n"
+# CMake expands the DEFER CALL arguments when the deferred call runs, after the
+# function returns. EVAL CODE puts the current value of tgt into the deferred call.
 "leaf/CMakeLists.txt" = """\
 function(deferred_apply tgt)
   target_compile_definitions(${tgt} PRIVATE DEFERRED_RAN=1)
 endfunction()
 function(schedule_defer tgt)
-  cmake_language(DEFER CALL deferred_apply ${tgt})
+  cmake_language(EVAL CODE "cmake_language(DEFER CALL deferred_apply [[${tgt}]])")
 endfunction()
 add_library(leaf STATIC leaf.c)
 schedule_defer(leaf)
