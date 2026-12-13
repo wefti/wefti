@@ -42,6 +42,15 @@ pub(super) struct Observations {
 }
 
 impl Observations {
+    /// Return observations without roots, for a host that writes no report.
+    pub(super) fn empty() -> Self {
+        Self {
+            roots: Vec::new(),
+            inputs: BTreeSet::new(),
+            truncated: false,
+        }
+    }
+
     pub(super) fn new(
         host: &dyn Host,
         source: &Path,

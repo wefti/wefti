@@ -22,6 +22,7 @@ mod dirs;
 mod fetch_observe;
 mod file_path;
 mod hermetic;
+pub use hermetic::StrictToolHost;
 mod install;
 mod instrumentation;
 mod policy_misc;

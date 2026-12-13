@@ -254,7 +254,7 @@ fn interops_with_cmake_archives() -> TestResult {
             continue;
         }
         assert_eq!(
-            list_command_archive(&host, &oracle_archive, names(&["input"]), None)?,
+            list_command_archive(&host, &oracle_archive, names(&["input"]), None, true)?,
             names(&["input"]),
             "{format:?}"
         );

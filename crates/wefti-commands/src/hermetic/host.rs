@@ -172,6 +172,9 @@ impl Host for HermeticHost {
     }
 
     fn env_get(&self, key: &[u8]) -> Option<BString> {
+        if !self.check_env {
+            return self.inner.env_get(key);
+        }
         if self.audit(|audit, site| audit.check_env(site, key)) != AuditDecision::Allow {
             return None;
         }
@@ -186,6 +189,9 @@ impl Host for HermeticHost {
     }
 
     fn env_all(&self) -> Vec<(BString, BString)> {
+        if !self.check_env {
+            return self.inner.env_all();
+        }
         let mut state = self.state();
         let mut env = state.auditor.process_env(self.inner.env_all());
         self.seed_source_date_epoch(&mut env);
@@ -391,13 +397,7 @@ impl HermeticHost {
             let decision = self
                 .audit(|audit, site| audit.check_process(self.inner.as_ref(), site, &executable));
             require_allowed(decision, ViolationKind::UnapprovedProcess)?;
-            child::check(
-                self,
-                [&program, &executable],
-                &stage.args,
-                &spawn,
-                path_value,
-            )?;
+            child::check(self, [&program, &executable], &stage.args, &spawn)?;
             if decision == AuditDecision::Allow || decision == AuditDecision::Warn {
                 self.state().inputs.path(InputKind::Program, &executable);
                 if !executable.is_absolute() {

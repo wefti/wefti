@@ -106,7 +106,7 @@ fn round_trips_all_formats_in_byte_order() -> TestResult {
             read_bytes(&host, duplicate, size_limit())?
         );
         assert_eq!(
-            list_command_archive(&host, archive, vec![], None)?,
+            list_command_archive(&host, archive, vec![], None, true)?,
             expected
         );
         assert_eq!(
@@ -214,7 +214,7 @@ fn seven_zip_lists_empty_entries_in_cmake_order() -> TestResult {
         };
         create_archive(&host, archive, source, &inputs, &options)?;
         assert_eq!(
-            list_command_archive(&host, archive, vec![], None)?,
+            list_command_archive(&host, archive, vec![], None, true)?,
             expected
         );
         assert_eq!(
@@ -721,7 +721,7 @@ fn creates_repeated_zip_members_with_their_own_payloads() -> TestResult {
             expected
         );
         assert_eq!(
-            list_command_archive(&host, archive, Vec::new(), None)?,
+            list_command_archive(&host, archive, Vec::new(), None, true)?,
             expected
         );
         assert_eq!(
@@ -860,7 +860,7 @@ fn ar_lists_and_extracts_members_with_short_gnu_and_bsd_names() -> TestResult {
     data.extend(ar_member("#1/24", b"long-bsd-filename.txt\0\0\0BSD"));
     host.seed_file(archive, &data)?;
     assert_eq!(
-        list_command_archive(&host, archive, Vec::new(), None)?,
+        list_command_archive(&host, archive, Vec::new(), None, true)?,
         names(&[
             "short",
             "//",
@@ -907,7 +907,7 @@ fn compressed_ar_larger_than_the_memory_stage_lists_and_extracts() -> TestResult
     host.seed_file(archive, &encoder.finish()?)?;
     let expected = names(&["large.bin", "tail.txt"]);
     assert_eq!(
-        list_command_archive(&host, archive, Vec::new(), None)?,
+        list_command_archive(&host, archive, Vec::new(), None, true)?,
         expected
     );
     assert_eq!(
@@ -967,7 +967,7 @@ fn compressed_ar_archives_list_and_extract_within_bounds() -> TestResult {
         host.seed_file(archive, &encoded)?;
 
         assert_eq!(
-            list_command_archive(&host, archive, Vec::new(), None)?,
+            list_command_archive(&host, archive, Vec::new(), None, true)?,
             names(&["alpha.txt", "beta.txt"])
         );
         assert_eq!(

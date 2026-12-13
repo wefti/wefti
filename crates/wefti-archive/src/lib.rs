@@ -485,6 +485,10 @@ pub fn list_archive_details(
 
 /// List entries for `cmake -E tar`. `format_time` enables detailed output when supplied.
 ///
+/// If `external_filters` is `false`, an archive that needs an external
+/// decompression program is an error, as with
+/// [`ExtractRequest::without_external_filters`].
+///
 /// # Errors
 ///
 /// Returns an error for an invalid archive, unmatched patterns, size limits, or host errors.
@@ -493,16 +497,19 @@ pub fn list_command_archive(
     archive_path: &Path,
     patterns: Vec<BString>,
     format_time: Option<&dyn Fn(FileTime) -> String>,
+    external_filters: bool,
 ) -> Result<Vec<BString>, ArchiveError> {
+    let options = ExtractOptions {
+        patterns,
+        list_only: true,
+        ..Default::default()
+    };
+    let mut request = ExtractRequest::from(&options);
+    request.external_filters = external_filters;
     extract::run(
         host,
         archive_path,
-        (&ExtractOptions {
-            patterns,
-            list_only: true,
-            ..Default::default()
-        })
-            .into(),
+        request,
         format_time.map_or(extract::Listing::Names, extract::Listing::Details),
     )
 }

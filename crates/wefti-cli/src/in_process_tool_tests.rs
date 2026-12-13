@@ -236,6 +236,10 @@ fn other_requests_go_to_the_inner_host() {
     req.env
         .push(("WEFTI_EXEC_LOG".into(), abs("/work/log").into()));
     cases.push(req);
+    // The child of a strict configure checks each file operation.
+    let mut req = base.clone();
+    req.env.push(("WEFTI_HERMETIC".into(), "strict".into()));
+    cases.push(req);
     let mut req = base.clone();
     req.cwd = abs("/work/missing").into();
     cases.push(req);

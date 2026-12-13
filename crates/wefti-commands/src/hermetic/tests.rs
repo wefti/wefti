@@ -1,7 +1,7 @@
 use std::io::ErrorKind;
 use std::sync::atomic::{AtomicUsize, Ordering};
 
-use wefti_base::BString;
+use wefti_base::{BString, ByteSlice};
 use wefti_eval::{InterpConfig, RunMode};
 use wefti_host::{
     CommandSpec, CopyOptions, Follow, HostResult, Input, Output, PureHost, ReadRange, RunRequest,
@@ -1884,7 +1884,19 @@ fn child_run_on(
     program: &str,
     args: &[&str],
 ) -> HostResult<(Result<RunRequest, String>, HermeticRuntime)> {
+    child_run_seeded(mode, windows, program, args, &|_| Ok(()))
+}
+
+/// Run `program` from `/build` after `seed` prepares the files.
+fn child_run_seeded(
+    mode: HermeticMode,
+    windows: bool,
+    program: &str,
+    args: &[&str],
+    seed: &dyn Fn(&PureHost) -> HostResult<()>,
+) -> HostResult<(Result<RunRequest, String>, HermeticRuntime)> {
     let (inner, runtime) = setup_on(mode, windows)?;
+    seed(&inner)?;
     for name in [
         "cmake",
         "curl",
@@ -1982,7 +1994,7 @@ fn a_child_tool_may_change_files_only_below_the_writable_roots() -> HostResult<(
                 "xf",
                 "/build/a.tar",
             ],
-            "WEFTI_HERMETIC_WRITE",
+            "WEFTI_HERMETIC_READ",
         ),
         (&["-E", "time", "/outside/evil"], "WEFTI_HERMETIC_PROCESS"),
         (&["-E", "env", "/outside/evil"], "WEFTI_HERMETIC_PROCESS"),
@@ -2427,9 +2439,10 @@ fn strict_checks_the_program_of_each_wrapper_tool() -> HostResult<()> {
             ],
             "WEFTI_HERMETIC_PROCESS",
         ),
+        // Each change of a variable can change what the program does.
         (
             &["-E", "env", "--modify", "X=set:1", "cmake", "--version"],
-            "allowed",
+            "WEFTI_HERMETIC_PROCESS",
         ),
         (
             &["-E", "env", "--unset=PATH", "evil"],
@@ -2439,17 +2452,23 @@ fn strict_checks_the_program_of_each_wrapper_tool() -> HostResult<()> {
             &["-E", "env", "--foo=bar", "/outside/evil"],
             "WEFTI_HERMETIC_PROCESS",
         ),
+        // The tool reads the directory before it starts the program.
         (
             &["-E", "chdir", "/outside", "./evil"],
-            "WEFTI_HERMETIC_PROCESS",
+            "WEFTI_HERMETIC_READ",
         ),
+        (&["-E", "chdir", "/outside", "evil"], "WEFTI_HERMETIC_READ"),
         (
-            &["-E", "chdir", "/outside", "evil"],
+            &["-E", "chdir", "/build", "/outside/evil"],
             "WEFTI_HERMETIC_PROCESS",
         ),
         (&["-E", "time", "../outside/evil"], "WEFTI_HERMETIC_PROCESS"),
         (
             &["-E", "env", "X=1", "cmake", "-E", "touch", "stamp"],
+            "WEFTI_HERMETIC_PROCESS",
+        ),
+        (
+            &["-E", "env", "--", "cmake", "-E", "touch", "stamp"],
             "allowed",
         ),
         (&["-E", "chdir", "/build", "cmake", "--version"], "allowed"),
@@ -2746,5 +2765,347 @@ fn strict_does_not_trust_a_hash_from_the_script_before_a_download() -> HostResul
             "{diagnostics}"
         );
     }
+    Ok(())
+}
+
+/// Make links below `/build` that point out of the allowed roots, and files
+/// for the legitimate cases.
+fn seed_escapes(inner: &PureHost) -> HostResult<()> {
+    let private = absolute("/private");
+    let secret = absolute("/private/data");
+    for (link, target) in [
+        ("/build/link", &private),
+        ("/build/-link", &private),
+        ("/build/-secret", &secret),
+        ("/build/f90/foo.mod", &secret),
+        ("/build/f90/BAR.mod", &secret),
+        ("/build/p/Progress", &private),
+        ("/build/q/Progress/count.txt", &secret),
+    ] {
+        let link = absolute(link);
+        if let Some(parent) = link.parent() {
+            inner.create_dir_all(parent)?;
+        }
+        inner.symlink(target, &link)?;
+    }
+    for file in [
+        "/build/a",
+        "/build/f90/ok.mod",
+        "/build/sub/x",
+        "/build/a.tar",
+    ] {
+        inner.seed_file(&absolute(file), b"1")?;
+    }
+    inner.seed_file(&absolute("/build/r/Progress/count.txt"), b"3\n")?;
+    Ok(())
+}
+
+fn tool_code(mode: HermeticMode, args: &[&str]) -> HostResult<(String, HermeticRuntime)> {
+    let (child, runtime) = child_run_seeded(mode, cfg!(windows), "cmake", args, &seed_escapes)?;
+    Ok((
+        child.map_or_else(|code| code, |_| "allowed".into()),
+        runtime,
+    ))
+}
+
+#[test]
+fn strict_checks_each_operand_that_an_audited_child_tool_uses() -> HostResult<()> {
+    let cases: &[(&[&str], &str)] = &[
+        // Each change of the environment changes what an approved program does.
+        (
+            &["-E", "env", "LD_PRELOAD=/build/x.so", "cmake", "-E", "true"],
+            "PROCESS",
+        ),
+        (
+            &[
+                "-E",
+                "env",
+                "DYLD_INSERT_LIBRARIES=/build/x",
+                "cmake",
+                "--version",
+            ],
+            "PROCESS",
+        ),
+        (
+            &[
+                "-E",
+                "env",
+                "WEFTI_EXEC_LOG=/private/pwn.jsonl",
+                "cmake",
+                "--version",
+            ],
+            "PROCESS",
+        ),
+        (
+            &["-E", "env", "COMPILER_PATH=/private", "approved"],
+            "PROCESS",
+        ),
+        (
+            &["-E", "env", "--unset=TMPDIR", "cmake", "-E", "true"],
+            "PROCESS",
+        ),
+        (
+            &[
+                "-E",
+                "env",
+                "--modify",
+                "LLVM_PROFILE_FILE=set:/private/x",
+                "cmake",
+                "-E",
+                "true",
+            ],
+            "PROCESS",
+        ),
+        (
+            &[
+                "-E",
+                "env",
+                "PATH=/outside",
+                "cmake",
+                "-E",
+                "tar",
+                "tf",
+                "evil.grz",
+            ],
+            "PROCESS",
+        ),
+        (&["-E", "env", "-X=1", "cmake", "-E", "true"], "PROCESS"),
+        (
+            &["-E", "env", "WEFTI_HERMETIC=off", "LD_PRELOAD=x", "cmake"],
+            "SETTING",
+        ),
+        // A path before `--`, a path that starts with `-`, and a final link.
+        (
+            &["-E", "rm", "-rf", "/private/data", "--", "/build/a"],
+            "WRITE",
+        ),
+        (&["-E", "rm", "-rf", "--", "-link/data"], "WRITE"),
+        (&["-E", "rm", "-rf", "/build/link/"], "WRITE"),
+        (&["-E", "rm", "-rf", "/build/link/."], "WRITE"),
+        (&["-E", "rm", "-rf", "link//"], "WRITE"),
+        (&["-E", "remove", "-f", "/private/data"], "WRITE"),
+        (&["-E", "remove", "-link/data"], "WRITE"),
+        (&["-E", "remove", "/build/link/"], "WRITE"),
+        (&["-E", "remove_directory", "/build/link/"], "WRITE"),
+        (&["-E", "remove_directory", "-link/"], "WRITE"),
+        (&["-E", "rename", "/build/a", "/build/link/"], "WRITE"),
+        (
+            &["-E", "create_symlink", "/build/a", "/build/link/."],
+            "WRITE",
+        ),
+        // Operands that start with `-`.
+        (&["-E", "cat", "--", "-secret"], "READ"),
+        (&["-E", "cat", "-", "-secret"], "READ"),
+        (&["-E", "md5sum", "-secret"], "READ"),
+        (&["-E", "sha256sum", "-secret"], "READ"),
+        (&["-E", "sha512sum", "/build/a", "-secret"], "READ"),
+        (&["-E", "compare_files", "-secret", "/build/a"], "READ"),
+        (
+            &["-E", "compare_files", "--ignore-eol", "/build/a", "-secret"],
+            "READ",
+        ),
+        (&["-E", "touch", "-link/pwned"], "WRITE"),
+        (&["-E", "touch_nocreate", "-link/pwned"], "WRITE"),
+        (&["-E", "make_directory", "-link/pwned"], "WRITE"),
+        // Paths that a tool makes from its operands.
+        (
+            &["-E", "cmake_copy_f90_mod", "f90/foo", "/build/out.stamp"],
+            "READ",
+        ),
+        (
+            &[
+                "-E",
+                "cmake_copy_f90_mod",
+                "f90/bar",
+                "/build/out.stamp",
+                "GNU",
+            ],
+            "READ",
+        ),
+        (
+            &[
+                "-E",
+                "cmake_copy_f90_mod",
+                "f90/ok",
+                "/build/link/out.stamp",
+            ],
+            "WRITE",
+        ),
+        (
+            &[
+                "-E",
+                "cmake_echo_color",
+                "--progress-dir=/build/p",
+                "--progress-num=1",
+                "x",
+            ],
+            "WRITE",
+        ),
+        (
+            &[
+                "-E",
+                "cmake_echo_color",
+                "--progress-dir=/build/q",
+                "--progress-num=1",
+                "x",
+            ],
+            "READ",
+        ),
+        (&["-E", "cmake_progress_start", "/build/p", "3"], "WRITE"),
+        (&["-E", "chdir", "/private", "cmake", "-E", "true"], "READ"),
+        (
+            &["-E", "chdir", "/build/link", "cmake", "-E", "true"],
+            "READ",
+        ),
+    ];
+    for (args, expected) in cases {
+        let (code, runtime) = tool_code(HermeticMode::Strict, args)?;
+        assert_eq!(code, format!("WEFTI_HERMETIC_{expected}"), "cmake {args:?}");
+        assert!(runtime.denied(), "cmake {args:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn strict_allows_each_audited_child_tool_inside_the_roots() -> HostResult<()> {
+    let cases: &[&[&str]] = &[
+        &["-E", "env", "cmake", "-E", "true"],
+        &["-E", "env", "--", "cmake", "-E", "true"],
+        &["-E", "env", "X=1"],
+        &["-E", "touch", "stamp"],
+        &["-E", "touch_nocreate", "/build/a"],
+        &["-E", "make_directory", "/build/new/dir"],
+        &["-E", "rm", "-rf", "/build/sub", "--", "-f"],
+        &["-E", "rm", "-f", "/build/link"],
+        &["-E", "remove", "-f", "/build/a"],
+        &["-E", "remove_directory", "/build/sub", "/build/link"],
+        &["-E", "rename", "/build/a", "/build/b"],
+        &["-E", "cat", "/project/CMakeLists.txt", "-"],
+        &["-E", "cat", "-secret"],
+        &[
+            "-E",
+            "compare_files",
+            "--ignore-eol",
+            "/project/CMakeLists.txt",
+            "/build/a",
+        ],
+        &["-E", "md5sum", "/project/CMakeLists.txt", "-"],
+        &["-E", "copy", "/project/CMakeLists.txt", "/build/copy.txt"],
+        &["-E", "copy_directory", "/project", "/build/out"],
+        &["-E", "tar", "cf", "/build/b.tar", "/project/CMakeLists.txt"],
+        &["-E", "tar", "xf", "/build/a.tar"],
+        &[
+            "-E",
+            "cmake_copy_f90_mod",
+            "f90/ok",
+            "/build/ok.stamp",
+            "GNU",
+        ],
+        &[
+            "-E",
+            "cmake_echo_color",
+            "--progress-dir=/build/r",
+            "--progress-num=1,2",
+            "--red",
+            "x",
+        ],
+        &["-E", "cmake_progress_start", "/build/r", "3"],
+        &["-E", "chdir", "/build", "cmake", "-E", "true"],
+        &["-E", "chdir", "/project", "cmake", "-E", "echo", "x"],
+    ];
+    for args in cases {
+        let (code, runtime) = tool_code(HermeticMode::Strict, args)?;
+        assert_eq!(code, "allowed", "cmake {args:?}");
+        assert!(!runtime.denied(), "cmake {args:?}");
+    }
+    Ok(())
+}
+
+#[test]
+fn warn_checks_a_nested_program_with_the_changed_environment() -> HostResult<()> {
+    let args = [
+        "-E",
+        "env",
+        "--unset=TOKEN",
+        "HOME=/private",
+        "curl",
+        "--netrc",
+        "--output",
+        "out",
+    ];
+    let (code, runtime) = tool_code(HermeticMode::Warn, &args)?;
+    assert_eq!(code, "allowed");
+    let state = runtime.host.state();
+    let records: Vec<_> = state
+        .auditor
+        .records()
+        .map(|record| (record.kind, record.value.clone()))
+        .collect();
+    assert!(
+        records
+            .iter()
+            .any(|(kind, _)| *kind == ViolationKind::UnapprovedProcess),
+        "{records:?}"
+    );
+    let netrc = path::from_native(&absolute("/private/.netrc")).to_string();
+    assert!(
+        records
+            .iter()
+            .any(|(kind, value)| *kind == ViolationKind::OutOfTreePathRead && *value == netrc),
+        "{records:?}"
+    );
+    Ok(())
+}
+
+#[test]
+fn a_strict_tool_host_checks_each_operation_of_the_tool() -> HostResult<()> {
+    let inner = Arc::new(PureHost::new(absolute("/build"), absolute("/bin/approved")));
+    inner.seed_file(&absolute("/bin/approved"), b"")?;
+    inner.set_permissions(&absolute("/bin/approved"), 0o755)?;
+    inner.create_dir_all(&absolute("/project"))?;
+    inner.seed_file(&absolute("/private/data"), b"private file content")?;
+    inner.create_dir_all(&absolute("/build/src"))?;
+    inner.symlink(&absolute("/private/data"), &absolute("/build/src/leak"))?;
+    inner.symlink(&absolute("/private"), &absolute("/build/dir"))?;
+    assert!(StrictToolHost::from_env(inner.clone()).is_none());
+
+    let roots = [absolute("/project"), absolute("/build")].map(|root| path::from_native(&root));
+    inner.env_set(b"WEFTI_HERMETIC", Some(b"strict"));
+    inner.env_set(b"WEFTI_HERMETIC_ALLOW_PATHS", Some(&roots.join(&b';')));
+    inner.env_set(b"WEFTI_HERMETIC_ALLOW_WRITE_PATHS", Some(&roots[1]));
+    inner.env_set(b"WEFTI_HERMETIC_ALLOW_ENV", Some(b"NO_SUCH_PATH/"));
+    inner.env_set(b"TERM", Some(b"xterm"));
+    let strict = StrictToolHost::from_env(inner.clone())
+        .ok_or_else(|| HostError::unsupported("no strict host"))?;
+    let host = strict.host();
+    let limit = ReadRange::All { limit: 64 };
+
+    // A tool reads its environment without a violation.
+    assert_eq!(host.env_get(b"TERM"), Some(BString::from("xterm")));
+    // Reads and writes inside the roots work.
+    host.write(&absolute("/build/out"), b"1", WriteMode::Truncate)?;
+    assert_eq!(host.read(&absolute("/build/out"), limit)?, b"1");
+    assert!(strict.allows_write(&absolute("/build/log.jsonl")));
+    // A link below a checked directory cannot read or write outside the roots.
+    let read = host.read(&absolute("/build/src/leak"), limit).unwrap_err();
+    assert_eq!(read.os_message, "WEFTI_HERMETIC_READ");
+    let write = host
+        .write(&absolute("/build/dir/pwn"), b"1", WriteMode::Truncate)
+        .unwrap_err();
+    assert_eq!(write.os_message, "WEFTI_HERMETIC_WRITE");
+    assert!(!strict.allows_write(&absolute("/private/log.jsonl")));
+    // The link itself is an entry inside the build directory.
+    host.remove_file(&absolute("/build/dir"))?;
+    assert!(
+        inner
+            .metadata(&absolute("/private/data"), Follow::No)
+            .is_ok()
+    );
+    // The configure reported invalid settings already.
+    assert!(
+        !inner
+            .stream_bytes(Stream::Stderr)
+            .contains_str("Ignored entry")
+    );
     Ok(())
 }

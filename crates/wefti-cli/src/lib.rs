@@ -161,6 +161,14 @@ fn run_with_persona(
     else {
         return run_tool(argv, tool, persona, shim_handoff, host);
     };
+    // Under strict hermetic checks, the log is a write like each other write.
+    if let Some(strict) = wefti_commands::StrictToolHost::from_env(Arc::clone(&host))
+        && !exec_log::log_paths(host.as_ref(), &log)
+            .iter()
+            .all(|path| strict.allows_write(path))
+    {
+        return run_tool(argv, tool, persona, shim_handoff, host);
+    }
     let start = host.monotonic();
     let code = run_tool(argv, tool, persona, shim_handoff, Arc::clone(&host));
     exec_log::append_exec_log(
@@ -374,6 +382,13 @@ fn run_cmake(
         }
     }
     if let Some(sub_args) = rest.strip_prefix(&[BString::from("-E")]) {
+        // A strict configure checks the operands of each tool that it starts.
+        // The tool also checks each file and process operation.
+        let display_host = Arc::clone(&host);
+        let strict = wefti_commands::StrictToolHost::from_env(Arc::clone(&host));
+        let host = strict
+            .as_ref()
+            .map_or(host, wefti_commands::StrictToolHost::host);
         if let [command, args @ ..] = sub_args {
             match command.as_slice() {
                 b"cmake_depends" if args.len() >= 4 => return make_depends::run(args, host),
@@ -401,11 +416,17 @@ fn run_cmake(
             }
         }
         let cwd = host.initial_cwd();
-        let exe = host
+        // The usage text names this executable. Its lookup is not an input.
+        let exe = display_host
             .current_exe()
             .map(|p| {
-                let resolved =
-                    resolve_cmake_command(host.as_ref(), persona, p, argv.first(), shim_handoff);
+                let resolved = resolve_cmake_command(
+                    display_host.as_ref(),
+                    persona,
+                    p,
+                    argv.first(),
+                    shim_handoff,
+                );
                 wefti_host::path::from_native(&resolved)
             })
             .unwrap_or_else(|_| BString::from("cmake"));
@@ -414,6 +435,7 @@ fn run_cmake(
             cwd: &cwd,
             exe_display: &exe,
             capabilities: &build_capabilities_json,
+            strict_hermetic: strict.is_some(),
         };
         return wefti_tool_e::run(sub_args, &ctx);
     }

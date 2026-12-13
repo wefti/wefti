@@ -105,7 +105,7 @@ fn charges_duplicate_zip_records_before_selection() -> TestResult {
     }
     host.seed_file(archive, &bytes)?;
     assert!(
-        list_command_archive(&host, archive, names(&["missing"]), None)
+        list_command_archive(&host, archive, names(&["missing"]), None, true)
             .is_err_and(|error| error.message.starts_with("Archive exceeds the size limit"))
     );
     Ok(())
@@ -152,7 +152,7 @@ fn zip64_footer_with_a_gap_uses_its_central_directory() -> TestResult {
             .copy_from_slice(&count);
     }
     host.write(archive, &bytes, WriteMode::Truncate)?;
-    let result = list_command_archive(&host, archive, Vec::new(), None);
+    let result = list_command_archive(&host, archive, Vec::new(), None, true);
     assert!(result.is_err_and(|error| error.message == "Archive exceeds the entry or size limit"));
     Ok(())
 }
@@ -192,7 +192,7 @@ fn ignores_zip_end_records_inside_the_comment() -> TestResult {
         }
         host.write(archive, &commented, WriteMode::Truncate)?;
         assert_eq!(
-            list_command_archive(&host, archive, Vec::new(), None)?,
+            list_command_archive(&host, archive, Vec::new(), None, true)?,
             names(&["value"])
         );
     }
@@ -242,7 +242,7 @@ fn rejects_7zip_main_streams_outside_the_packed_region() -> TestResult {
             seven_zip_bytes(&packed, &encoded),
         ] {
             host.write(archive, &bytes, WriteMode::Truncate)?;
-            let result = list_command_archive(&host, archive, Vec::new(), None);
+            let result = list_command_archive(&host, archive, Vec::new(), None, true);
             if (start, size) == (0, 1) {
                 assert_eq!(result?, names(&["x"]));
             } else {

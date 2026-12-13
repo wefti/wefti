@@ -555,6 +555,7 @@ fn extract(
             &archive_path,
             opts.inputs,
             verbose.then_some(&time),
+            !cx.strict_hermetic,
         )
     } else {
         let options = ExtractOptions {
@@ -566,6 +567,9 @@ fn extract(
         let mut request = ExtractRequest::from(&options);
         if !verbose {
             request = request.without_names();
+        }
+        if cx.strict_hermetic {
+            request = request.without_external_filters();
         }
         extract_archive(cx.host, &archive_path, request)
     };

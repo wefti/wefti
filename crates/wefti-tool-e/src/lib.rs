@@ -42,6 +42,10 @@ pub struct ToolCtx<'a> {
     pub exe_display: &'a [u8],
     /// Function that supplies the capabilities document.
     pub capabilities: &'a dyn Fn() -> Value,
+    /// `true` if strict hermetic checks apply to the tool. Then the tool does
+    /// not start a program that the archive data selects, for example the
+    /// external `grzip` filter.
+    pub strict_hermetic: bool,
 }
 
 #[cfg(test)]
@@ -57,6 +61,7 @@ impl<'a> ToolCtx<'a> {
             cwd,
             exe_display: b"cmake",
             capabilities: &null_capabilities,
+            strict_hermetic: false,
         }
     }
 }

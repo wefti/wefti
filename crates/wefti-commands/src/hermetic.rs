@@ -131,6 +131,7 @@ impl HermeticRuntime {
         Some(Self {
             host: Arc::new(HermeticHost {
                 windows,
+                check_env: true,
                 child_settings: child::settings(host.as_ref(), mode, source, build),
                 inner: host,
                 mode,
@@ -244,6 +245,93 @@ impl HermeticRuntime {
             );
         }
     }
+}
+
+/// A strict hermetic host for one `cmake -E` tool that a strict configure
+/// starts.
+///
+/// The configure checks the operands of the tool before it starts the child.
+/// This host also checks each file and process operation of the tool, for
+/// example a symbolic link below a directory that `copy_directory` reads, or
+/// a program that an archive filter starts. The policy comes from the
+/// settings that the configure gives to each child:
+/// `WEFTI_HERMETIC_ALLOW_PATHS`, `WEFTI_HERMETIC_ALLOW_WRITE_PATHS`,
+/// `WEFTI_HERMETIC_ALLOW_ENV`, and `WEFTI_HERMETIC_ALLOW_PROGRAMS`. The
+/// configure adds its source and build directories to them. The host also
+/// approves the programs of this executable and of the host toolchain, as the
+/// configure does. It writes no input report.
+pub struct StrictToolHost {
+    host: Arc<HermeticHost>,
+}
+
+impl StrictToolHost {
+    /// Return a strict host over `host` if `WEFTI_HERMETIC` is `strict` in the
+    /// environment of `host`. Return `None` for each other value.
+    #[must_use]
+    pub fn from_env(host: Arc<dyn Host>) -> Option<Self> {
+        let strict = host
+            .env_get(child::MODE_SETTING.as_bytes())
+            .is_some_and(|mode| mode == "strict");
+        if !strict {
+            return None;
+        }
+        let sysname = host.system().sysname;
+        let windows = sysname == b"Windows";
+        // The configure reported each invalid entry of the settings already.
+        let quiet = QuietHost {
+            base: host.as_ref(),
+        };
+        let mut policy = HermeticPolicy::from_host(&quiet, []);
+        if let Ok(exe) = host.current_exe() {
+            policy.allow_program(host.as_ref(), &exe);
+            policy.allow_exact_path(host.as_ref(), &exe);
+            allow_sibling_entrypoints(&mut policy, host.as_ref(), &exe, windows);
+        }
+        allow_host_toolchain(&mut policy, host.as_ref(), sysname.as_slice());
+        let site = HermeticSite::new(Path::new("<cmake -E>"), 0);
+        Some(Self {
+            host: Arc::new(HermeticHost {
+                windows,
+                check_env: false,
+                child_settings: child::inherited_settings(host.as_ref()),
+                inner: host,
+                mode: HermeticMode::Strict,
+                context: HermeticContext::new(site),
+                sources: HermeticSources::default(),
+                state: Mutex::new(AuditState {
+                    auditor: HermeticAuditor::new(HermeticMode::Strict, policy),
+                    inputs: Observations::empty(),
+                    rich: None,
+                    reported_summary: false,
+                }),
+            }),
+        })
+    }
+
+    /// Return the host that checks each operation.
+    #[must_use]
+    pub fn host(&self) -> Arc<dyn Host> {
+        self.host.clone()
+    }
+
+    /// Return `true` if the policy allows a write to `path`. For a denied
+    /// write, the host writes the violation to stderr.
+    #[must_use]
+    pub fn allows_write(&self, path: &Path) -> bool {
+        self.host.guard_write_path(path).is_ok()
+    }
+}
+
+/// A host that discards its stdout and stderr output and forwards each other
+/// operation.
+struct QuietHost<'a> {
+    base: &'a dyn Host,
+}
+
+impl Host for QuietHost<'_> {
+    wefti_host::forward_host!(base, fs, env, process, services_except_output);
+
+    fn write_out(&self, _stream: Stream, _bytes: &[u8]) {}
 }
 
 fn allow_sibling_entrypoints(
@@ -550,6 +638,9 @@ struct Spawn<'a> {
 
 struct HermeticHost {
     inner: Arc<dyn Host>,
+    /// Check each environment read. A checked `cmake -E` tool reads only the
+    /// environment that the checked configure gave it, so its host does not.
+    check_env: bool,
     mode: HermeticMode,
     child_settings: Vec<(wefti_base::BString, wefti_base::BString)>,
     context: HermeticContext,

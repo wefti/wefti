@@ -2,7 +2,7 @@
 
 #![forbid(unsafe_code)]
 
-use std::path::Path;
+use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use wefti_base::BString;
@@ -44,6 +44,15 @@ pub(crate) struct ExecLogEntry<'a> {
 pub(crate) fn append_exec_log(host: &dyn Host, path: &[u8], entry: &ExecLogEntry<'_>) {
     let requested = host.initial_cwd().join(to_native(path));
     let _ = append_at_path(host, &requested, &json_line(entry));
+}
+
+/// Return the log file and the lock file that `append_exec_log` writes for
+/// the `WEFTI_EXEC_LOG` value `path`.
+pub(crate) fn log_paths(host: &dyn Host, path: &[u8]) -> [PathBuf; 2] {
+    let log = host.initial_cwd().join(to_native(path));
+    let mut lock = log.clone().into_os_string();
+    lock.push(".lock");
+    [log, lock.into()]
 }
 
 #[cfg(not(any(unix, windows)))]

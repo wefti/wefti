@@ -82,6 +82,8 @@ macro_rules! forward_extra {
 ///   Stderr is one of these or [`Output::SharedWithStdout`].
 /// - The environment does not set `WEFTI_EXEC_LOG`, because the child would add
 ///   a record to that log.
+/// - The environment does not set `WEFTI_HERMETIC=strict`, because the child
+///   checks each file operation of the command.
 /// - The working directory is an existing absolute directory.
 /// - The program has the file stem `cmake` or `wefti`, and it is this executable
 ///   (by path, or by its canonical path now).
@@ -136,10 +138,10 @@ impl InProcessToolEHost {
                 req.stderr,
                 Output::Capture | Output::Inherit | Output::Null | Output::SharedWithStdout
             )
-            || req
-                .env
-                .iter()
-                .any(|(key, value)| key == "WEFTI_EXEC_LOG" && !value.is_empty())
+            || req.env.iter().any(|(key, value)| {
+                (key == "WEFTI_EXEC_LOG" && !value.is_empty())
+                    || (key == "WEFTI_HERMETIC" && value == "strict")
+            })
             || !req.cwd.is_absolute()
             || !self.is_self(&command.program)
             || !self
@@ -160,6 +162,7 @@ impl InProcessToolEHost {
             cwd: &req.cwd,
             exe_display: &display,
             capabilities: &|| Value::Null,
+            strict_hermetic: false,
         };
         let code = child_exit_code(wefti_tool_e::run(args, &ctx));
         let writes = capture
