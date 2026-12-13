@@ -738,6 +738,8 @@ fn global_key(
         provenance_entries,
         chains,
         resolved_model,
+        // A generation with errors fails and does not record its layout.
+        generate_errors: _,
     } = result;
     sink.debug(configs);
     sink.debug(cross_graphs);

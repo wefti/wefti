@@ -578,15 +578,18 @@ fn generate_full(
         }
         error => Failure::Message(error.to_string()),
     })?;
-    let filegen_failed = filegen.is_none();
+    // A file(GENERATE) error or a resolver error, for example a link item
+    // `Foo::Bar` that names no target, fails the generate step after the
+    // generators write their files.
+    let generate_failed = filegen.is_none() || !result.generate_errors.is_empty();
     let filegen_outputs = filegen.unwrap_or_default();
-    let deferred = deferred || filegen_failed;
+    let deferred = deferred || generate_failed;
     let generated = match kind {
         // After an error in the generate step, the CMake 4.5.1 Ninja generators
         // do not write the rules or the per-configuration build files. (Ninja
         // Multi-Config writes only its common `build.ninja`.) The other
         // generators write their files.
-        GeneratorKind::Ninja | GeneratorKind::NinjaMultiConfig if filegen_failed => Ok(None),
+        GeneratorKind::Ninja | GeneratorKind::NinjaMultiConfig if generate_failed => Ok(None),
         GeneratorKind::Ninja => {
             let cache_host = observer.map_or(host, skip::Observer::inner);
             generate_ninja_single(

@@ -777,6 +777,8 @@ pub(crate) struct SourcePaths<'a> {
     /// Rendered generation warnings, so that a repeated evaluation warns once.
     warnings: RefCell<IndexSet<BString>>,
     file_set_warnings: RefCell<IndexSet<(DirId, BString, BString, usize)>>,
+    /// Generate step errors after which the generation goes on, in report order.
+    generate_errors: RefCell<IndexSet<BString>>,
     buffered_events: Option<&'a DiagBuffer>,
 }
 
@@ -824,6 +826,7 @@ impl<'a> SourcePaths<'a> {
             missing: RefCell::default(),
             warnings: RefCell::default(),
             file_set_warnings: RefCell::default(),
+            generate_errors: RefCell::default(),
             buffered_events: None,
         }
     }
@@ -844,6 +847,7 @@ impl<'a> SourcePaths<'a> {
             missing: RefCell::default(),
             warnings: RefCell::default(),
             file_set_warnings: RefCell::default(),
+            generate_errors: RefCell::default(),
             buffered_events: Some(events),
         }
     }
@@ -1794,6 +1798,27 @@ impl<'a> SourcePaths<'a> {
             location,
             body,
         );
+    }
+
+    /// Write a generate step error once and let the generation go on.
+    ///
+    /// The error stays the same when evaluation repeats for each configuration.
+    pub(crate) fn emit_generate_error(
+        &self,
+        model: &ProjectModel,
+        location: Location,
+        body: BString,
+    ) {
+        if self.generate_errors.borrow_mut().insert(body.clone()) {
+            self.emit(model, MessageKind::Error, location, body);
+        }
+    }
+
+    /// The generate step errors that [`Self::emit_generate_error`] wrote.
+    pub(crate) fn take_generate_errors(&self) -> Vec<BString> {
+        std::mem::take(&mut *self.generate_errors.borrow_mut())
+            .into_iter()
+            .collect()
     }
 
     /// Write a warning once, even when evaluation repeats for each configuration.

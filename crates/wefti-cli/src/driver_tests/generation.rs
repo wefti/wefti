@@ -337,3 +337,67 @@ fn a_later_language_of_one_call_takes_a_shared_extension() {
         assert!(stdout.contains("-- m.m=OBJC\n"), "{languages}: {stdout}");
     }
 }
+
+#[test]
+fn a_missing_link_target_fails_after_the_generators_write_their_files() {
+    // CMake 4.5.1 reports the missing target in the generate step and goes on.
+    // The Ninja generator then writes no `build.ninja`. The Makefile generator
+    // writes its files.
+    for (generator, written, not_written) in [
+        ("Ninja", &["cmake_install.cmake"][..], &["build.ninja"][..]),
+        (
+            "Unix Makefiles",
+            &["cmake_install.cmake", "Makefile"][..],
+            &[][..],
+        ),
+    ] {
+        let host = project_host();
+        seed_fake_cxx(
+            &host,
+            r#"set(CMAKE_CXX_INFORMATION_LOADED 1)
+set(CMAKE_CXX_COMPILE_OBJECT "<CMAKE_CXX_COMPILER> <FLAGS> -c <SOURCE> -o <OBJECT>")
+set(CMAKE_CXX_CREATE_STATIC_LIBRARY "<CMAKE_AR> qc <TARGET> <OBJECTS>")"#,
+        );
+        for (name, contents) in [
+            ("/work/a.cxx", "int f() { return 0; }"),
+            (
+                "/work/CMakeLists.txt",
+                "cmake_minimum_required(VERSION 4.5)\nproject(Missing CXX)\n\
+                 add_library(a STATIC a.cxx)\n\
+                 target_link_libraries(a PRIVATE Foo::Bar)\n",
+            ),
+        ] {
+            host.seed_file(Path::new(name), contents.as_bytes())
+                .unwrap();
+        }
+        let code = invoke(&host, &["cmake", "-S", ".", "-B", "out", "-G", generator]);
+        let stderr = host.stream_bytes(Stream::Stderr).to_string();
+        let stdout = host.stream_bytes(Stream::Stdout).to_string();
+        assert_eq!(code, 1, "{generator}: {stderr}");
+        assert_eq!(
+            stderr.matches("but the target was not found.").count(),
+            1,
+            "{generator}: {stderr}"
+        );
+        assert!(
+            stderr.ends_with(
+                "CMake Generate step failed.  Build files cannot be regenerated correctly.\n"
+            ),
+            "{generator}: {stderr}"
+        );
+        assert!(
+            stdout.contains("-- Generating done ("),
+            "{generator}: {stdout}"
+        );
+        let exists = |path: &str| {
+            host.metadata(&Path::new("/work/out").join(path), wefti_host::Follow::Yes)
+                .is_ok()
+        };
+        for path in written {
+            assert!(exists(path), "{generator}: {path}");
+        }
+        for path in not_written {
+            assert!(!exists(path), "{generator}: {path}");
+        }
+    }
+}

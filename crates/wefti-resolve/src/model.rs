@@ -64,6 +64,27 @@ pub struct GenerationResult {
     /// Post-overlay project model used during resolution (e.g., after autogen or rule
     /// instantiation), when any overlay modified the input model.
     pub resolved_model: Option<Box<wefti_model::ProjectModel>>,
+    /// Errors that the resolver reported and after which the generation goes on.
+    ///
+    /// CMake 4.5.1 reports these errors in the generate step, writes the build
+    /// files, and then fails with "CMake Generate step failed". An example is a
+    /// `Foo::Bar` link item that names no target.
+    pub generate_errors: Vec<BString>,
+}
+
+impl GenerationResult {
+    /// Give the first of [`Self::generate_errors`] as an error.
+    ///
+    /// # Errors
+    ///
+    /// [`ResolveError::Reported`] when the resolver reported a generate step error.
+    pub fn into_strict(mut self) -> Result<Self, ResolveError> {
+        if self.generate_errors.is_empty() {
+            Ok(self)
+        } else {
+            Err(ResolveError::Reported(self.generate_errors.swap_remove(0)))
+        }
+    }
 }
 
 pub(crate) struct CrossConfiguration<'a> {

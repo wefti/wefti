@@ -60,6 +60,7 @@ pub fn resolve(
         None,
         &CompileDbSelection::All,
     )
+    .and_then(GenerationResult::into_strict)
 }
 
 /// Resolve with a capability source. Return the first missing source as an error.
@@ -82,6 +83,7 @@ pub fn resolve_with_facts(
         None,
         &CompileDbSelection::All,
     )
+    .and_then(GenerationResult::into_strict)
 }
 
 /// Resolve and lower the project in configuration order, with `options`.
@@ -89,6 +91,7 @@ pub fn resolve_with_facts(
 /// Report missing sources with their call stacks before returning an error.
 ///
 /// With [`ResolveOptions::ide`] set, the IDE generators get [`ResolvedTarget::ide`].
+/// A generate step error is an error here ([`GenerationResult::into_strict`]).
 pub fn resolve_with_options(
     model: &ProjectModel,
     host: &dyn Host,
@@ -96,12 +99,15 @@ pub fn resolve_with_options(
     options: &ResolveOptions,
 ) -> Result<GenerationResult, ResolveError> {
     resolve_with_compile_db(model, host, configs, options, &CompileDbSelection::All)
+        .and_then(GenerationResult::into_strict)
 }
 
 /// [`resolve_with_options`] that creates `compile_db_command` strings only for
 /// the targets that `compile_db` includes.
 ///
-/// A narrow selection uses less memory. All other results are the same.
+/// A narrow selection uses less memory. The result keeps a generate step error
+/// in [`GenerationResult::generate_errors`], so that the caller can write the
+/// build files before it fails.
 pub fn resolve_with_compile_db(
     model: &ProjectModel,
     host: &dyn Host,
@@ -113,7 +119,8 @@ pub fn resolve_with_compile_db(
 }
 
 /// Resolve the model and report the start and end of each lowering pass.
-/// The times use the host's monotonic clock.
+/// The times use the host's monotonic clock. As [`resolve_with_compile_db`],
+/// the result keeps a generate step error in [`GenerationResult::generate_errors`].
 pub fn resolve_with_lower_timing(
     model: &ProjectModel,
     host: &dyn Host,
@@ -534,6 +541,7 @@ fn resolve_project_with_timing(
         }
     }
     crate::file_sets::clean_lint_fixes(model, host, &graphs);
+    let generate_errors = paths.take_generate_errors();
     let resolved_model = prepared
         .map(|prepared| Box::new(prepared.model))
         .or_else(|| autogen.and_then(|autogen| autogen.model).map(Box::new))
@@ -554,6 +562,7 @@ fn resolve_project_with_timing(
         provenance_entries: provenance.entries,
         chains: options.provenance.then(|| Box::new(provenance.chains)),
         resolved_model,
+        generate_errors,
     })
 }
 
@@ -1786,12 +1795,10 @@ fn validate_link_items(
         }
     }
     pending.sort_by_key(|(order, ..)| *order);
-    let mut failure = None;
     for (_, location, body) in pending {
-        paths.emit(model, MessageKind::Error, location, body.clone());
-        failure.get_or_insert(ResolveError::Reported(body));
+        paths.emit_generate_error(model, location, body);
     }
-    failure.map_or(Ok(()), Err)
+    Ok(())
 }
 
 struct TargetLinkWork {
