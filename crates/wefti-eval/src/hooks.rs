@@ -396,13 +396,25 @@ impl Interp {
 
     /// Undefine a normal variable and notify its watches (`RemoveDefinition`).
     pub(crate) fn undefine(&mut self, name: &[u8]) {
+        if self.undefine_unwatched(name) {
+            self.fire_watches(name, WatchAccess::Removed, None);
+        }
+    }
+
+    /// Undefine a normal variable without variable watches or the CMP0218
+    /// deprecation check. CMake removes the normal variable this way when a
+    /// cache entry replaces it, for `set(CACHE)` and `option()`.
+    ///
+    /// Return `false` after a fatal error if the removal would pass the live
+    /// variable budget.
+    pub(crate) fn undefine_unwatched(&mut self, name: &[u8]) -> bool {
         self.record_variable_access(name);
         self.record_var_write(name, crate::VarOp::Unset, None);
         if self.vars.unset(name, self.live_limit()).is_err() {
             self.report_variable_budget();
-            return;
+            return false;
         }
-        self.fire_watches(name, WatchAccess::Removed, None);
+        true
     }
 
     /// Read a variable and notify its watches (`cmMakefile::GetDefinition`).

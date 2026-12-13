@@ -551,6 +551,14 @@ impl Cx<'_> {
         self.interp.undefine(name);
     }
 
+    /// Unset a normal variable in the current scope because a cache entry of
+    /// the same name replaces it. Unlike [`Self::unset_var`], this does not
+    /// notify variable watches.
+    pub fn unset_shadowed_var(&mut self, name: &[u8]) {
+        self.interp.note_replay_var_write(name);
+        self.interp.undefine_unwatched(name);
+    }
+
     /// Set (`Some`) or unset (`None`) a variable in the immediate parent scope (raise-then-set).
     ///
     /// At the outermost scope this issues the `CMD_AUTHOR` warning

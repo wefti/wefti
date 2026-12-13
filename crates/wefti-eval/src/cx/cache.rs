@@ -31,7 +31,7 @@ impl Cx<'_> {
                     false,
                 );
             }
-            self.unset_var(name);
+            self.unset_shadowed_var(name);
         }
     }
 

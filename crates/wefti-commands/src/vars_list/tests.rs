@@ -1024,3 +1024,28 @@ fn variable_history_adds_a_small_factor_to_list_appends() {
         "{history:?} with history, {plain:?} without"
     );
 }
+
+#[test]
+fn cache_entries_remove_normal_variables_without_watches_or_cmp0218() {
+    // CMake 4.5.1 removes the normal variable that a new cache entry replaces
+    // without a variable watch callback or a CMP0218 deprecation warning.
+    let mut script = Script::new(Vec::new());
+    script.success(
+        r#"
+function(on_watch var access value)
+  message("watch ${var} ${access}")
+endfunction()
+set(x 1)
+variable_watch(x on_watch)
+set(x 2 CACHE STRING "")
+set(y 1)
+variable_watch(y on_watch)
+option(y "" ON)
+set(CMAKE_WARN_DEPRECATED OFF CACHE BOOL "")
+set(CMAKE_ERROR_DEPRECATED OFF CACHE BOOL "" FORCE)
+"#,
+    );
+    let stderr = script.stderr();
+    assert!(!stderr.contains("watch "), "{stderr}");
+    assert!(!stderr.contains("CMP0218"), "{stderr}");
+}

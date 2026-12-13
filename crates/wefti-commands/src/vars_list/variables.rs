@@ -280,7 +280,7 @@ pub(super) fn option(cx: &mut Cx<'_>, args: &[ExpandedArg]) -> CmdResult {
                 ]),
             );
         }
-        cx.unset_var(name);
+        cx.unset_shadowed_var(name);
     }
     Ok(Flow::Normal)
 }
