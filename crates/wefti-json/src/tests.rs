@@ -244,6 +244,21 @@ fn styled_array_layout_matches_cmake_4_5_1_at_margin() {
 }
 
 #[test]
+fn expanded_layout_matches_cmake_4_5_1_file_api_replies() {
+    let input = br#"{"a":[0],"b":[[1,"x"]],"c":[],"d":{},"e":[{}, []]}"#;
+    assert_eq!(
+        write_styled_expanded(&read(input), "\t").as_slice(),
+        b"{\n\t\"a\" : \n\t[\n\t\t0\n\t],\n\t\"b\" : \n\t[\n\t\t[\n\t\t\t1,\n\t\t\t\"x\"\n\t\t]\n\t],\
+          \n\t\"c\" : [],\n\t\"d\" : {},\n\t\"e\" : \n\t[\n\t\t{},\n\t\t[]\n\t]\n}"
+    );
+    // The `string(JSON)` layout keeps short arrays on one line.
+    assert_eq!(
+        write_styled(&read(br#"{"a":[0]}"#), "\t").as_slice(),
+        b"{\n\t\"a\" : [ 0 ]\n}"
+    );
+}
+
+#[test]
 fn compact_matches_cmake_4_5_1_capabilities_version_object() {
     let input = br#"{"suffix":"","string":"4.5.1","patch":1,"minor":5,"major":4,"isDirty":false}"#;
     let expected =

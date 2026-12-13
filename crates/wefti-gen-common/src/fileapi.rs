@@ -220,7 +220,7 @@ impl ReplyWriter<'_> {
 }
 
 fn json_bytes(value: &Value) -> BString {
-    let mut bytes = wefti_json::write_styled(value, "\t");
+    let mut bytes = wefti_json::write_styled_expanded(value, "\t");
     bytes.push(b'\n');
     bytes
 }

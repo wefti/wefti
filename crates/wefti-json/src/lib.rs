@@ -24,7 +24,7 @@ pub use codec::{
 pub use read::{ParseBudget, parse, parse_bounded};
 pub use write::{
     write_compact, write_compact_bounded, write_pretty_utf8, write_string, write_styled,
-    write_styled_bounded,
+    write_styled_bounded, write_styled_expanded,
 };
 
 /// A JSON value following `jsoncpp`'s type distinctions (including signed vs unsigned

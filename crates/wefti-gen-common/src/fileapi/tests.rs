@@ -2586,3 +2586,16 @@ fn source_option_fragments_escape_dollar_and_raw_compile_flags_keep_it() -> Test
     }
     Ok(())
 }
+
+#[test]
+fn reply_files_write_each_non_empty_array_across_lines() -> TestResult {
+    // CMake 4.5.1 writes `[ 0 ]` across lines in a reply, and the reply hash covers these bytes.
+    let value = parse(br#"{"sourceIndexes":[0],"files":[]}"#)?;
+    let bytes = json_bytes(&value);
+    assert_eq!(
+        bytes.as_slice(),
+        b"{\n\t\"files\" : [],\n\t\"sourceIndexes\" : \n\t[\n\t\t0\n\t]\n}\n"
+    );
+    assert_eq!(hash_prefix(&bytes), "533472bcb839f7289df9");
+    Ok(())
+}

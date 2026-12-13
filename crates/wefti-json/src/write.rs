@@ -6,11 +6,20 @@ use crate::{Value, WriteError};
 
 const ARRAY_MARGIN: usize = 74;
 
+/// The layout of a non-empty array in indented output.
+#[derive(Clone, Copy, PartialEq, Eq)]
+enum Arrays {
+    /// Put a short array of atomic values on one line, as in `[ 1, 2 ]`.
+    InlineShort,
+    /// Put each item of each non-empty array on its own line.
+    Expanded,
+}
+
 /// Serialize a JSON value on one line with sorted object keys.
 /// The result ends at the last JSON token.
 #[must_use]
 pub fn write_compact(v: &Value) -> BString {
-    write(v, b"", usize::MAX).unwrap_or_default()
+    write(v, b"", Arrays::InlineShort, usize::MAX).unwrap_or_default()
 }
 
 /// Serialize a JSON value like [`write_compact`], but stop at `max_bytes` bytes of output.
@@ -19,7 +28,7 @@ pub fn write_compact(v: &Value) -> BString {
 ///
 /// Returns [`WriteError::TooLarge`] as soon as the output exceeds `max_bytes`.
 pub fn write_compact_bounded(v: &Value, max_bytes: usize) -> Result<BString, WriteError> {
-    write(v, b"", max_bytes)
+    write(v, b"", Arrays::InlineShort, max_bytes)
 }
 
 /// Serialize a JSON value in CMake's `string(JSON)` format with sorted object keys.
@@ -28,7 +37,17 @@ pub fn write_compact_bounded(v: &Value, max_bytes: usize) -> Result<BString, Wri
 /// The result ends at the last JSON token.
 #[must_use]
 pub fn write_styled(v: &Value, indent: &str) -> BString {
-    write(v, indent.as_bytes(), usize::MAX).unwrap_or_default()
+    write(v, indent.as_bytes(), Arrays::InlineShort, usize::MAX).unwrap_or_default()
+}
+
+/// Serialize a JSON value in the CMake File API reply format with sorted object keys.
+///
+/// The format is the [`write_styled`] format, but each non-empty array is written across
+/// lines, also a short array such as `[ 0 ]`. Empty containers stay `[]` and `{}`.
+/// The result ends at the last JSON token.
+#[must_use]
+pub fn write_styled_expanded(v: &Value, indent: &str) -> BString {
+    write(v, indent.as_bytes(), Arrays::Expanded, usize::MAX).unwrap_or_default()
 }
 
 /// Serialize a JSON value like [`write_styled`], but stop at `max_bytes` bytes of output.
@@ -41,7 +60,7 @@ pub fn write_styled_bounded(
     indent: &str,
     max_bytes: usize,
 ) -> Result<BString, WriteError> {
-    write(v, indent.as_bytes(), max_bytes)
+    write(v, indent.as_bytes(), Arrays::InlineShort, max_bytes)
 }
 
 /// Serialize a JSON value with two-space indentation, `": "` separators, bytewise-sorted
@@ -188,10 +207,16 @@ impl<'v> Walk<'v> {
     }
 }
 
-fn write(value: &Value, indent: &[u8], max_bytes: usize) -> Result<BString, WriteError> {
+fn write(
+    value: &Value,
+    indent: &[u8],
+    arrays: Arrays,
+    max_bytes: usize,
+) -> Result<BString, WriteError> {
     let mut writer = Writer {
         out: Vec::new(),
         indent,
+        arrays,
     };
     let mut walk = Walk::new(value);
     while let Some(step) = walk.next() {
@@ -238,13 +263,17 @@ fn write(value: &Value, indent: &[u8], max_bytes: usize) -> Result<BString, Writ
 struct Writer<'a> {
     out: Vec<u8>,
     indent: &'a [u8],
+    arrays: Arrays,
 }
 
 impl Writer<'_> {
     fn value<'v>(&mut self, value: &'v Value, depth: usize, after_key: bool, walk: &mut Walk<'v>) {
         let opener = match value {
             Value::Array(items) if !items.is_empty() => {
-                if !self.indent.is_empty() && self.inline_array(items) {
+                if !self.indent.is_empty()
+                    && self.arrays == Arrays::InlineShort
+                    && self.inline_array(items)
+                {
                     return;
                 }
                 b'['
