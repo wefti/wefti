@@ -15,7 +15,7 @@ use wefti_diag::{Backtrace, Frame, FrameKind, PolicyStatus, RenderOptions, forma
 use wefti_gen_common::{
     GenError,
     export::{
-        EvaluatedGeneratedFile, FileGenerateContext, FileGenerateInput, FileGenerateNewline,
+        EvaluatedGeneratedFiles, FileGenerateContext, FileGenerateInput, FileGenerateNewline,
         FileGeneratePermissions, FileGenerateRequest, commit_generated_files,
         evaluate_generated_files,
     },
@@ -41,6 +41,10 @@ use call_site::CallSitePolicies;
 /// with `false` after it writes them. Return the request index and output path
 /// of each output.
 ///
+/// Like CMake 4.5.1, an invalid expression does not stop the other requests.
+/// The function writes each valid output, and writes an empty file for an
+/// output with invalid content. Then it returns the errors.
+///
 /// # Errors
 ///
 /// Return an error with the CMake message text when an expression is invalid,
@@ -65,7 +69,7 @@ pub fn write(
     if let Some(on_commit) = on_commit {
         on_commit(true);
     }
-    let committed = commit_generated_files(&evaluated, host);
+    let committed = commit_generated_files(&evaluated.files, host);
     if let Some(on_commit) = on_commit {
         on_commit(false);
     }
@@ -92,8 +96,9 @@ pub fn write(
                 .set("__CMAKE_GENERATED_BY_CMAKE".into(), "1".into());
         }
     }
+    let mut errors = evaluated.errors;
     if let Some((dir, path)) = result.file_generate_cycles.first() {
-        return Err(generation_error(
+        errors.push(generation_error(
             model,
             *dir,
             &format!(
@@ -101,7 +106,11 @@ pub fn write(
             ),
         ));
     }
+    if let Some(error) = combine_errors(errors) {
+        return Err(error);
+    }
     Ok(evaluated
+        .files
         .into_iter()
         .map(|file| (file.request_index, file.path))
         .collect())
@@ -137,11 +146,11 @@ pub fn write_subset(
         Some(&unsafe_flag),
     )
     .ok()?;
-    if unsafe_flag.get() {
+    if unsafe_flag.get() || !evaluated.errors.is_empty() {
         return None;
     }
-    let mut actual: Vec<(usize, PathBuf)> = Vec::with_capacity(evaluated.len());
-    for file in &evaluated {
+    let mut actual: Vec<(usize, PathBuf)> = Vec::with_capacity(evaluated.files.len());
+    for file in &evaluated.files {
         let &orig_index = changed.get(file.request_index)?;
         actual.push((orig_index, file.path.clone()));
     }
@@ -149,7 +158,26 @@ pub fn write_subset(
     if actual != expected_outputs {
         return None;
     }
-    commit_generated_files(&evaluated, host).ok()
+    commit_generated_files(&evaluated.files, host).ok()
+}
+
+/// Join the messages of `errors` into one error, in their order.
+///
+/// Each message starts with a newline. Keep only the newline of the first
+/// message, so that one message follows the other as CMake prints them.
+/// Return the first error that has no CMake message text unchanged.
+fn combine_errors(errors: Vec<GenError>) -> Option<GenError> {
+    let mut message = BString::default();
+    for error in errors {
+        match error {
+            GenError::Invalid(text) if message.is_empty() => message = text,
+            GenError::Invalid(text) => {
+                message.extend_from_slice(text.strip_prefix(b"\n").unwrap_or(&text));
+            }
+            error => return Some(error),
+        }
+    }
+    (!message.is_empty()).then_some(GenError::Invalid(message))
 }
 
 /// Report expression errors when another part of generation has already failed.
@@ -165,10 +193,10 @@ fn evaluate_requests(
     diagnostics_only: bool,
     subset: Option<&[usize]>,
     unsafe_for_partial: Option<&Cell<bool>>,
-) -> Result<Vec<EvaluatedGeneratedFile>, GenError> {
+) -> Result<EvaluatedGeneratedFiles, GenError> {
     let props = &model.global.props;
     let Some(count) = props.get(b"_WEFTI_FILE_GENERATE_COUNT") else {
-        return Ok(Vec::new());
+        return Ok(EvaluatedGeneratedFiles::default());
     };
     let count = index(count).ok_or_else(invalid_record)?;
     let dirs: Vec<_> = model
@@ -270,6 +298,8 @@ fn evaluate_requests(
     let root = &model.dir(DirId::ROOT).source_dir;
     let timestamp = |format: Option<&[u8]>, utc| format_timestamp(host, format, utc);
     let mut condition_result: Option<BString> = None;
+    // Evaluate only the output name, with no condition and no warnings.
+    let names_only = Cell::new(false);
     let mut request_dir = None;
     let diagnostic_options = RenderOptions {
         relative_base: Some(root.clone()),
@@ -307,9 +337,10 @@ fn evaluate_requests(
             policies: &policies,
             host,
             options: &diagnostic_options,
-            suppress_warnings: model
-                .definition(*dir, b"CMAKE_SUPPRESS_DEVELOPER_WARNINGS")
-                .is_some_and(|value| truth::is_on(value)),
+            suppress_warnings: names_only.get()
+                || model
+                    .definition(*dir, b"CMAKE_SUPPRESS_DEVELOPER_WARNINGS")
+                    .is_some_and(|value| truth::is_on(value)),
             unsafe_for_partial,
         };
         let ctx = EvalContext {
@@ -343,6 +374,9 @@ fn evaluate_requests(
         }
         if std::ptr::eq(value, request.output) {
             condition_result = None;
+            if names_only.get() {
+                return evaluate_value(value, &mut genex_host);
+            }
             if let Some(condition) = request.condition {
                 let condition_value = evaluate_value(condition, &mut genex_host)?;
                 match condition_value.as_slice() {
@@ -397,10 +431,46 @@ fn evaluate_requests(
                 }
             }
         }
-        return Ok(Vec::new());
+        return Ok(EvaluatedGeneratedFiles::default());
     }
-    evaluate_generated_files(&requests, &contexts, evaluate, host)
-        .map_err(|error| collision_error(model, request_dir, error))
+    // CMake 4.5.1 evaluates each output name once before the outputs, so it
+    // reports an invalid output name two times.
+    let mut name_errors = Vec::new();
+    names_only.set(true);
+    for request in &requests {
+        for &context in &contexts {
+            if let Err(error) = evaluate(request.output, request, context) {
+                name_errors.push(error);
+            }
+        }
+    }
+    names_only.set(false);
+    let mut evaluated = evaluate_generated_files(&requests, &contexts, evaluate, host)
+        .map_err(|error| collision_error(model, request_dir, error))?;
+    // A recorded collision names the output of the request that wrote it.
+    let output_dir = |path: &[u8]| {
+        let file = evaluated
+            .files
+            .iter()
+            .find(|file| wefti_host::path::from_native(&file.path).as_slice() == path)?;
+        let request = requests.get(file.request_index)?;
+        request_dirs
+            .get(&std::ptr::from_ref(request))
+            .map(|(dir, ..)| *dir)
+    };
+    let errors = std::mem::take(&mut evaluated.errors)
+        .into_iter()
+        .map(|error| match &error {
+            GenError::Write { path, .. } => {
+                let dir = output_dir(path);
+                collision_error(model, dir, error)
+            }
+            _ => error,
+        })
+        .collect::<Vec<_>>();
+    name_errors.extend(errors);
+    evaluated.errors = name_errors;
+    Ok(evaluated)
 }
 
 fn expression_error(error: GenexError, backtrace: &Backtrace, root: &[u8]) -> GenError {

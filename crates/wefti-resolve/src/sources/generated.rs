@@ -39,7 +39,12 @@ impl SourcePaths<'_> {
             } else {
                 &dir.source_dir
             };
-            let ast = parse(output)?;
+            // An invalid output name gives no output. Like CMake 4.5.1, the
+            // generate step reports the error and continues, so do not stop here.
+            // `wefti_api::file_generate::write` reports the error.
+            let Ok(ast) = parse(output) else {
+                continue;
+            };
 
             let mut options = (4..).map_while(|arg| get(&format!("ARG{arg}")));
             let mut target = None;
@@ -79,7 +84,9 @@ impl SourcePaths<'_> {
                     .map_or_else(Default::default, |reads| {
                         std::mem::take(&mut *reads.borrow_mut())
                     });
-                let output = result?.0;
+                let Ok((output, _)) = result else {
+                    continue;
+                };
                 if !output.is_empty() {
                     let path = absolute_path(base, &output);
                     if let Some(index) = self.index_mut() {

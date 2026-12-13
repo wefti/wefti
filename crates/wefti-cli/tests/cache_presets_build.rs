@@ -924,3 +924,75 @@ file(GENERATE OUTPUT bad.txt CONTENT "$<LIST:GET,a;b,5>")
         );
     }
 }
+
+/// CMake 4.5.1 continues after a `file(GENERATE)` expression error. It writes
+/// each valid output and an empty file for an output with invalid content. An
+/// invalid output name or condition removes the output. The error of an
+/// invalid output name appears two times.
+#[test]
+fn file_generate_expression_errors_do_not_stop_the_other_outputs() {
+    let host = new_host();
+    seed(
+        &host,
+        "/work/CMakeLists.txt",
+        r#"cmake_minimum_required(VERSION 4.0)
+project(p NONE)
+file(GENERATE OUTPUT a.txt CONTENT "a $<CONFIG>\n")
+file(GENERATE OUTPUT b.txt CONTENT "b $<BAD_GENEX:x>\n")
+file(GENERATE OUTPUT c.txt CONTENT "c $<1:yes>\n")
+file(GENERATE OUTPUT d.txt CONTENT "d $<TARGET_FILE:nope>\n")
+file(GENERATE OUTPUT e-$<IF:x>.txt CONTENT "e\n")
+file(GENERATE OUTPUT f.txt CONTENT "f\n" CONDITION "$<BOOL:2>x")
+file(GENERATE OUTPUT g.txt CONTENT "g\n")
+"#,
+    );
+    let result = cmake(&host, &["-S", ".", "-B", "out", "-G", "Ninja"]);
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    let if_error = "CMake Error at CMakeLists.txt:7 (file):
+  Error evaluating generator expression:
+
+    $<IF:x>
+
+  $<IF> expression requires 3 comma separated parameters, but got 1 instead.
+
+
+";
+    let expected = format!(
+        "{if_error}CMake Error at CMakeLists.txt:4 (file):
+  Error evaluating generator expression:
+
+    $<BAD_GENEX:x>
+
+  Expression did not evaluate to a known generator expression
+
+
+CMake Error at CMakeLists.txt:6 (file):
+  Error evaluating generator expression:
+
+    $<TARGET_FILE:nope>
+
+  No target \"nope\"
+
+
+{if_error}CMake Error in CMakeLists.txt:
+  Evaluation file condition \"$<BOOL:2>x\" did not evaluate to valid content.
+  Got \"1x\".
+
+
+CMake Generate step failed.  Build files cannot be regenerated correctly.
+"
+    );
+    assert_eq!(result.stderr, expected);
+    for (name, content) in [
+        ("a.txt", "a \n"),
+        ("b.txt", ""),
+        ("c.txt", "c yes\n"),
+        ("d.txt", ""),
+        ("g.txt", "g\n"),
+    ] {
+        assert_eq!(read(&host, &format!("/work/out/{name}")), content, "{name}");
+    }
+    for name in ["f.txt", "e-.txt"] {
+        assert!(!exists(&host, &format!("/work/out/{name}")), "{name}");
+    }
+}

@@ -89,11 +89,32 @@ pub struct EvaluatedGeneratedFile {
     pub mode: u32,
 }
 
+/// The outputs and the evaluation errors of a batch of `file(GENERATE)` requests.
+#[derive(Debug, Default)]
+pub struct EvaluatedGeneratedFiles {
+    /// The outputs to write, sorted by output path.
+    pub files: Vec<EvaluatedGeneratedFile>,
+    /// The errors of the evaluation, in the order that they occurred.
+    pub errors: Vec<GenError>,
+}
+
 /// Evaluate a batch of `file(GENERATE)` requests without writing outputs to disk.
 ///
 /// Pass all requests together so the evaluator can check for duplicate outputs. A
 /// single request can reuse a file across contexts if the generated content is
 /// identical. Return evaluated files sorted by output path.
+///
+/// Like CMake 4.5.1, an evaluation error does not stop the batch. The function
+/// records the error and continues with the next output. An error in the output
+/// name or the condition removes that output. An error in the content gives an
+/// empty output.
+///
+/// # Errors
+///
+/// Return an error if an input file cannot be read, or if two requests write
+/// to one output path. Two contexts of one request that write different
+/// content to one output path give a recorded error, and the output keeps the
+/// content of the first context.
 pub fn evaluate_generated_files(
     requests: &[FileGenerateRequest<'_>],
     contexts: &[FileGenerateContext<'_>],
@@ -103,46 +124,66 @@ pub fn evaluate_generated_files(
         FileGenerateContext<'_>,
     ) -> Result<BString, GenError>,
     host: &dyn Host,
-) -> Result<Vec<EvaluatedGeneratedFile>, GenError> {
+) -> Result<EvaluatedGeneratedFiles, GenError> {
     let mut outputs = BTreeMap::new();
+    let mut errors = Vec::new();
     for (request_index, request) in requests.iter().enumerate() {
         let (input, mode) = generate_input(request, host)?;
         for &context in contexts {
-            let name = evaluate(request.output, request, context)?;
+            let name = match evaluate(request.output, request, context) {
+                Ok(name) => name,
+                Err(error) => {
+                    errors.push(error);
+                    continue;
+                }
+            };
             if let Some(condition) = request.condition {
-                let result = evaluate(condition, request, context)?;
-                match result.as_slice() {
-                    b"0" => continue,
-                    b"1" => {}
-                    _ => {
-                        return Err(output_error(
+                match evaluate(condition, request, context) {
+                    Ok(result) if result == "0" => continue,
+                    Ok(result) if result == "1" => {}
+                    Ok(result) => {
+                        errors.push(output_error(
                             &name,
                             format!(
                                 "file(GENERATE) condition must be 0 or 1, but evaluated to \"{result}\""
                             ),
                         ));
+                        continue;
+                    }
+                    Err(error) => {
+                        errors.push(error);
+                        continue;
                     }
                 }
             }
             if name.is_empty() {
-                return Err(output_error(&name, "file(GENERATE) output path is empty"));
+                errors.push(output_error(&name, "file(GENERATE) output path is empty"));
+                continue;
             }
 
             let path = generate_path(request.output_base, &name);
-            let content = evaluate(&input, request, context)?;
+            let content = evaluate(&input, request, context).unwrap_or_else(|error| {
+                errors.push(error);
+                BString::default()
+            });
             match outputs.entry(path) {
                 Entry::Vacant(entry) => {
                     entry.insert((request_index, content, mode, request.newline));
                 }
                 Entry::Occupied(entry) => {
                     let (previous_request, previous_content, _, _) = entry.get();
-                    if *previous_request != request_index || *previous_content != content {
-                        let message = if *previous_request == request_index {
-                            "file(GENERATE) produced different content for the same output path"
-                        } else {
-                            "more than one file(GENERATE) request uses the same output path"
-                        };
-                        return Err(output_error(&from_native(entry.key()), message));
+                    if *previous_request != request_index {
+                        return Err(output_error(
+                            &from_native(entry.key()),
+                            "more than one file(GENERATE) request uses the same output path",
+                        ));
+                    }
+                    // Keep the content of the first context.
+                    if *previous_content != content {
+                        errors.push(output_error(
+                            &from_native(entry.key()),
+                            "file(GENERATE) produced different content for the same output path",
+                        ));
                     }
                 }
             }
@@ -164,7 +205,7 @@ pub fn evaluate_generated_files(
             mode,
         });
     }
-    Ok(files)
+    Ok(EvaluatedGeneratedFiles { files, errors })
 }
 
 /// Write evaluated `file(GENERATE)` outputs to disk, preserving timestamps for
@@ -208,8 +249,11 @@ pub fn write_generated_files(
     ) -> Result<BString, GenError>,
     host: &dyn Host,
 ) -> Result<Vec<PathBuf>, GenError> {
-    let files = evaluate_generated_files(requests, contexts, evaluate, host)?;
-    commit_generated_files(&files, host)
+    let evaluated = evaluate_generated_files(requests, contexts, evaluate, host)?;
+    if let Some(error) = evaluated.errors.into_iter().next() {
+        return Err(error);
+    }
+    commit_generated_files(&evaluated.files, host)
 }
 
 fn generate_path(base: &Path, name: &[u8]) -> PathBuf {
@@ -374,6 +418,70 @@ mod tests {
         assert!(
             host.metadata(&request.output_base.join("same.txt"), Follow::Yes)
                 .is_err()
+        );
+    }
+
+    #[test]
+    fn evaluation_errors_do_not_stop_the_other_outputs() {
+        let host = PureHost::default();
+        let request = |output: &'static [u8], content: &'static [u8]| FileGenerateRequest {
+            output,
+            input: FileGenerateInput::Content(content),
+            condition: None,
+            ..generate_request()
+        };
+        let mut conditional = request(b"skipped.txt", b"skipped");
+        conditional.condition = Some(b"bad-condition");
+        let requests = [
+            request(b"bad-name.txt", b"name"),
+            request(b"bad-content.txt", b"bad"),
+            conditional,
+            request(b"config.txt", b"$<CONFIG>"),
+            request(b"good.txt", b"good"),
+        ];
+        let contexts = [
+            FileGenerateContext {
+                configuration: b"Debug",
+                language: None,
+            },
+            FileGenerateContext {
+                configuration: b"Release",
+                language: None,
+            },
+        ];
+        let evaluate =
+            |value: &[u8], request: &FileGenerateRequest<'_>, context: FileGenerateContext<'_>| {
+                if matches!(value, b"bad-name.txt" | b"bad" | b"bad-condition") {
+                    return Err(GenError::Invalid(BString::from(value)));
+                }
+                evaluate_test_expression(value, request, context)
+            };
+        let evaluated = evaluate_generated_files(&requests, &contexts, evaluate, &host).unwrap();
+        let files: Vec<_> = evaluated
+            .files
+            .iter()
+            .map(|file| {
+                (
+                    file.path.clone(),
+                    String::from_utf8_lossy(&file.content).into_owned(),
+                )
+            })
+            .collect();
+        let build = Path::new("/work/build");
+        assert_eq!(
+            files,
+            [
+                (build.join("bad-content.txt"), String::new()),
+                (build.join("config.txt"), "Debug".to_owned()),
+                (build.join("good.txt"), "good".to_owned()),
+            ]
+        );
+        let errors: Vec<_> = evaluated.errors.iter().map(ToString::to_string).collect();
+        assert_eq!(errors.len(), 7, "{errors:?}");
+        assert!(
+            errors
+                .last()
+                .is_some_and(|error| error.contains("different content"))
         );
     }
 }
