@@ -13,7 +13,9 @@ Use a large_projects_local.py or ecosystem workflow result.json directory for
 Use a bench_giants.py JSON report for --giants-benchmark.
 Use a bench_alternatives.py JSON report for the optional --peer-benchmarks. The
 dashboard then shows how Wefti compares with other build tools. Without the
-option, the snapshot keeps any peerBenchmarks that its base already holds.
+option, the snapshot keeps the peerBenchmarks of its base only for the same
+release. A new commit, binary digest, or (without both) version removes them,
+unless you set --allow-stale-base.
 Use downloaded 64-shard workflow artifacts with shard.json and results.jsonl
 for --vcpkg-dir.
 For --fuzz-dir, supply JSON files with iterations and failures per run.
@@ -79,6 +81,8 @@ class HoldoutGate:
     min_pass_rate: float = HOLDOUT_MIN_PASS_RATE
 
 
+# Benchmark sections that belong to one release. A new release identity removes them.
+RELEASE_SCOPED_BENCHMARKS = ("giantsBenchmark", "realGiants", "differentialFuzz", "peerBenchmarks")
 HOLDOUT_GATES = {
     "unseenHoldout": HoldoutGate(None, 240, 60),
     "unseenHoldoutV2": HoldoutGate("holdout-v2", 360, 300),
@@ -336,9 +340,31 @@ def reset_tracks_to_pending(snapshot):
             row.pop(key, None)
         if "scenariosPassed" in row:
             row["scenariosPassed"] = None
-    bench_section.pop("giantsBenchmark", None)
-    bench_section.pop("realGiants", None)
-    bench_section.pop("differentialFuzz", None)
+    for key in RELEASE_SCOPED_BENCHMARKS:
+        bench_section.pop(key, None)
+
+
+def same_version(first, second):
+    return first.strip().removeprefix("v") == second.strip().removeprefix("v")
+
+
+def drop_foreign_release_sections(snapshot):
+    """Remove a carried section that records a commit or digest other than the snapshot's.
+
+    A section such as peerBenchmarks records the release that it measured. A
+    base snapshot can still hold the section of an earlier release, so the
+    published file would show old numbers beside the new release identity.
+    """
+    commit, digest = snapshot.get("commit") or snapshot.get("releaseSha"), snapshot.get("binarySha256")
+    section = snapshot["tracks"]["benchmarksAndGates"]
+    for key in RELEASE_SCOPED_BENCHMARKS:
+        held = section.get(key)
+        if not isinstance(held, dict):
+            continue
+        held_commit, held_digest = held.get("releaseCommit"), held.get("binarySha256")
+        if (held_commit and commit and not sha_matches(held_commit, commit)) or \
+                (held_digest and digest and held_digest.lower() != digest.lower()):
+            section.pop(key)
 
 
 def resolve_release_identity(snapshot, args):
@@ -375,8 +401,15 @@ def resolve_release_identity(snapshot, args):
     strict_unverified_digest = (
         args.strict_same_sha and requested_digest is not None and base_digest is None
     )
+    # Without a commit or a digest, a new version is the only sign of a new release.
+    base_version = snapshot.get("weftiVersion")
+    version_differs = (
+        requested_sha is None and requested_digest is None and args.version is not None
+        and isinstance(base_version, str) and not same_version(base_version, args.version)
+    )
 
-    if (sha_differs or digest_differs or strict_unverified_digest) and not args.allow_stale_base:
+    if (sha_differs or digest_differs or strict_unverified_digest or version_differs) \
+            and not args.allow_stale_base:
         reset_tracks_to_pending(snapshot)
         effective_digest = requested_digest
     elif sha_differs:
@@ -392,6 +425,8 @@ def resolve_release_identity(snapshot, args):
         snapshot["releaseSha"] = release_sha
     if requested_digest is not None:
         snapshot["binarySha256"] = requested_digest
+    if not args.allow_stale_base:
+        drop_foreign_release_sections(snapshot)
 
     return effective_sha, effective_digest, args.strict_same_sha
 

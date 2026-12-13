@@ -1100,6 +1100,58 @@ class DashboardTests(unittest.TestCase):
         result = self.build("--base", self.report("peer-base.json", base))
         self.assertEqual(result["tracks"]["benchmarksAndGates"]["peerBenchmarks"], held)
 
+    def peer_base(self, commit, digest, version="v0.4.0", peer_commit=None, peer_digest=None):
+        held = self.peer_snapshot(peer_report(peer_commit or commit, peer_digest or digest))
+        base = json.loads(json.dumps(self.base))
+        base.update(commit=commit, releaseSha=commit, binarySha256=digest, weftiVersion=version)
+        base["tracks"]["benchmarksAndGates"]["peerBenchmarks"] = held
+        return self.report("peer-release-base.json", base), held
+
+    def test_a_new_release_identity_drops_the_peers_of_the_base(self):
+        commit = "0123456789abcdef0123456789abcdef01234567"
+        path, held = self.peer_base(commit, PEER_DIGEST)
+        same = self.build("--base", path, "--release-sha", commit, "--binary-sha256", PEER_DIGEST,
+                          "--version", "v0.4.0")
+        self.assertEqual(same["tracks"]["benchmarksAndGates"]["peerBenchmarks"], held)
+        for name, args in (
+            ("commit", ["--release-sha", "f" * 40]),
+            ("digest", ["--release-sha", commit, "--binary-sha256", "b" * 64, "--strict-same-sha"]),
+            ("version", ["--version", "v0.4.2"]),
+        ):
+            with self.subTest(name=name):
+                result = self.build("--base", path, *args)
+                self.assertNotIn("peerBenchmarks", result["tracks"]["benchmarksAndGates"])
+        kept = self.build("--base", path, "--release-sha", "f" * 40, "--allow-stale-base")
+        self.assertEqual(kept["tracks"]["benchmarksAndGates"]["peerBenchmarks"], held)
+
+    def test_a_version_tag_without_a_new_binary_keeps_the_peers(self):
+        commit = "0123456789abcdef0123456789abcdef01234567"
+        path, held = self.peer_base(commit, PEER_DIGEST, version="0.4.2")
+        for version in ("v0.4.2", "0.4.2"):
+            with self.subTest(version=version):
+                result = self.build("--base", path, "--version", version)
+                self.assertEqual(result["tracks"]["benchmarksAndGates"]["peerBenchmarks"], held)
+        retagged = self.build("--base", path, "--release-sha", commit, "--version", "v0.4.3")
+        self.assertEqual(retagged["tracks"]["benchmarksAndGates"]["peerBenchmarks"], held)
+
+    def test_peers_of_another_release_do_not_stay_in_a_base_of_this_release(self):
+        commit = "0123456789abcdef0123456789abcdef01234567"
+        for name, peer in (("commit", {"peer_commit": "e" * 40}), ("digest", {"peer_digest": "c" * 64})):
+            with self.subTest(name=name):
+                path, held = self.peer_base(commit, PEER_DIGEST, **peer)
+                result = self.build("--base", path)
+                self.assertNotIn("peerBenchmarks", result["tracks"]["benchmarksAndGates"])
+                kept = self.build("--base", path, "--allow-stale-base")
+                self.assertEqual(kept["tracks"]["benchmarksAndGates"]["peerBenchmarks"], held)
+
+    def test_reset_removes_every_release_scoped_benchmark(self):
+        section = self.live_base["tracks"]["benchmarksAndGates"]
+        for key in builder.RELEASE_SCOPED_BENCHMARKS:
+            section.setdefault(key, {"releaseCommit": "f" * 40})
+        builder.reset_tracks_to_pending(self.live_base)
+        for key in builder.RELEASE_SCOPED_BENCHMARKS:
+            self.assertNotIn(key, section)
+
     def test_peer_benchmark_schema_rejects_malformed_rows(self):
         held = self.peer_snapshot()
         valid = json.loads(json.dumps(self.base))
