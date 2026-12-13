@@ -801,7 +801,15 @@ fn resolve_project(
             _ => None,
         },
     };
+    let adapter = prepared.denial_adapter();
+    let denied_before = adapter.as_ref().map(|adapter| adapter.total_denied());
     let resolved = resolve_with_options(&result.model, host, &configs, &options);
+    if let (Some(adapter), Some(before)) = (&adapter, denied_before) {
+        let probes = install_strip_probe_denials(&result.model, adapter, before);
+        if probes > 0 {
+            prepared.record_denial_attribution(probes, Vec::new());
+        }
+    }
     let mut generation = match resolved {
         Ok(generation) if !cancelled(prepared) => generation,
         Ok(_) => {
@@ -833,6 +841,44 @@ fn resolve_project(
         .collect();
     result.generation = Some(generation);
     Ok(())
+}
+
+/// Count the requests denied after the first `before` requests that are the
+/// install strip probe of the resolver, `<CMAKE_STRIP> -u -r`.
+///
+/// On macOS the resolver runs this probe for each installed executable to
+/// select the strip flags of the install script. No report of this API reads
+/// these flags, so a denied probe does not make the result provisional.
+fn install_strip_probe_denials(
+    model: &ProjectModel,
+    adapter: &NoProcessHost<dyn Host>,
+    before: usize,
+) -> usize {
+    let added = adapter.total_denied().saturating_sub(before);
+    if added == 0 {
+        return 0;
+    }
+    let strip_programs: Vec<&BString> = model
+        .dirs()
+        .filter_map(|(id, _)| model.definition(id, b"CMAKE_STRIP"))
+        .collect();
+    let commands = adapter.denied_commands();
+    let recent = commands.len().saturating_sub(added);
+    commands
+        .get(recent..)
+        .unwrap_or_default()
+        .iter()
+        .filter(|command| {
+            command.omitted_stages == 0
+                && command.omitted_args == 0
+                && command.omitted_bytes == 0
+                && matches!(
+                    command.pipeline.as_slice(),
+                    [stage] if stage.args == [BString::from("-u"), BString::from("-r")]
+                        && strip_programs.contains(&&stage.program)
+                )
+        })
+        .count()
 }
 
 fn record_error(result: &mut ConfigureResult, message: String) {

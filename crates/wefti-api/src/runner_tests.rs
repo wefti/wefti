@@ -472,3 +472,45 @@ fn module_denials_require_confirmed_cached_probes() -> Result<(), Box<dyn std::e
     }
     Ok(())
 }
+
+#[test]
+fn denied_install_strip_probes_do_not_count_as_provisional() {
+    use wefti_host::{CommandSpec, Input, Output, RunRequest};
+
+    let base: Arc<dyn Host> = Arc::new(PureHost::default());
+    let adapter = NoProcessHost::from_shared(base);
+    let mut model = ProjectModel::default();
+    model
+        .dir_mut(DirId::ROOT)
+        .vars
+        .insert("CMAKE_STRIP".into(), "/usr/bin/strip".into());
+    let run = |program: &str, args: &[&str]| {
+        let request = RunRequest {
+            pipeline: vec![CommandSpec {
+                program: program.into(),
+                args: args.iter().map(|arg| BString::from(*arg)).collect(),
+            }],
+            cwd: PathBuf::from("/"),
+            env: Vec::new(),
+            stdin: Input::Null,
+            stdout: Output::Capture,
+            stderr: Output::Capture,
+            timeout: None,
+            tee: false,
+            default_error_mode: false,
+        };
+        assert!(adapter.run_bounded(&request, 64).is_err());
+    };
+    // A probe before the resolution does not count.
+    run("/usr/bin/strip", &["-u", "-r"]);
+    let before = adapter.total_denied();
+    run("/usr/bin/strip", &["-u", "-r"]);
+    run("/usr/bin/strip", &["-x"]);
+    run("/usr/bin/other", &["-u", "-r"]);
+    run("/usr/bin/strip", &["-u", "-r"]);
+    assert_eq!(install_strip_probe_denials(&model, &adapter, before), 2);
+    assert_eq!(
+        install_strip_probe_denials(&model, &adapter, adapter.total_denied()),
+        0
+    );
+}
