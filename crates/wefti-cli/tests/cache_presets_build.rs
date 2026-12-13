@@ -870,3 +870,57 @@ file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/path.txt" CONTENT "$<TARGET_FI
         result.stderr
     );
 }
+
+/// A `file(GENERATE)` expression error does not stop the generate step in
+/// CMake 4.5.1. It prints "Generating done" and then fails. The Makefile
+/// generator writes its build files. The Ninja generators do not write the
+/// per-configuration build files.
+#[test]
+fn file_generate_expression_error_finishes_the_generate_step() {
+    for (generator, build_file, written) in [
+        ("Unix Makefiles", "Makefile", true),
+        ("Ninja Multi-Config", "build-Debug.ninja", false),
+        ("Ninja", "build.ninja", false),
+    ] {
+        let host = new_host();
+        seed(
+            &host,
+            "/work/CMakeLists.txt",
+            r#"cmake_minimum_required(VERSION 4.5)
+project(filegen NONE)
+file(GENERATE OUTPUT bad.txt CONTENT "$<LIST:GET,a;b,5>")
+"#,
+        );
+        let result = cmake(&host, &["-S", ".", "-B", "out", "-G", generator]);
+        assert_eq!(result.code, 1, "{generator}: {}", result.stderr);
+        assert!(
+            result.stderr.contains("index: 5 out of range (-2, 1)"),
+            "{}",
+            result.stderr
+        );
+        assert!(
+            result.stderr.ends_with(
+                "CMake Generate step failed.  Build files cannot be regenerated correctly.\n"
+            ),
+            "{}",
+            result.stderr
+        );
+        assert!(
+            result.stdout.contains("-- Generating done"),
+            "{}",
+            result.stdout
+        );
+        assert!(
+            !result
+                .stdout
+                .contains("-- Build files have been written to"),
+            "{}",
+            result.stdout
+        );
+        assert_eq!(
+            exists(&host, &format!("/work/out/{build_file}")),
+            written,
+            "{generator}"
+        );
+    }
+}

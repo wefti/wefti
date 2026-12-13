@@ -557,7 +557,7 @@ fn generate_full(
         return Err(err.to_string().into());
     }
     let write_compat_compdb = matches!(compdb_mode, CompileDbMode::CompatOrSingleConfig);
-    let filegen_outputs = write_common(
+    let filegen = write_common(
         interp,
         host,
         observer,
@@ -576,7 +576,15 @@ fn generate_full(
         }
         error => Failure::Message(error.to_string()),
     })?;
+    let filegen_failed = filegen.is_none();
+    let filegen_outputs = filegen.unwrap_or_default();
+    let deferred = deferred || filegen_failed;
     let generated = match kind {
+        // After an error in the generate step, the CMake 4.5.1 Ninja generators
+        // do not write the rules or the per-configuration build files. (Ninja
+        // Multi-Config writes only its common `build.ninja`.) The other
+        // generators write their files.
+        GeneratorKind::Ninja | GeneratorKind::NinjaMultiConfig if filegen_failed => Ok(None),
         GeneratorKind::Ninja => {
             let cache_host = observer.map_or(host, skip::Observer::inner);
             generate_ninja_single(
@@ -1043,6 +1051,9 @@ fn write_instrumentation_content(
     Ok(())
 }
 
+/// Write the files that all generators share, and then the `file(GENERATE)`
+/// outputs. Return `None` if a `file(GENERATE)` request failed. The error is
+/// then already reported.
 fn write_common(
     interp: &mut Interp,
     host: &dyn Host,
@@ -1051,7 +1062,7 @@ fn write_common(
     result: &GenerationResult,
     generator: GeneratorKind,
     (write_compat_compdb, phases): (bool, PhaseTimer<'_>),
-) -> Result<Vec<(usize, std::path::PathBuf)>, GenError> {
+) -> Result<Option<FilegenOutputs>, GenError> {
     let binary_dir = path::from_native_cmake(bin);
     let prefix = interp.cx().var(b"CMAKE_INSTALL_PREFIX");
     let prefix = prefix
@@ -1175,7 +1186,19 @@ fn write_common(
             observer.set_filegen_commit(active);
         }
     };
-    file_generate::write(interp.cx().project(), result, host, Some(&on_commit))
+    match file_generate::write(interp.cx().project(), result, host, Some(&on_commit)) {
+        Ok(outputs) => Ok(Some(outputs)),
+        // CMake 4.5.1 reports a `file(GENERATE)` error and continues the generate
+        // step. The step then fails.
+        Err(GenError::Invalid(message)) if message.starts_with(b"\nCMake Error") => {
+            host.write_out(
+                Stream::Stderr,
+                message.strip_prefix(b"\n").unwrap_or(&message),
+            );
+            Ok(None)
+        }
+        Err(error) => Err(error),
+    }
 }
 
 fn write_exports(
