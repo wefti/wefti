@@ -37,9 +37,9 @@
   },
   "playground": {
     "version": "0.4.2",
-    "wasmSizeBytes": 5983908,
-    "wasmGzipSizeBytes": 2543198,
-    "sha256": "4283c5b2d1a75abe6935efc9da169b18ee62749e9230166c77ff5819f2ef3743"
+    "wasmSizeBytes": 5989859,
+    "wasmGzipSizeBytes": 2545475,
+    "sha256": "3be1afb36eb296714d4310a0f818501c2eeb776265cb4ad917c1dd0af11fbfa7"
   },
   "install": {
     "platforms": [
