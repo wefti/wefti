@@ -354,6 +354,11 @@ fn split_export_file(file: &[u8]) -> (&[u8], &[u8]) {
         .unwrap_or((b"", file))
 }
 
+fn is_cmake_absolute(path: &[u8]) -> bool {
+    matches!(path.first(), Some(b'/' | b'\\'))
+        || matches!(path, [drive, b':', ..] if drive.is_ascii_alphabetic())
+}
+
 /// Append the block that CMake 4.5.1 writes before it installs a main export
 /// file: if the installed `<stem>.cmake` differs from the new file, remove the
 /// installed `<stem>-*.cmake` files, because they can name stale targets.
@@ -365,7 +370,7 @@ fn remove_stale_export_files(
     stem: &[u8],
 ) {
     let mut installed = BString::from("$ENV{DESTDIR}");
-    if !wefti_host::path::to_native(&action.destination).is_absolute() {
+    if !is_cmake_absolute(&action.destination) {
         installed.extend_from_slice(b"${CMAKE_INSTALL_PREFIX}/");
     }
     installed.extend_from_slice(&action.destination);
@@ -416,7 +421,7 @@ fn remove_stale_export_files(
 
 fn install_command(out: &mut BString, action: &InstallAction, file_type: &[u8]) {
     out.extend_from_slice(b"file(INSTALL DESTINATION \"");
-    if !wefti_host::path::to_native(&action.destination).is_absolute() {
+    if !is_cmake_absolute(&action.destination) {
         out.extend_from_slice(b"${CMAKE_INSTALL_PREFIX}/");
     }
     out.extend_from_slice(&action.destination);

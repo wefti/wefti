@@ -67,6 +67,8 @@ fn directory_name_prefers_the_build_path_then_the_source_path() {
         "q*?<>|\".x.y.z"
     );
     assert_eq!(directory_file_name(b"/elsewhere/out", b"s/t"), "s.t");
+    assert_eq!(directory_file_name(b"C:/elsewhere/out", b"s/t"), "s.t");
     assert_eq!(directory_file_name(b"/elsewhere/out", b"/other"), "");
+    assert_eq!(directory_file_name(b"C:/elsewhere/out", b"D:/other"), "");
     assert_eq!(directory_file_name(b".", b"."), ".");
 }

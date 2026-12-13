@@ -12,7 +12,6 @@ mod targets;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use wefti_base::BString;
-use wefti_host::path::to_native;
 use wefti_model::{CustomCommandKind, DirId, RuntimeDependencyInstall, TargetId};
 use wefti_resolve::usage::ObjectPaths;
 use wefti_resolve::{BuildGraph, ResolvedTarget, TargetFileInstaller, TargetInstaller};
@@ -277,7 +276,7 @@ fn file_prefix(kind: &str, name: &[u8], config: &[u8]) -> String {
 fn directory_file_name(build: &[u8], source: &[u8]) -> BString {
     [build, source]
         .into_iter()
-        .find(|path| !to_native(path).is_absolute())
+        .find(|path| !is_cmake_absolute(path))
         .unwrap_or_default()
         .iter()
         .map(|&byte| {
@@ -289,6 +288,11 @@ fn directory_file_name(build: &[u8], source: &[u8]) -> BString {
         })
         .collect::<Vec<_>>()
         .into()
+}
+
+fn is_cmake_absolute(path: &[u8]) -> bool {
+    matches!(path.first(), Some(b'/' | b'\\'))
+        || matches!(path, [drive, b':', ..] if drive.is_ascii_alphabetic())
 }
 
 fn relative_or_root(path: &[u8], root: &[u8]) -> BString {
