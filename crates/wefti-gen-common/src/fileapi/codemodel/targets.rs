@@ -681,7 +681,7 @@ impl FileApi<'_, '_> {
                 .iter()
                 .map(|(_, prefix, value)| {
                     let bytes = super::super::json_bytes(value);
-                    let file = format!("{prefix}-{}.json", super::super::hash_prefix(&bytes));
+                    let file = super::super::reply_file_name(prefix, &bytes);
                     (file, bytes)
                 })
                 .collect()
@@ -696,10 +696,7 @@ impl FileApi<'_, '_> {
                                 .iter()
                                 .map(|(_, prefix, value)| {
                                     let bytes = super::super::json_bytes(value);
-                                    let file = format!(
-                                        "{prefix}-{}.json",
-                                        super::super::hash_prefix(&bytes)
-                                    );
+                                    let file = super::super::reply_file_name(prefix, &bytes);
                                     (file, bytes)
                                 })
                                 .collect::<Vec<_>>()

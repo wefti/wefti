@@ -152,7 +152,7 @@ impl ReplyWriter<'_> {
     }
 
     fn hashed_bytes(&mut self, prefix: &str, bytes: &[u8]) -> Result<Value, GenError> {
-        let name = format!("{prefix}-{}.json", hash_prefix(bytes));
+        let name = reply_file_name(prefix, bytes);
         self.write_hashed(&name, bytes)
     }
 
@@ -225,12 +225,44 @@ fn json_bytes(value: &Value) -> BString {
     bytes
 }
 
+/// The number of hexadecimal digits of a hash in a reply file name.
+const REPLY_HASH_DIGITS: usize = 20;
+
+/// The longest reply file name, in bytes.
+const MAX_REPLY_NAME: usize = 140;
+
 fn hash_prefix(bytes: &[u8]) -> String {
-    HashAlgo::Sha256
+    HashAlgo::Sha3_256
         .hex_digest(bytes)
         .chars()
-        .take(20)
+        .take(REPLY_HASH_DIGITS)
         .collect()
+}
+
+/// Return the reply file name `<prefix>-<hash>.json` for the content `bytes`,
+/// as CMake 4.5.1 names it.
+///
+/// The hash is the start of the SHA3-256 digest of the content. A name longer
+/// than [`MAX_REPLY_NAME`] bytes keeps its first 114 bytes. The removed tail
+/// becomes `-<hash>.json`, where the hash is the start of the SHA-256 digest
+/// of the tail.
+fn reply_file_name(prefix: &str, bytes: &[u8]) -> String {
+    let name = format!("{prefix}-{}.json", hash_prefix(bytes));
+    if name.len() <= MAX_REPLY_NAME {
+        return name;
+    }
+    let mut keep = MAX_REPLY_NAME - "-.json".len() - REPLY_HASH_DIGITS;
+    // A file name must stay valid UTF-8, so do not cut a character in two.
+    while !name.is_char_boundary(keep) {
+        keep -= 1;
+    }
+    let (kept, removed) = name.split_at(keep);
+    let hash: String = HashAlgo::Sha256
+        .hex_digest(removed.as_bytes())
+        .chars()
+        .take(REPLY_HASH_DIGITS)
+        .collect();
+    format!("{kept}-{hash}.json")
 }
 
 struct FileApi<'a, 'w> {

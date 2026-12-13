@@ -12,6 +12,7 @@ mod targets;
 use std::collections::{BTreeMap, HashMap, HashSet};
 
 use wefti_base::BString;
+use wefti_host::path::to_native;
 use wefti_model::{CustomCommandKind, DirId, RuntimeDependencyInstall, TargetId};
 use wefti_resolve::usage::ObjectPaths;
 use wefti_resolve::{BuildGraph, ResolvedTarget, TargetFileInstaller, TargetInstaller};
@@ -252,26 +253,42 @@ fn optional_array(body: &mut Members, field: &str, items: impl IntoIterator<Item
     }
 }
 
+/// Return the reply file name prefix `<kind>[-<name>][-<config>]`.
+///
+/// CMake 4.5.1 keeps all bytes of the name and the configuration, and omits
+/// an empty part. The reply writer shortens a long file name.
 fn file_prefix(kind: &str, name: &[u8], config: &[u8]) -> String {
-    fn safe(bytes: &[u8]) -> String {
-        bytes
-            .iter()
-            .take(96)
-            .map(|&byte| {
-                if byte.is_ascii_alphanumeric() || matches!(byte, b'.' | b'-' | b'_') {
-                    char::from(byte)
-                } else {
-                    '_'
-                }
-            })
-            .collect()
+    let mut prefix = String::from(kind);
+    for part in [name, config] {
+        if !part.is_empty() {
+            prefix.push('-');
+            prefix.push_str(&String::from_utf8_lossy(part));
+        }
     }
-    let name = safe(name);
-    if config.is_empty() {
-        format!("{kind}-{name}")
-    } else {
-        format!("{kind}-{name}-{}", safe(config))
-    }
+    prefix
+}
+
+/// Return the name part of a directory reply file.
+///
+/// The name is the path of the build directory relative to the top build
+/// directory. A build directory outside the build tree uses the path of the
+/// source directory relative to the top source directory, and a directory
+/// outside both trees has no name. Each `/` becomes `.`.
+fn directory_file_name(build: &[u8], source: &[u8]) -> BString {
+    [build, source]
+        .into_iter()
+        .find(|path| !to_native(path).is_absolute())
+        .unwrap_or_default()
+        .iter()
+        .map(|&byte| {
+            if matches!(byte, b'/' | b'\\') {
+                b'.'
+            } else {
+                byte
+            }
+        })
+        .collect::<Vec<_>>()
+        .into()
 }
 
 fn relative_or_root(path: &[u8], root: &[u8]) -> BString {
@@ -281,3 +298,6 @@ fn relative_or_root(path: &[u8], root: &[u8]) -> BString {
         relative(path, root)
     }
 }
+
+#[cfg(test)]
+mod file_name_tests;

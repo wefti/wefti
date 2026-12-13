@@ -19,7 +19,8 @@ use super::super::{
 use super::{
     ConfigIndices,
     backtraces::Backtraces,
-    file_prefix, indices, installers, number, other_installers, relative_or_root,
+    directory_file_name, file_prefix, indices, installers, number, other_installers,
+    relative_or_root,
     targets::{TargetIndexes, TargetRef},
 };
 
@@ -86,7 +87,7 @@ impl FileApi<'_, '_> {
             let directory_rules = rules_by_dir.get(id).map(Vec::as_slice).unwrap_or_default();
             let directory =
                 self.directory_object(*id, dir, config, directory_rules, targets, config_indices)?;
-            let prefix = file_prefix("directory", &build, config);
+            let prefix = file_prefix("directory", &directory_file_name(&build, &source), config);
             let file = self.writer.hashed(&prefix, &directory)?;
             let mut reference = members([
                 ("source", Value::string(source)),
