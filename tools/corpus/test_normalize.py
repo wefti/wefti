@@ -5,6 +5,7 @@
 from __future__ import annotations
 
 import copy
+import json
 from itertools import permutations
 from pathlib import Path
 import sys
@@ -361,6 +362,70 @@ class CPackCMakeRootTest(unittest.TestCase):
             normalize.cpack_cmake_root(text, ORACLE_ROOT),
             f'set(A "<cmake_root>/x;{ORACLE_ROOT}-old/y;/other{ORACLE_ROOT}")',
         )
+
+
+TMP = "/var/folders/xy/T"
+
+
+class PythonTempPathTest(unittest.TestCase):
+    def test_pip_and_wheel_directories_lose_their_random_part(self) -> None:
+        self.assertEqual(
+            normalize.python_temp_paths(
+                f"/opt/site-packages;{TMP}/pip-build-env-f1u3c6n0/overlay/lib/site-packages"
+            ),
+            f"/opt/site-packages;{TMP}/pip-build-env-<temp>/overlay/lib/site-packages",
+        )
+        for suffix in ("platlib", "data", "headers"):
+            self.assertEqual(
+                normalize.python_temp_paths(f"{TMP}/tmppp_mo8nd/wheel/{suffix}"),
+                f"{TMP}/tmp<temp>/wheel/{suffix}",
+            )
+
+    def test_other_names_do_not_change(self) -> None:
+        for value in (
+            f"{TMP}/tmppp_mo8nd/build",  # Not the wheel staging directory.
+            f"{TMP}/tmppp_mo8n/wheel/platlib",  # Seven random characters.
+            f"{TMP}/pip-build-env-f1u3c6n0x/overlay",  # Nine random characters.
+            f"{TMP}/tmppp_mo8nd/wheelhouse",  # Not the wheel staging directory.
+        ):
+            self.assertEqual(normalize.python_temp_paths(value), value)
+
+    def test_cache_and_file_api_values_compare_equal(self) -> None:
+        oracle_cache = (
+            f"CMAKE_INSTALL_PREFIX:PATH={TMP}/tmp2smbwcau/wheel/platlib\n"
+            f"CMAKE_PREFIX_PATH:PATH=/opt;{TMP}/pip-build-env-f1u3c6n0/overlay/lib\n"
+        ).encode()
+        wefti_cache = (
+            f"CMAKE_INSTALL_PREFIX:PATH={TMP}/tmppp_mo8nd/wheel/platlib\n"
+            f"CMAKE_PREFIX_PATH:PATH=/opt;{TMP}/pip-build-env-8_vawz6x/overlay/lib\n"
+        ).encode()
+        cache = normalize.File(Path("b/CMakeCache.txt"), Path("build/CMakeCache.txt"), "CMakeCache.txt")
+        left, left_rules = normalize.normalize(cache, oracle_cache, {}, {})
+        right, right_rules = normalize.normalize(cache, wefti_cache, {}, {})
+        self.assertEqual(left, right)
+        self.assertIn("python.temp_path", left_rules & right_rules)
+
+        reply = normalize.File(Path("r/target.json"), Path("build/.cmake/api/v1/reply/target.json"),
+                               "File API reply")
+        oracle_reply = {"install": {"prefix": {"path": f"{TMP}/tmp2smbwcau/wheel/platlib"}}}
+        wefti_reply = {"install": {"prefix": {"path": f"{TMP}/tmppp_mo8nd/wheel/platlib"}}}
+        left, left_rules = normalize.normalize(reply, json.dumps(oracle_reply).encode(), {}, {})
+        right, right_rules = normalize.normalize(reply, json.dumps(wefti_reply).encode(), {}, {})
+        self.assertEqual(left, right)
+        self.assertIn("python.temp_path", left_rules)
+
+        entries = [
+            {"payload": {"entries": [{"name": "SKBUILD_DATA_DIR", "type": "PATH", "value": value}]}}
+            for value in (f"{TMP}/tmp2smbwcau/wheel/data", f"{TMP}/tmppp_mo8nd/wheel/data")
+        ]
+        oracle_entries, wefti_entries = (normalize.normalize_cache_v2(entry["payload"]) for entry in entries)
+        self.assertEqual(normalize.diff_cache_v2(oracle_entries, wefti_entries)["status"], "pass")
+
+        # A different real value stays different.
+        other = normalize.normalize_cache_v2(
+            {"entries": [{"name": "SKBUILD_DATA_DIR", "type": "PATH", "value": f"{TMP}/tmppp_mo8nd/wheel/null"}]}
+        )
+        self.assertEqual(normalize.diff_cache_v2(oracle_entries, other)["status"], "fail")
 
 
 if __name__ == "__main__":

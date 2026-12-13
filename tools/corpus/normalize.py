@@ -44,6 +44,7 @@ RULES = {
     "file_api.tool_path": "The File API records the executable and share paths of the selected CMake installation.",
     "compile_commands.order": "Compilation database entries are independent translation units whose array order is not significant.",
     "cpack.cmake_root": "CPack configuration files record template paths in the CMake installation that configured the project.",
+    "python.temp_path": "pip and scikit-build-core put random temporary directory names (pip-build-env-*, tmp*/wheel) in paths.",
 }
 CACHE_TOOLS = {
     "CMAKE_COMMAND": "cmake",
@@ -59,6 +60,9 @@ REPLY_HASH = re.compile(
     r"(codemodel|cache|cmakeFiles|toolchains|configureLog|target|directory)"
     r"(-.+)-[0-9a-f]{20}(\.json)"
 )
+# Python's tempfile module names a directory with 8 random characters.
+PIP_BUILD_ENV = re.compile(r"(?<=/)pip-build-env-[a-z0-9_]{8}(?![a-z0-9_])")
+WHEEL_STAGING = re.compile(r"(?<=/)tmp[a-z0-9_]{8}(?=/wheel(?![^/;\"'\s]))")
 MAX_DIFF_BYTES = 256 * 1024
 MAX_NORMALIZE_BYTES = 4 * 1024 * 1024
 ATTACHED_PATH_FLAGS = ("-I", "-isystem", "-iquote", "--sysroot=", "-F")
@@ -199,6 +203,27 @@ def _replace_prefix(text: str, prefixes: tuple[str, ...], placeholder: str) -> s
     return text
 
 
+def python_temp_paths(value: str) -> str:
+    """Replace the random part of pip and scikit-build-core temporary directories."""
+    value = PIP_BUILD_ENV.sub("pip-build-env-<temp>", value)
+    return WHEEL_STAGING.sub("tmp<temp>", value)
+
+
+def _python_temp_strings(value: object) -> bool:
+    """Replace temporary directory names in each string of a JSON value."""
+    changed = False
+    items = value.items() if isinstance(value, dict) else enumerate(value) if isinstance(value, list) else ()
+    for key, item in items:
+        if isinstance(item, str):
+            replaced = python_temp_paths(item)
+            if replaced != item:
+                value[key] = replaced
+                changed = True
+        else:
+            changed = _python_temp_strings(item) or changed
+    return changed
+
+
 @lru_cache(maxsize=16)
 def _cmake_root_pattern(cmake_root: str) -> re.Pattern[str]:
     paths = "|".join(map(re.escape, _cmake_root_variants(cmake_root)))
@@ -222,7 +247,7 @@ def _normalize_path(value: str, *, root: Path | None = None, cmake_root: str | N
     replaced = _replace_prefix(normalized, _root_variants(root), "<project>")
     if replaced == normalized:
         replaced = _replace_prefix(normalized, _cmake_root_variants(cmake_root), "<cmake_root>")
-    return replaced
+    return python_temp_paths(replaced)
 
 
 def _tool_lookup(tools: dict[str, set[str]] | None) -> dict[str, str]:
@@ -344,7 +369,10 @@ def _normalize_cache(data: bytes, tools: dict, conan_home: str | None,
             replaced = conan_paths(value, conan_home)
             if replaced != value:
                 rules.add("conan.home_path")
-            line = f"{key}:{kind}={replaced}"
+            temporary = python_temp_paths(replaced)
+            if temporary != replaced:
+                rules.add("python.temp_path")
+            line = f"{key}:{kind}={temporary}"
         lines.append((key, line))
     # Preserve the order of repeated keys because CMake uses the last value.
     return os.fsencode("\n".join(line for _, line in sorted(lines, key=lambda entry: entry[0]))), rules
@@ -489,6 +517,9 @@ def normalize(
                         rewritten = after_reply
                 if _rewrite_file_api_tools(value, tools, cmake_root):
                     rules.add("file_api.tool_path")
+                    rewritten = json.dumps(value, sort_keys=True, allow_nan=False).encode()
+                if _python_temp_strings(value):
+                    rules.add("python.temp_path")
                     rewritten = json.dumps(value, sort_keys=True, allow_nan=False).encode()
         except (ValueError, RecursionError):
             return data, rules
