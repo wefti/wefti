@@ -62,20 +62,16 @@ install(SBOM Example EXPORTS Document)
     assert_generation_finished(&host);
 }
 
-#[test]
-fn ninja_reports_each_target_with_a_missing_scoped_compile_rule() {
-    let host = project_host();
+/// Seed a fake `CXX` toolchain. `information` is the content of
+/// `CMakeCXXInformation.cmake`.
+fn seed_fake_cxx(host: &PureHost, information: &str) {
     let modules = Path::new("/usr/local/share/cmake-4.5/Modules");
     for (name, contents) in [
         (
             "CMakeDetermineCXXCompiler.cmake",
             r#"file(WRITE "${CMAKE_PLATFORM_INFO_DIR}/CMakeCXXCompiler.cmake" "set(CMAKE_CXX_COMPILER /bin/c++)\nset(CMAKE_CXX_COMPILER_LOADED 1)\nset(CMAKE_CXX_SOURCE_FILE_EXTENSIONS cxx)\n")"#,
         ),
-        (
-            "CMakeCXXInformation.cmake",
-            r#"set(CMAKE_CXX_INFORMATION_LOADED 1)
-set(CMAKE_CXX_COMPILE_OBJECT "<CMAKE_CXX_COMPILER> <FLAGS> -c <SOURCE> -o <OBJECT>")"#,
-        ),
+        ("CMakeCXXInformation.cmake", information),
         (
             "CMakeTestCXXCompiler.cmake",
             "set(CMAKE_CXX_COMPILER_WORKS TRUE)",
@@ -84,8 +80,81 @@ set(CMAKE_CXX_COMPILE_OBJECT "<CMAKE_CXX_COMPILER> <FLAGS> -c <SOURCE> -o <OBJEC
         host.seed_file(&modules.join(name), contents.as_bytes())
             .unwrap();
     }
+    host.seed_file(Path::new("/bin/c++"), b"").unwrap();
+}
+
+#[test]
+fn single_config_install_export_guards_the_configuration_file() {
+    for (build_type, file, pattern) in [
+        (None, "Targets-noconfig.cmake", "^()$"),
+        (
+            Some("-DCMAKE_BUILD_TYPE=Release"),
+            "Targets-release.cmake",
+            "^([Rr][Ee][Ll][Ee][Aa][Ss][Ee])$",
+        ),
+    ] {
+        let host = project_host();
+        seed_fake_cxx(
+            &host,
+            r#"set(CMAKE_CXX_INFORMATION_LOADED 1)
+set(CMAKE_CXX_COMPILE_OBJECT "<CMAKE_CXX_COMPILER> <FLAGS> -c <SOURCE> -o <OBJECT>")
+set(CMAKE_CXX_CREATE_STATIC_LIBRARY "<CMAKE_AR> qc <TARGET> <OBJECTS>")"#,
+        );
+        for (name, contents) in [
+            ("/work/a.cxx", "int f() { return 0; }"),
+            (
+                "/work/CMakeLists.txt",
+                r#"cmake_minimum_required(VERSION 4.5)
+project(Guard CXX)
+add_library(foo STATIC a.cxx)
+install(TARGETS foo EXPORT Targets ARCHIVE DESTINATION lib)
+install(EXPORT Targets DESTINATION lib/cmake/Guard)
+"#,
+            ),
+        ] {
+            host.seed_file(Path::new(name), contents.as_bytes())
+                .unwrap();
+        }
+        let mut args = vec!["cmake", "-S", ".", "-B", "out", "-G", "Ninja"];
+        args.extend(build_type);
+        let code = invoke(&host, &args);
+        assert_eq!(code, 0, "{}", host.stream_bytes(Stream::Stderr));
+        let script = host
+            .read(
+                Path::new("/work/out/cmake_install.cmake"),
+                ReadRange::All { limit: 1 << 20 },
+            )
+            .unwrap();
+        let script = BString::from(script).to_string();
+        // CMake installs the configuration file only for its configuration, so
+        // `cmake --install out --config Debug` skips `Targets-noconfig.cmake`.
+        let lines: Vec<_> = script.lines().collect();
+        let install = lines
+            .iter()
+            .position(|line| line.contains(&format!("/{file}\"")))
+            .unwrap();
+        assert_eq!(
+            lines.get(install - 1..=install + 1).unwrap(),
+            [
+                format!("  if(CMAKE_INSTALL_CONFIG_NAME MATCHES \"{pattern}\")").as_str(),
+                lines[install],
+                "  endif()",
+            ],
+            "{script}"
+        );
+        assert!(lines[install].starts_with("    file(INSTALL "), "{script}");
+    }
+}
+
+#[test]
+fn ninja_reports_each_target_with_a_missing_scoped_compile_rule() {
+    let host = project_host();
+    seed_fake_cxx(
+        &host,
+        r#"set(CMAKE_CXX_INFORMATION_LOADED 1)
+set(CMAKE_CXX_COMPILE_OBJECT "<CMAKE_CXX_COMPILER> <FLAGS> -c <SOURCE> -o <OBJECT>")"#,
+    );
     for (name, contents) in [
-        ("/bin/c++", ""),
         ("/work/a.cxx", "int main() { return 0; }"),
         ("/work/b.cxx", "void second() {}"),
         ("/work/lang/CMakeLists.txt", "enable_language(CXX)"),

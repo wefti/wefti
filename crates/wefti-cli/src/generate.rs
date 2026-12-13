@@ -1264,15 +1264,29 @@ fn write_exports(
             let filename_prefix = [stem, b"-"].concat();
             for file in configurations {
                 let file = path::from_native_cmake(file);
-                let config = Lexical::new(&file)
+                let label = Lexical::new(&file)
                     .filename()
                     .strip_prefix(filename_prefix.as_slice())
                     .and_then(|name| name.strip_suffix(b".cmake"))
                     .unwrap_or_default();
+                // CMake guards each configuration file, also for a
+                // single-config generator. The file of the empty
+                // configuration has the `noconfig` label.
+                let config = result
+                    .configs
+                    .iter()
+                    .map(|config| config.0.as_slice())
+                    .find(|config| {
+                        let name: &[u8] = if config.is_empty() {
+                            b"noconfig"
+                        } else {
+                            config
+                        };
+                        name.eq_ignore_ascii_case(label)
+                    })
+                    .unwrap_or(label);
                 let mut action = action.clone();
-                if result.configs.len() > 1 {
-                    action.configurations = vec![config.into()];
-                }
+                action.configurations = vec![config.into()];
                 let plan = export_files.len();
                 export_files.push(file);
                 action.kind = InstallActionKind::Export { plan };
