@@ -201,7 +201,7 @@ function renderSnapshot(el, data) {
     statTile({ label: "Seeded fuzz inputs", value: fuzz.passed, detail: fails === 0 ? "0 panics" : fails === 1 ? "1 failure" : `${formatNumber(fails)} failures`, status: fuzzPre ? "partial" : fuzz.status, tag: fuzzPre ? "pre-freeze" : "", testId: "gauge-fuzz" }),
     statTile({ label: "WASI smoke", value: wasi.passed, total: wasi.total ?? 6, status: wasiPre ? "partial" : wasi.status, tag: wasiPre ? "pre-freeze" : "", testId: "gauge-wasi" }),
     statTile({ label: "Core conformance", value: core.suitesAt100, total: core.suitesTotal ?? 62, unit: isMeasured(core.suitesAt100) ? "" : "suites", detail: "at 100%", status: core.status, testId: "gauge-core" }),
-    ...holdoutTracks(data.tracks || {}).map(({ id, label, track }) => statTile({
+    ...holdoutTracks(data?.tracks || {}).map(({ id, label, track }) => statTile({
       label: id === "holdout" ? "Sealed holdout" : label,
       value: track.reposPassed, total: track.reposTotal, status: track.status,
       detail: track.levelPassRates?.L1 && Object.keys(track.levelPassRates).length === 1

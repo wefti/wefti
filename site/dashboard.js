@@ -410,7 +410,7 @@ export function renderReport(data) {
     renderRunCmake(t.runCmakeOs),
     renderCore(t.coreConformance, t.policies),
     renderProjects(t.bossFight),
-    ...holdoutTracks(t).map(({ id, label, track }) => renderHoldout(track, { id, label, version: data.weftiVersion })),
+    ...holdoutTracks(t).map(({ id, label, track }) => renderHoldout(track, { id, label, version: track?.weftiVersion || data.weftiVersion })),
     renderVcpkg(t.vcpkgMatrix),
     renderSpeed(t.benchmarksAndGates),
     renderBenchmarks(t.benchmarksAndGates, data)

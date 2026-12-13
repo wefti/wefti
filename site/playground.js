@@ -134,7 +134,8 @@ function isDirty() {
   const base = PLAYGROUND_EXAMPLES[state.exampleId]?.files || {};
   const keys = new Set([...Object.keys(base), ...Object.keys(state.files)]);
   for (const p of keys) {
-    if ((state.files[p] ?? "") !== (base[p] ?? "")) return true;
+    const baseText = Object.hasOwn(base, p) ? base[p] : "";
+    if ((state.files[p] ?? "") !== baseText) return true;
   }
   return false;
 }
@@ -346,7 +347,7 @@ function syncEditor() {
 function renderFileTabs(force = false) {
   const base = PLAYGROUND_EXAMPLES[state.exampleId]?.files || {};
   const names = Object.keys(state.files);
-  const sig = names.map((n) => `${n}:${n === state.activeFile ? 1 : 0}:${(state.files[n] ?? "") !== (base[n] ?? "") ? 1 : 0}`).join("|");
+  const sig = names.map((n) => `${n}:${n === state.activeFile ? 1 : 0}:${(state.files[n] ?? "") !== (Object.hasOwn(base, n) ? base[n] : "") ? 1 : 0}`).join("|");
   if (!force && sig === lastFileTabsSig) return;
   lastFileTabsSig = sig;
   const activeEl = typeof document !== "undefined" ? document.activeElement : null;
@@ -357,7 +358,7 @@ function renderFileTabs(force = false) {
     existing.forEach((btn, idx) => {
       const n = names[idx];
       const active = n === state.activeFile;
-      const mod = (state.files[n] ?? "") !== (base[n] ?? "");
+      const mod = (state.files[n] ?? "") !== (Object.hasOwn(base, n) ? base[n] : "");
       btn.id = `file-tab-${idx}`;
       btn.setAttribute("aria-selected", String(active));
       btn.tabIndex = active ? 0 : -1;
@@ -371,7 +372,7 @@ function renderFileTabs(force = false) {
     const tabsHtml = names
       .map((n, idx) => {
         const active = n === state.activeFile;
-        const mod = (state.files[n] ?? "") !== (base[n] ?? "");
+        const mod = (state.files[n] ?? "") !== (Object.hasOwn(base, n) ? base[n] : "");
         return `<button type="button" role="tab" id="file-tab-${idx}" aria-controls="editor-panel" aria-selected="${active}" tabindex="${active ? 0 : -1}" data-file-tab="${escapeHtml(n)}"><svg class="i" aria-hidden="true"><use href="#i-file"/></svg>${escapeHtml(n)}${mod ? '<span class="file-mod-dot" aria-hidden="true"></span><span class="visually-hidden"> (modified)</span>' : ""}</button>`;
       })
       .join("");

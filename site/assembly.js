@@ -2,8 +2,6 @@ import { initRovingGroup } from "./app.js";
 import { prefersReducedMotion } from "./motion.js";
 import { spring } from "./physics.js";
 
-const clamp = (value, limit) => Math.max(-limit, Math.min(value, limit));
-
 function initScale(element, buttons) {
   const marker = element.querySelector("i");
   const slider = spring([0], ([x]) => {

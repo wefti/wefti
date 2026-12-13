@@ -716,7 +716,7 @@
         "cache try_compile ci",
         "vcpkg conan github actions cmake"
       ],
-      "answer": "Use the setup-wefti revision in install.githubAction. Pass its cache-token output to the configure step as ACTIONS_RUNTIME_TOKEN to use GitHub Actions Cache v2.",
+      "answer": "Use the pinned setup-wefti revision from the GitHub Actions guide. Pass its cache-token output to the configure step as ACTIONS_RUNTIME_TOKEN to use GitHub Actions Cache v2.",
       "commands": [
         "wefti -S . -B build",
         "wefti cache export probes.tar.gz",
