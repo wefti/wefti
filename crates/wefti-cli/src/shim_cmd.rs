@@ -163,6 +163,15 @@ pub(crate) fn run(_argv0: Option<&BString>, args: &[BString], host: &dyn Host) -
         );
         return 2;
     };
+    // The directory goes into shell startup files. A control character, such
+    // as a line break, could add a command to them.
+    if has_control_character(dir.as_os_str().as_encoded_bytes()) {
+        err(
+            host,
+            "wefti shim: The shim directory contains a control character. Pass --dir <path>.\n",
+        );
+        return 2;
+    }
     let ctx = Ctx {
         host,
         windows,
@@ -463,8 +472,26 @@ fn posix_quote(text: &str) -> String {
     format!("\"{}\"", escape_with(text, &['\\', '"', '$', '`'], '\\'))
 }
 
+/// Return `true` if `bytes` has a control character, for example `\r`, `\n`,
+/// or `\0`.
+fn has_control_character(bytes: &[u8]) -> bool {
+    String::from_utf8_lossy(bytes).chars().any(char::is_control)
+}
+
+/// Quote `text` as a PowerShell single-quoted string. PowerShell reads each
+/// single quotation mark, also a typographic one, as a quote, so each one is
+/// doubled.
 fn powershell_quote(text: &str) -> String {
-    format!("\"{}\"", escape_with(text, &['`', '"', '$'], '`'))
+    let mut quoted = String::with_capacity(text.len() + 2);
+    quoted.push('\'');
+    for ch in text.chars() {
+        if matches!(ch, '\'' | '\u{2018}' | '\u{2019}' | '\u{201A}' | '\u{201B}') {
+            quoted.push(ch);
+        }
+        quoted.push(ch);
+    }
+    quoted.push('\'');
+    quoted
 }
 
 /// Return the command that puts `dir` first in PATH for `shell`.
@@ -1662,7 +1689,7 @@ mod tests {
         );
         let text = stdout(&host);
         assert!(
-            text.contains("$env:Path = \"/Users/u/AppData/Local/wefti/shims\" + \";$env:Path\""),
+            text.contains("$env:Path = '/Users/u/AppData/Local/wefti/shims' + \";$env:Path\""),
             "{text}"
         );
 
@@ -1701,9 +1728,46 @@ mod tests {
     }
 
     #[test]
+    fn shim_dir_with_a_control_character_is_rejected() {
+        for dir in ["/x\necho owned", "/x\ry", "/x\0y"] {
+            let host = unix_host("/opt/wefti/bin/wefti");
+            assert_eq!(
+                invoke(&host, &["enable", "--write-rc", "--dir", dir]),
+                2,
+                "{dir:?}"
+            );
+            assert!(
+                stderr(&host).contains("contains a control character"),
+                "{}",
+                stderr(&host)
+            );
+            assert!(
+                host.read(
+                    Path::new("/home/u/.zshrc"),
+                    ReadRange::All { limit: 1 << 20 }
+                )
+                .is_err()
+            );
+        }
+    }
+
+    #[test]
     fn quoting_escapes_shell_metacharacters() {
         assert_eq!(posix_quote("/a b/$c"), "\"/a b/\\$c\"");
-        assert_eq!(powershell_quote("/a\"b$"), "\"/a`\"b`$\"");
+        assert_eq!(powershell_quote("/a\"b$`"), "'/a\"b$`'");
+        assert_eq!(
+            powershell_quote("C:\\it's\u{2018}\u{2019}\u{201A}\u{201B}"),
+            "'C:\\it''s\u{2018}\u{2018}\u{2019}\u{2019}\u{201A}\u{201A}\u{201B}\u{201B}'"
+        );
+        assert_eq!(
+            path_command(ShellKind::PowerShell, "C:\\x'y"),
+            "$env:Path = 'C:\\x''y' + \";$env:Path\""
+        );
+        assert!(has_control_character(b"/a\nb"));
+        assert!(has_control_character(b"/a\rb"));
+        assert!(has_control_character(b"/a\0b"));
+        assert!(has_control_character("/a\u{85}b".as_bytes()));
+        assert!(!has_control_character("/a b/\u{e9}".as_bytes()));
         assert_eq!(
             path_command(ShellKind::Bash, "/x y"),
             "export PATH=\"/x y:$PATH\""
