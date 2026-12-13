@@ -18,6 +18,7 @@ mod compress;
 mod create;
 mod external_filter;
 mod extract;
+mod mtime;
 mod pattern;
 mod portable;
 mod seven_zip;
@@ -25,11 +26,11 @@ mod tar_budget;
 mod timestamp;
 mod zip_codec;
 
+pub use mtime::parse_archive_mtime;
 pub use portable::{
     PortableLimits, PortableMember, PortableName, read_portable, read_portable_checked,
     write_portable,
 };
-pub use timestamp::parse_archive_mtime;
 
 #[cfg(test)]
 mod tests;

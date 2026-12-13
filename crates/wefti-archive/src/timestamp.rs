@@ -2,9 +2,8 @@ use std::io::Read;
 
 use jiff::{
     Timestamp,
-    civil::{Date, DateTime as CivilDateTime, Time},
-    fmt::rfc2822,
-    tz::{Offset, TimeZone},
+    civil::{Date, Time},
+    tz::TimeZone,
 };
 use tar::Entry;
 use wefti_host::FileTime;
@@ -134,81 +133,4 @@ pub(super) fn dos_to_unix(time: DateTime, zone: &TimeZone) -> Option<FileTime> {
     .ok()?;
     let zoned = date.to_datetime(clock).to_zoned(zone.clone()).ok()?;
     Some(seconds(zoned.timestamp().as_second()))
-}
-
-/// Parse a CMake archive modification time, including epoch seconds prefixed with `@`.
-pub fn parse_archive_mtime(host: &dyn wefti_host::Host, value: &[u8]) -> Option<u64> {
-    let text = std::str::from_utf8(value).ok()?;
-    if let Some(epoch) = text.strip_prefix('@') {
-        return u64::try_from(epoch.parse::<i64>().ok()?).ok();
-    }
-    let text = text.trim_ascii();
-    if text.contains('.') {
-        return None;
-    }
-    if let Ok(date_time) = rfc2822::parse(text) {
-        return u64::try_from(date_time.timestamp().as_second()).ok();
-    }
-    let upper = text.to_ascii_uppercase();
-    let utc = ["UTC", "GMT", "Z"]
-        .into_iter()
-        .find_map(|suffix| upper.strip_suffix(suffix));
-    let (text, zone) = if let Some(text) = utc {
-        (text.trim_ascii_end(), TimeZone::UTC)
-    } else if let Some((local, offset)) = mtime_offset(text) {
-        (local, TimeZone::fixed(offset))
-    } else {
-        (text, host.time_zone())
-    };
-    let date_time = if text.contains(' ')
-        && let Ok(date_time) = text.parse::<CivilDateTime>()
-    {
-        date_time
-    } else if !text.contains([' ', 'T', 't'])
-        && let Ok(date) = text.parse::<Date>()
-    {
-        date.at(0, 0, 0, 0)
-    } else {
-        if !text.contains(' ') && text.contains(['T', 't']) {
-            return None;
-        }
-        let time = if text == "24" {
-            Time::MIN
-        } else if text.len() <= 4 && text.bytes().all(|byte| byte.is_ascii_digit()) {
-            let number = text.parse::<u32>().ok()?;
-            let (hour, minute) = if number < 100 {
-                (number, 0)
-            } else {
-                (number / 100, number % 100)
-            };
-            Time::new(i8::try_from(hour).ok()?, i8::try_from(minute).ok()?, 0, 0).ok()?
-        } else {
-            text.parse::<Time>().ok()?
-        };
-        let now = Timestamp::from_second(host.now().secs)
-            .ok()?
-            .to_zoned(zone.clone());
-        now.date().to_datetime(time)
-    };
-    u64::try_from(date_time.to_zoned(zone).ok()?.timestamp().as_second()).ok()
-}
-
-fn mtime_offset(text: &str) -> Option<(&str, Offset)> {
-    let (local, offset) = text.split_at_checked(text.len().checked_sub(5)?)?;
-    let (sign, digits) = offset.split_at_checked(1)?;
-    if !local.contains(':')
-        || !matches!(sign, "+" | "-")
-        || !digits.bytes().all(|byte| byte.is_ascii_digit())
-    {
-        return None;
-    }
-    let (hours, minutes) = digits.split_at_checked(2)?;
-    let hours = hours.parse::<i32>().ok()?;
-    let minutes = minutes.parse::<i32>().ok()?;
-    if minutes > 59 {
-        return None;
-    }
-    let seconds = hours * 3_600 + minutes * 60;
-    let seconds = if sign == "-" { -seconds } else { seconds };
-    Some((local.trim_ascii_end(), Offset::from_seconds(seconds).ok()?))
 }
