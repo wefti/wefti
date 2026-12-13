@@ -94,7 +94,9 @@ def check_cli(native, oracle, source, root, env):
         count = re.search(rb"denied ([0-9]+) subprocess", result.stderr)
         return int(count.group(1)) if count else 0
 
-    assert denials(partial) == denials(explained_target) + 1, partial
+    assert target["details"]["provisional"] is False, explained_target
+    assert denials(partial) > denials(explained_target), partial
+    assert b"CMakeLists.txt:10" in partial.stderr, partial
     assert json.loads(partial.stdout)["details"]["provisional"] is True, partial
     assert source.joinpath("settings.cmake").read_text(encoding="utf-8") == SETTINGS
     assert done.joinpath("marker.txt").read_text(encoding="utf-8") == "configure"

@@ -8,6 +8,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import random
 import re
 import shutil
 import subprocess
@@ -88,18 +89,51 @@ class _BytesReader:
         return chunk
 
 
+class _PrefixStream:
+    """Stream deterministic incompressible prefix bytes followed by a ZeroStream."""
+
+    def __init__(self, prefix: bytes, tail: ZeroStream) -> None:
+        self.prefix = prefix
+        self.pos = 0
+        self.tail = tail
+
+    def read(self, count: int = -1) -> bytes:
+        """Return the next bytes of the combined stream."""
+        if self.pos < len(self.prefix):
+            if count < 0:
+                head = self.prefix[self.pos:]
+                self.pos = len(self.prefix)
+                return head + self.tail.read(-1)
+            end = min(len(self.prefix), self.pos + count)
+            head = self.prefix[self.pos:end]
+            self.pos = end
+            remaining = count - len(head)
+            return head + (self.tail.read(remaining) if remaining > 0 else b"")
+        return self.tail.read(count)
+
+
 def write_big_tar_gz(path: Path, size: int) -> None:
     """Write a gzip tar file with two small members and one large member."""
-    def add(tar: tarfile.TarFile, name: str, data: bytes | ZeroStream, length: int) -> None:
+    def add(tar: tarfile.TarFile, name: str, data: bytes | ZeroStream | _PrefixStream, length: int) -> None:
         info = tarfile.TarInfo(name)
         info.size = length
         info.mode = 0o644
         info.mtime = 1_700_000_000
-        tar.addfile(info, data if isinstance(data, ZeroStream) else _BytesReader(data))
+        tar.addfile(info, data if not isinstance(data, bytes) else _BytesReader(data))
+    # Keep the archive below the 200:1 extraction ratio guard when size is large:
+    # an all-zero 514 MiB gzip stream compresses over 1,000:1 like a zip bomb.
+    if size > 16 * MIB:
+        prefix_len = min(size - len(BIG_SENTINEL), size // 100)
+        payload: ZeroStream | _PrefixStream = _PrefixStream(
+            random.Random(0x57EF71).randbytes(prefix_len),
+            ZeroStream(size - prefix_len),
+        )
+    else:
+        payload = ZeroStream(size)
     with gzip.GzipFile(path, "wb", compresslevel=1, mtime=0) as gz:
         with tarfile.open(fileobj=gz, mode="w|", format=tarfile.PAX_FORMAT) as tar:
             add(tar, "payload/sentinel-begin.txt", b"BEGIN\n", 6)
-            add(tar, "payload/big.bin", ZeroStream(size), size)
+            add(tar, "payload/big.bin", payload, size)
             add(tar, "payload/sentinel-end.txt", b"END\n", 4)
 
 
