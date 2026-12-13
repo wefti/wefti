@@ -5,7 +5,7 @@
 use std::io::{self, Read, Write};
 
 use wefti_api::{ExplainQuery, ExplainReport, render_explain_json};
-use wefti_json::{ReadOptions, Value, parse, write_compact};
+use wefti_json::{ParseBudget, ReadOptions, Value, parse_bounded, write_compact};
 
 mod project;
 mod response;
@@ -15,13 +15,23 @@ const REQUEST_OPTIONS: ReadOptions = ReadOptions {
     dup_keys_last_wins: true,
 };
 
+/// Largest request that the playground reads, in bytes.
+const MAX_REQUEST_BYTES: usize = 2 << 20;
+
 fn main() -> io::Result<()> {
     let mut input = Vec::new();
-    io::stdin().lock().read_to_end(&mut input)?;
+    // Read one byte more than the limit, so that `dispatch` can reject a
+    // larger request without reading all of it.
+    let limit = u64::try_from(MAX_REQUEST_BYTES).map_or(u64::MAX, |limit| limit.saturating_add(1));
+    io::stdin().lock().take(limit).read_to_end(&mut input)?;
     io::stdout().lock().write_all(&dispatch(&input))
 }
 
 fn dispatch(input: &[u8]) -> Vec<u8> {
+    if input.len() > MAX_REQUEST_BYTES {
+        let message = format!("The request is larger than {MAX_REQUEST_BYTES} bytes.");
+        return write_compact(&response::failure("INPUT", &message)).into();
+    }
     // String fields that are not UTF-8 would otherwise read as absent.
     if let Err(error) = std::str::from_utf8(input) {
         let message = format!(
@@ -30,7 +40,8 @@ fn dispatch(input: &[u8]) -> Vec<u8> {
         );
         return write_compact(&response::failure("INPUT", &message)).into();
     }
-    let request = match parse(input, &REQUEST_OPTIONS) {
+    let budget = ParseBudget::artifact(MAX_REQUEST_BYTES);
+    let request = match parse_bounded(input, &REQUEST_OPTIONS, &budget) {
         Ok(request) => request,
         Err(error) => {
             return write_compact(&response::failure("INPUT", &error.to_string())).into();

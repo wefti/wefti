@@ -419,7 +419,7 @@ fn generate(project: &mut Evaluated) -> Result<BTreeMap<String, String>, String>
         file_generate::write(&mut result.model, generation, project.host.as_ref(), None)
             .map_err(|error| error.to_string())?;
     }
-    build_files(project.host.as_ref(), &project.build).map_err(|error| error.to_string())
+    build_files(project.host.as_ref(), &project.build)
 }
 
 fn write_install(project: &Evaluated, prefix: &[u8]) -> Result<(), String> {
@@ -478,18 +478,58 @@ fn write_install(project: &Evaluated, prefix: &[u8]) -> Result<(), String> {
         .map_err(|error| error.to_string())
 }
 
-fn build_files(host: &dyn Host, build: &Path) -> wefti_host::HostResult<BTreeMap<String, String>> {
+/// Largest build file that a configure response returns, in bytes.
+pub(crate) const MAX_BUILD_FILE_BYTES: u64 = 1 << 20;
+/// Largest total size of the build files in a configure response, in bytes.
+pub(crate) const MAX_BUILD_TOTAL_BYTES: u64 = 8 << 20;
+/// Most files and directories that a configure response reads from the build tree.
+pub(crate) const MAX_BUILD_ENTRIES: usize = 4096;
+
+/// Read the build tree for the response. A tree that is larger than the limits
+/// gives an error message, and the response returns no files.
+pub(crate) fn build_files(
+    host: &dyn Host,
+    build: &Path,
+) -> Result<BTreeMap<String, String>, String> {
     let mut files = BTreeMap::new();
     let mut directories = vec![PathBuf::new()];
+    let mut entries = 0usize;
+    let mut total = 0u64;
     while let Some(directory) = directories.pop() {
-        for entry in host.read_dir(&build.join(&directory))? {
+        let listing = host
+            .read_dir(&build.join(&directory))
+            .map_err(|error| error.to_string())?;
+        for entry in listing {
+            entries += 1;
+            if entries > MAX_BUILD_ENTRIES {
+                return Err(format!(
+                    "The build tree has more than {MAX_BUILD_ENTRIES} files and directories."
+                ));
+            }
             let relative = directory.join(path::to_native(&entry.name));
             match entry.kind {
                 FileKind::Dir => directories.push(relative),
                 FileKind::File => {
-                    let content =
-                        host.read(&build.join(&relative), ReadRange::All { limit: u64::MAX })?;
-                    files.insert(text(&path::from_native_cmake(&relative)), text(&content));
+                    let name = text(&path::from_native_cmake(&relative));
+                    let content = host
+                        .read(
+                            &build.join(&relative),
+                            ReadRange::All {
+                                limit: MAX_BUILD_FILE_BYTES,
+                            },
+                        )
+                        .map_err(|_| {
+                            format!(
+                                "The build file {name} cannot be read or is larger than {MAX_BUILD_FILE_BYTES} bytes."
+                            )
+                        })?;
+                    total = total.saturating_add(content.len() as u64);
+                    if total > MAX_BUILD_TOTAL_BYTES {
+                        return Err(format!(
+                            "The build files are larger than {MAX_BUILD_TOTAL_BYTES} bytes together."
+                        ));
+                    }
+                    files.insert(name, text(&content));
                 }
                 _ => {}
             }

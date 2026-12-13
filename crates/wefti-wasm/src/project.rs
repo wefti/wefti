@@ -13,6 +13,8 @@ use crate::{response, strings};
 /// Recursion depth limit and ceiling for WebAssembly configures.
 pub(crate) const WASM_MAX_RECURSION: u32 = 200;
 pub(crate) const WASM_STEP_BUDGET: u64 = 100_000;
+/// Wall-clock budget of one WebAssembly configure. It agrees with the editor service.
+pub(crate) const WASM_WALL_BUDGET: std::time::Duration = std::time::Duration::from_secs(5);
 
 pub(crate) fn wasm_limits() -> wefti_base::Limits {
     wefti_base::Limits {
@@ -23,7 +25,7 @@ pub(crate) fn wasm_limits() -> wefti_base::Limits {
         max_value_bytes: 1 << 20,
         max_file_read: 1 << 20,
         regex_steps: 100_000,
-        wall_budget: None,
+        wall_budget: Some(WASM_WALL_BUDGET),
         max_command_arguments: 1 << 16,
         max_command_argument_bytes: 4 << 20,
         max_cache_bytes: 16 << 20,

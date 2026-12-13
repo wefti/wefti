@@ -578,3 +578,90 @@ fn shared_scripts_stop_at_small_memory_and_regex_limits() -> TestResult {
     }
     Ok(())
 }
+
+#[test]
+fn reject_a_request_over_the_size_limit_before_parsing() -> TestResult {
+    let limit = super::MAX_REQUEST_BYTES;
+    let mut input = br#"{"op":"configure","files":{"CMakeLists.txt":""#.to_vec();
+    input.resize(limit + 1, b'x');
+    let response = call_raw(&input)?;
+    assert_eq!(response.get("ok").and_then(Value::as_bool), Some(false));
+    let text = diag_text(&response);
+    assert!(text.contains("The request is larger than"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn reject_a_request_that_nests_too_deep() -> TestResult {
+    let depth = 200;
+    let input = format!(
+        r#"{{"op":"configure","extra":{}{}}}"#,
+        "[".repeat(depth),
+        "]".repeat(depth)
+    );
+    let response = call_raw(input.as_bytes())?;
+    assert_eq!(response.get("ok").and_then(Value::as_bool), Some(false));
+    let text = diag_text(&response);
+    assert!(text.contains("INPUT"), "{text}");
+    Ok(())
+}
+
+#[test]
+fn a_configure_has_a_finite_wall_clock_budget() {
+    let budget = crate::project::wasm_limits().wall_budget;
+    assert_eq!(budget, Some(std::time::Duration::from_secs(5)));
+}
+
+#[test]
+fn build_files_stop_at_the_size_and_entry_limits() -> TestResult {
+    use std::path::Path;
+    use wefti_host::{Host, PureHost};
+
+    use crate::response::{
+        MAX_BUILD_ENTRIES, MAX_BUILD_FILE_BYTES, MAX_BUILD_TOTAL_BYTES, build_files,
+    };
+
+    let build = Path::new(if cfg!(windows) { "C:/build" } else { "/build" });
+    let file_limit = usize::try_from(MAX_BUILD_FILE_BYTES)?;
+    let fresh = || -> Result<PureHost, Box<dyn std::error::Error>> {
+        let host = PureHost::default();
+        host.create_dir_all(&build.join("sub"))?;
+        host.seed_file(&build.join("build.ninja"), b"rule cc\n")?;
+        host.seed_file(&build.join("sub/a.txt"), b"a")?;
+        Ok(host)
+    };
+
+    let host = fresh()?;
+    let files = build_files(&host, build)?;
+    assert_eq!(
+        files.get("build.ninja").map(String::as_str),
+        Some("rule cc\n")
+    );
+    assert_eq!(files.get("sub/a.txt").map(String::as_str), Some("a"));
+
+    // One file at the limit is returned. One byte more is an error.
+    let host = fresh()?;
+    host.seed_file(&build.join("full.bin"), &vec![b'x'; file_limit])?;
+    assert!(build_files(&host, build).is_ok());
+    host.seed_file(&build.join("full.bin"), &vec![b'x'; file_limit + 1])?;
+    let error = build_files(&host, build).err().unwrap_or_default();
+    assert!(error.contains("full.bin"), "{error}");
+
+    // Files under the per-file limit can exceed the total limit together.
+    let host = fresh()?;
+    let count = MAX_BUILD_TOTAL_BYTES / MAX_BUILD_FILE_BYTES + 1;
+    for index in 0..count {
+        host.seed_file(&build.join(format!("part{index}")), &vec![b'y'; file_limit])?;
+    }
+    let error = build_files(&host, build).err().unwrap_or_default();
+    assert!(error.contains("together"), "{error}");
+
+    // Many small entries stop at the entry limit.
+    let host = fresh()?;
+    for index in 0..MAX_BUILD_ENTRIES {
+        host.seed_file(&build.join(format!("sub/f{index}")), b"")?;
+    }
+    let error = build_files(&host, build).err().unwrap_or_default();
+    assert!(error.contains("files and directories"), "{error}");
+    Ok(())
+}
