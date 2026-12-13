@@ -1375,3 +1375,77 @@ fn inlay_ranges_are_validated_in_the_negotiated_encoding() {
         }
     }
 }
+
+#[test]
+fn a_batch_of_changes_publishes_each_document_once() {
+    let host = host();
+    let mut server = initialized(&host, false).with_semantic_provider(&EchoText);
+    open(&mut server, "message(A)\n");
+    let edit = |version: i64, text: &str| {
+        change(
+            version,
+            &format!(
+                r#"[{{"range":{{"start":{{"line":0,"character":8}},"end":{{"line":0,"character":9}}}},"text":"{text}"}}]"#
+            ),
+        )
+    };
+    let batch: Vec<_> = (2..=50).map(|version| edit(version, "B")).collect();
+    let diagnostics = published(server.handle_batch(batch));
+    assert_eq!(get(&diagnostics, "version"), &Value::Int(50));
+    assert_text(&mut server, "message(B)\n");
+
+    // A request in the batch sees the changes before it, after their publication.
+    let hover = RpcMessage::request(
+        RequestId::Int(7),
+        "textDocument/hover",
+        object(&[
+            ("textDocument", object(&[("uri", Value::string(URI))])),
+            (
+                "position",
+                object(&[("line", Value::Int(0)), ("character", Value::Int(0))]),
+            ),
+        ]),
+    );
+    let messages = server.handle_batch([edit(51, "C"), hover, edit(52, "D")]);
+    let [
+        RpcMessage::Call { params: first, .. },
+        RpcMessage::Result { result, .. },
+        RpcMessage::Call { params: last, .. },
+    ] = messages.as_slice()
+    else {
+        panic!("Expected a publication, a result, and a publication. Got {messages:?}.")
+    };
+    assert_eq!(get(first, "version"), &Value::Int(51));
+    assert_eq!(
+        get(get(result, "contents"), "value"),
+        &Value::string("message(C)\n")
+    );
+    assert_eq!(get(last, "version"), &Value::Int(52));
+}
+
+#[test]
+fn positions_after_the_end_of_the_document_clamp_to_the_end() {
+    let host = host();
+    let mut server = initialized(&host, false).with_semantic_provider(&EchoText);
+    open(&mut server, "message(A)\n");
+    for (line, character) in [(0, 500), (1, 9), (40, 0)] {
+        assert_eq!(
+            get(
+                &at(&mut server, "textDocument/hover", line, character),
+                "contents"
+            ),
+            &object(&[
+                ("kind", Value::string("plaintext")),
+                ("value", Value::string("message(A)\n")),
+            ]),
+        );
+    }
+    assert!(matches!(
+        at(&mut server, "textDocument/completion", 40, 3),
+        Value::Array(_) | Value::Object(_) | Value::Null
+    ));
+    assert!(matches!(
+        at(&mut server, "textDocument/references", 40, 3),
+        Value::Array(_) | Value::Null
+    ));
+}

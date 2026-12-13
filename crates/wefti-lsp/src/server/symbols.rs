@@ -68,10 +68,7 @@ impl Server<'_> {
         let Some(doc) = self.documents.get(uri).and_then(OpenDocument::current) else {
             return Ok(Value::Null);
         };
-        let offset = doc
-            .lines
-            .offset(&doc.text, position, self.encoding)
-            .ok_or(INVALID_PARAMS)?;
+        let offset = doc.lines.clamped_offset(&doc.text, position, self.encoding);
         let editable = self.is_workspace_uri(uri);
         if method != "textDocument/references" && !editable {
             return if new_name.is_some() {

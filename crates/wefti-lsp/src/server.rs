@@ -279,6 +279,10 @@ pub struct Server<'a> {
     show_document: bool,
     pending_show_document: Option<RpcMessage>,
     refresh_requests: u64,
+    /// `true` while [`Server::handle_batch`] applies a run of `didChange` notifications.
+    defer_publish: bool,
+    /// Documents that a deferred `didChange` changed, in the order of their first change.
+    deferred_publish: Vec<String>,
     #[cfg(all(feature = "eval", feature = "stdio"))]
     build_context: Option<crate::build_context::BuildContext>,
 }
@@ -321,6 +325,8 @@ impl<'a> Server<'a> {
             show_document: false,
             pending_show_document: None,
             refresh_requests: 0,
+            defer_publish: false,
+            deferred_publish: Vec::new(),
             #[cfg(all(feature = "eval", feature = "stdio"))]
             build_context: None,
         }
@@ -452,6 +458,38 @@ impl<'a> Server<'a> {
         } else {
             self.notification(&method, &params).unwrap_or_default()
         }
+    }
+
+    /// Handle messages that arrived together, and return the outgoing messages.
+    ///
+    /// The server applies each `textDocument/didChange` notification in order. For a run
+    /// of such notifications, it analyses and publishes each changed document one time,
+    /// after the last change of the run, and not after each change. Other messages get
+    /// the same result as from [`Server::handle`], after the publications of the changes
+    /// before them.
+    pub fn handle_batch(
+        &mut self,
+        messages: impl IntoIterator<Item = RpcMessage>,
+    ) -> Vec<RpcMessage> {
+        let mut out = Vec::new();
+        for message in messages {
+            let change = is_did_change(&message);
+            if !change {
+                out.extend(self.publish_deferred());
+            }
+            self.defer_publish = change;
+            out.extend(self.handle(message));
+            self.defer_publish = false;
+        }
+        out.extend(self.publish_deferred());
+        out
+    }
+
+    fn publish_deferred(&mut self) -> Vec<RpcMessage> {
+        std::mem::take(&mut self.deferred_publish)
+            .iter()
+            .flat_map(|uri| self.publish_changed(uri))
+            .collect()
     }
 
     fn request(&mut self, method: &str, params: &Value) -> Result<Value, (i64, &'static str)> {
@@ -606,10 +644,8 @@ impl<'a> Server<'a> {
                 let Some(doc) = self.documents.get(uri).and_then(OpenDocument::current) else {
                     return Ok(Value::Null);
                 };
-                let offset = doc
-                    .lines
-                    .offset(&doc.text, position, self.encoding)
-                    .ok_or(INVALID_PARAMS)?;
+                let offset = doc.lines.clamped_offset(&doc.text, position, self.encoding);
+                let position = doc.lines.position(&doc.text, offset, self.encoding);
                 let context = SemanticContext {
                     uri,
                     text: &doc.text,
@@ -641,10 +677,7 @@ impl<'a> Server<'a> {
                 let position = get(params, "position")
                     .and_then(Position::parse)
                     .ok_or(INVALID_PARAMS)?;
-                let offset = doc
-                    .lines
-                    .offset(&doc.text, position, self.encoding)
-                    .ok_or(INVALID_PARAMS)?;
+                let offset = doc.lines.clamped_offset(&doc.text, position, self.encoding);
                 let files = presets::Files {
                     host: self.host,
                     open: &self.open_buffers,
@@ -908,6 +941,8 @@ impl<'a> Server<'a> {
     }
 
     fn desync(&mut self, uri: &str, version: i64, failure: SyncFailure) -> Vec<RpcMessage> {
+        // The loss of synchronization publishes the document now.
+        self.deferred_publish.retain(|deferred| deferred != uri);
         let previous = self
             .documents
             .insert(uri.to_owned(), OpenDocument::Desynced(version));
@@ -1013,25 +1048,32 @@ impl<'a> Server<'a> {
         show_parse_error: bool,
     ) -> Vec<RpcMessage> {
         match text.and_then(|text| self.replace(uri, text, version, show_parse_error)) {
-            Ok(()) => {
-                // Prioritize publishing the edited document first, then refresh a bounded
-                // batch of affected open callers synchronously.
-                let mut messages = vec![self.publish(uri)];
-                if let Some(path) = uri::path(uri) {
-                    for caller in self
-                        .affected_callers_for_file(&path, Some(uri))
-                        .into_iter()
-                        .take(MAX_SYNC_CALLER_REFRESHES)
-                    {
-                        messages.push(self.publish(&caller));
-                    }
+            Ok(()) if self.defer_publish => {
+                if !self.deferred_publish.iter().any(|deferred| deferred == uri) {
+                    self.deferred_publish.push(uri.to_owned());
                 }
-                messages.extend(self.reconcile_lint_watches());
-                messages.extend(self.drain_pending_warnings());
-                messages
+                Vec::new()
             }
+            Ok(()) => self.publish_changed(uri),
             Err(failure) => self.desync(uri, version, failure),
         }
+    }
+
+    /// Publish a changed document, then a bounded batch of the open documents that use it.
+    fn publish_changed(&mut self, uri: &str) -> Vec<RpcMessage> {
+        let mut messages = vec![self.publish(uri)];
+        if let Some(path) = uri::path(uri) {
+            for caller in self
+                .affected_callers_for_file(&path, Some(uri))
+                .into_iter()
+                .take(MAX_SYNC_CALLER_REFRESHES)
+            {
+                messages.push(self.publish(&caller));
+            }
+        }
+        messages.extend(self.reconcile_lint_watches());
+        messages.extend(self.drain_pending_warnings());
+        messages
     }
 
     fn drain_pending_warnings(&self) -> Vec<RpcMessage> {
@@ -1617,6 +1659,12 @@ impl<'a> Server<'a> {
 }
 
 const INVALID_PARAMS: (i64, &str) = (-32602, "Invalid method parameters.");
+
+/// Return `true` for a `textDocument/didChange` notification.
+#[must_use]
+pub fn is_did_change(message: &RpcMessage) -> bool {
+    matches!(message, RpcMessage::Call { method, id: None, .. } if method == "textDocument/didChange")
+}
 
 fn document_uri(params: &Value) -> Option<&str> {
     string(get(get(params, "textDocument")?, "uri")?)

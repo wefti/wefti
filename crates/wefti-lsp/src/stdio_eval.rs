@@ -1,4 +1,4 @@
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, VecDeque};
 use std::io;
 use std::path::PathBuf;
 use std::process::ExitCode;
@@ -13,7 +13,18 @@ use wefti_lsp::{
     build_context::BuildContext,
     compdb_sync::{self, SaveTrigger},
     eval_provider::{EvalSemanticProvider, RefreshStatus},
+    server::is_did_change,
 };
+
+/// Return the method of a notification.
+fn notification(message: &RpcMessage) -> Option<&str> {
+    match message {
+        RpcMessage::Call {
+            method, id: None, ..
+        } => Some(method),
+        _ => None,
+    }
+}
 
 enum Event {
     Message(RpcMessage),
@@ -226,40 +237,42 @@ pub(super) fn serve() -> io::Result<ExitCode> {
         })?;
 
     let mut output = io::stdout().lock();
-    while let Ok(event) = events.recv() {
+    // An event that ended a run of `didChange` notifications, to handle next.
+    let mut queued = VecDeque::new();
+    while let Some(event) = queued.pop_front().or_else(|| events.recv().ok()) {
         match event {
             Event::Message(message) => {
-                let initialized = matches!(&message, RpcMessage::Call { method, id: None, .. }
-                    if method == "initialized");
-                let saved_listfile = server.saves_workspace_listfile(&message);
-                let edited = matches!(&message, RpcMessage::Call { method, id: None, .. }
-                    if method == "textDocument/didChange");
-                let build_input = server.changes_build_input(&message);
-                let (initialize, refresh, disk_change) = match &message {
-                    RpcMessage::Call {
-                        method,
-                        id: Some(_),
-                        ..
-                    } => (method == "initialize", false, false),
-                    RpcMessage::Call {
-                        method, id: None, ..
-                    } => {
-                        let disk_change = method == "workspace/didChangeWatchedFiles";
-                        (
-                            false,
-                            disk_change
-                                || matches!(
-                                    method.as_str(),
-                                    "textDocument/didOpen"
-                                        | "textDocument/didChange"
-                                        | "textDocument/didSave"
-                                        | "textDocument/didClose"
-                                ),
-                            disk_change,
-                        )
+                // Take the `didChange` notifications that are already queued behind this
+                // one, so that a burst of edits gets one analysis and not one each.
+                let coalesce = is_did_change(&message);
+                let mut batch = vec![message];
+                while coalesce && let Ok(next) = events.try_recv() {
+                    match next {
+                        Event::Message(next) if is_did_change(&next) => batch.push(next),
+                        other => {
+                            queued.push_back(other);
+                            break;
+                        }
                     }
-                    _ => (false, false, false),
-                };
+                }
+                let notified = |name: &str| batch.iter().any(|m| notification(m) == Some(name));
+                let initialized = notified("initialized");
+                let saved_listfile = batch.iter().any(|m| server.saves_workspace_listfile(m));
+                let edited = notified("textDocument/didChange");
+                let build_input = batch.iter().any(|m| server.changes_build_input(m));
+                let initialize = batch.iter().any(|m| {
+                    matches!(m, RpcMessage::Call { method, id: Some(_), .. } if method == "initialize")
+                });
+                let disk_change = notified("workspace/didChangeWatchedFiles");
+                let refresh = disk_change
+                    || [
+                        "textDocument/didOpen",
+                        "textDocument/didChange",
+                        "textDocument/didSave",
+                        "textDocument/didClose",
+                    ]
+                    .into_iter()
+                    .any(notified);
                 if disk_change && let Some(worker) = &worker {
                     worker.provider.snapshots().invalidate();
                 }
@@ -268,7 +281,7 @@ pub(super) fn serve() -> io::Result<ExitCode> {
                 if edited && let Some(worker) = &worker {
                     worker.cancel_save();
                 }
-                for response in server.handle(message) {
+                for response in server.handle_batch(batch) {
                     super::send(&mut output, response)?;
                 }
                 if initialize

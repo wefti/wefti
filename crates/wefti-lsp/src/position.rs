@@ -103,6 +103,18 @@ impl Lines {
         Some(start + line_offset(line, position.character, encoding).0)
     }
 
+    /// Return the byte offset of `position`, clamped to the text as the LSP
+    /// specification requires. A character after the end of its line means the end of
+    /// that line, and a line after the last line means the end of the text.
+    pub(crate) fn clamped_offset(
+        &self,
+        text: &str,
+        position: Position,
+        encoding: PositionEncoding,
+    ) -> usize {
+        self.offset(text, position, encoding).unwrap_or(text.len())
+    }
+
     pub(crate) fn edit_offset(
         &self,
         text: &str,
