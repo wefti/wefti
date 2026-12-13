@@ -7,6 +7,7 @@ mod audit_cmd;
 mod build;
 mod build_cmd;
 mod cache;
+mod cache_help;
 mod ccmake;
 mod configure;
 #[cfg(test)]

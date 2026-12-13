@@ -289,34 +289,8 @@ pub(crate) fn apply(cache: &mut Cache, def: CacheDefine) {
     if let Some(entry) = cache.get_mut(&def.name)
         && (entry.help.is_empty() || def.name == b"CMAKE_INSTALL_PREFIX")
     {
-        entry.help = command_line_help(&def.name).into();
+        entry.help = crate::cache_help::builtin_help(&def.name).into();
     }
-}
-
-fn command_line_help(name: &[u8]) -> &'static str {
-    if name == b"CMAKE_INSTALL_PREFIX" {
-        return "Install directory prepended to all install() destinations. Defaults to c:/Program Files/${PROJECT_NAME} on Windows and /usr/local on UNIX; may be overridden at install time via cmake --install --prefix.";
-    }
-    if name == b"CMAKE_COMPILE_WARNING_AS_ERROR" {
-        return "Specify whether to treat warnings on compile as errors. This variable is used to initialize the COMPILE_WARNING_AS_ERROR property on all the targets.";
-    }
-    if let Some(name) = name.strip_prefix(b"CMAKE_") {
-        let has_language = |suffix: &[u8]| {
-            name.strip_suffix(suffix).is_some_and(|language| {
-                !language.is_empty()
-                    && language
-                        .iter()
-                        .all(|byte| byte.is_ascii_alphanumeric() || *byte == b'_')
-            })
-        };
-        if has_language(b"_CLANG_TIDY") {
-            return "Default value for the <LANG>_CLANG_TIDY target property; names a clang-tidy command (with arguments) run alongside compilation. Applies only when <LANG> is C, CXX, OBJC, or OBJCXX.";
-        }
-        if has_language(b"_CPPCHECK") {
-            return "Default value for the <LANG>_CPPCHECK target property; names a cppcheck command (with arguments) run alongside compilation. Applies only when <LANG> is C or CXX.";
-        }
-    }
-    "No help, variable specified on the command line."
 }
 
 pub(crate) fn insert(cache: &mut Cache, name: &[u8], value: BString, ty: Option<CacheType>) {
