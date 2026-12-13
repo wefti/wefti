@@ -389,11 +389,11 @@ impl<'a> ArchiveCache<'a> {
     }
 
     pub(crate) fn download(&self, url: &str) -> Result<Vec<u8>, FetchError> {
+        let protocols = url_protocols(url)?;
         let mut config = wefti_base::curl::CurlConfig::default();
         config
             .push(wefti_base::curl::CurlOption::Url, &[url.as_bytes()])
             .map_err(|error| invalid(format!("Invalid archive URL: {error}")))?;
-        let protocols = url_protocols(url);
         let result = run(
             self.host,
             "curl",
@@ -404,7 +404,7 @@ impl<'a> ArchiveCache<'a> {
                 "--show-error".into(),
                 "--location".into(),
                 "--proto".into(),
-                protocols.clone().into(),
+                protocols.into(),
                 "--proto-redir".into(),
                 protocols.into(),
                 "--globoff".into(),
@@ -433,22 +433,31 @@ impl<'a> ArchiveCache<'a> {
     }
 }
 
-const HTTP_OR_HTTPS: &str = "=http,https";
-
-fn url_protocols(url: &str) -> String {
-    let scheme = url
-        .split_once("://")
-        .map(|(scheme, _)| scheme.to_ascii_lowercase())
-        .filter(|scheme| {
-            scheme.starts_with(|first: char| first.is_ascii_alphabetic())
-                && scheme
-                    .bytes()
-                    .all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte))
-        })
-        .unwrap_or_default();
-    match scheme.as_str() {
-        "" | "http" => HTTP_OR_HTTPS.into(),
-        scheme => format!("={scheme}"),
+/// Return the curl protocol list for an archive URL, for the transfer and
+/// its redirects.
+///
+/// An archive comes from `http`, `https`, `ftp`, or `ftps`. An `http` URL can
+/// go to `https`, and a URL without a scheme uses `http` or `https`. Each
+/// other scheme gives an error before curl starts. This includes `file`,
+/// `gopher`, `smb`, and the curl keywords `all` and `default`.
+fn url_protocols(url: &str) -> Result<&'static str, FetchError> {
+    let Some((scheme, _)) = url.split_once("://").filter(|(scheme, _)| {
+        scheme.starts_with(|first: char| first.is_ascii_alphabetic())
+            && scheme
+                .bytes()
+                .all(|byte| byte.is_ascii_alphanumeric() || b"+-.".contains(&byte))
+    }) else {
+        return Ok("=http,https");
+    };
+    match scheme.to_ascii_lowercase().as_str() {
+        "http" => Ok("=http,https"),
+        "https" => Ok("=https"),
+        "ftp" => Ok("=ftp"),
+        "ftps" => Ok("=ftps"),
+        _ => Err(invalid(format!(
+            "Archive URL scheme `{}` is not supported. Use http, https, ftp, or ftps.",
+            scheme.escape_debug()
+        ))),
     }
 }
 

@@ -1085,6 +1085,43 @@ fn git_mirror_refuses_a_cache_root_that_other_users_can_write()
 }
 
 #[test]
+fn archive_download_rejects_other_schemes_before_curl() -> Result<(), Box<dyn std::error::Error>> {
+    let host = host();
+    let store = Store::new(&host, config())?;
+    let cache = ArchiveCache::new(&host, &store);
+    let runs = Arc::new(AtomicUsize::new(0));
+    let count = Arc::clone(&runs);
+    host.set_command_handler(move |_, _, _| {
+        count.fetch_add(1, Ordering::SeqCst);
+        Ok(RunOutput {
+            results: vec![ProcessResult::Exited(0)],
+            stdout: b"payload".to_vec(),
+            stderr: Vec::new(),
+        })
+    })?;
+    for url in [
+        "all://example.invalid/a.tar.gz",
+        "ALL://example.invalid/a.tar.gz",
+        "default://example.invalid/a.tar.gz",
+        "file:///etc/passwd",
+        "gopher://127.0.0.1:6379/_FLUSHALL",
+        "smb://example.invalid/share/a.tar.gz",
+        "dict://example.invalid:11211/stat",
+        "scp://example.invalid/a.tar.gz",
+    ] {
+        let error = cache.fetch(url, None).err().map(|error| error.to_string());
+        assert!(
+            error
+                .as_deref()
+                .is_some_and(|text| text.contains("is not supported")),
+            "{url}: {error:?}"
+        );
+    }
+    assert_eq!(runs.load(Ordering::SeqCst), 0);
+    Ok(())
+}
+
+#[test]
 fn archive_download_limits_redirects_to_the_url_protocol() -> Result<(), Box<dyn std::error::Error>>
 {
     let host = host();
@@ -1119,7 +1156,7 @@ fn archive_download_limits_redirects_to_the_url_protocol() -> Result<(), Box<dyn
         ("http://example.invalid/c.tar.gz", "=http,https"),
         ("example.invalid/d.tar.gz?next=file://e", "=http,https"),
         ("ftp://example.invalid/f.tar.gz", "=ftp"),
-        ("file:///srv/g.tar.gz", "=file"),
+        ("FTPS://example.invalid/g.tar.gz", "=ftps"),
     ];
     for (url, _) in cases {
         cache.fetch(url, None)?;
