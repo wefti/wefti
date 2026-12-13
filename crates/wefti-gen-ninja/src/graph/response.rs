@@ -244,17 +244,28 @@ impl Graph<'_> {
             .iter()
             .filter(|span| move_libraries && !is_objects(span.role))
             .collect();
-        // CMake separates the empty `<LINK_PATH>` from the libraries.
+        // CMake writes `$in_newline $LINK_PATH $LINK_LIBRARIES`, so an empty
+        // `<LINK_PATH>` leaves two spaces before the libraries. The library
+        // value of the resolver starts with the link path, and an empty link
+        // path leaves a leading space. That space is a second space before the
+        // first library span in the command.
         let mut libraries = if move_libraries {
             b" ".to_vec()
         } else {
             Vec::new()
         };
-        if move_libraries && library_spans.is_empty() {
+        let empty_link_path = library_spans.first().is_none_or(|span| {
+            invocation_shell
+                .get(..span.shell.start)
+                .is_some_and(|before| before.ends_with(b"  "))
+        });
+        if move_libraries && empty_link_path {
             libraries.push(b' ');
         }
-        for span in &library_spans {
-            libraries.push(b' ');
+        for (index, span) in library_spans.iter().enumerate() {
+            if index > 0 {
+                libraries.push(b' ');
+            }
             libraries.extend_from_slice(invocation_shell.get(span.shell.clone())?);
         }
         let mut shortened = invocation.clone();

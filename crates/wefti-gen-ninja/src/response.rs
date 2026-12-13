@@ -1081,30 +1081,43 @@ mod tests {
     fn forced_posix_link_writes_objects_and_libraries_in_cmake_form() -> Result<(), GenError> {
         use wefti_resolve::{LinkResponse, LinkStep, ResponseQuoting, ResponseRole, ResponseSpan};
 
-        let shell = "cc -O2 a.o b.o -o app  -L/lib  libx.a";
-        let span = |role, argv: Range<usize>, text: &str| -> Option<ResponseSpan> {
-            let start = shell.find(text)?;
-            Some(ResponseSpan {
-                role,
-                argv,
-                shell: start..start + text.len(),
-            })
-        };
-        for (libraries, command, contents) in [
+        // CMake 4.5.1 writes `$in_newline $LINK_PATH $LINK_LIBRARIES`. The
+        // first two commands have an empty link path and `-L/lib` in the
+        // libraries. The resolver puts a link path first, after one space.
+        for (shell, library_text, libraries, command, contents) in [
             (
+                "cc -O2 a.o b.o -o app  -L/lib  libx.a",
+                "-L/lib  libx.a",
                 None,
                 "cc -O2 @CMakeFiles/app.rsp -o app && :",
                 "$  -L/lib  libx.a",
             ),
             (
+                "cc -O2 a.o b.o -o app  -L/lib  libx.a",
+                "-L/lib  libx.a",
                 Some(false),
                 "cc -O2 @CMakeFiles/app.rsp -o app  -L/lib  libx.a && :",
                 "",
             ),
+            (
+                "cc -O2 a.o b.o -o app -L/lib libx.a",
+                "-L/lib libx.a",
+                None,
+                "cc -O2 @CMakeFiles/app.rsp -o app && :",
+                "$ -L/lib libx.a",
+            ),
         ] {
+            let span = |role, argv: Range<usize>, text: &str| -> Option<ResponseSpan> {
+                let start = shell.find(text)?;
+                Some(ResponseSpan {
+                    role,
+                    argv,
+                    shell: start..start + text.len(),
+                })
+            };
             let spans = [
                 span(ResponseRole::Objects, 2..4, "a.o b.o"),
-                span(ResponseRole::Libraries, 6..8, "-L/lib  libx.a"),
+                span(ResponseRole::Libraries, 6..8, library_text),
             ];
             let build = forced_manifest(wefti_resolve::BuildStep::Link {
                 inputs: args(&["a.o", "b.o"]),
