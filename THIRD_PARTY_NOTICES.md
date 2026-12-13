@@ -15,6 +15,7 @@ Wefti also bundles and attributes the following permissively licensed third-part
 - `crates/wefti-diag/src/generated_policies.rs` contains policy metadata and help titles from CMake 4.5.1.
 - `crates/wefti-lsp/src/generated_catalog.rs` contains summaries and signatures from CMake Help and module documentation.
 - `crates/wefti-commands/src/targets/generated_init.rs` contains target property and initializer variable pairs from CMake Help.
+- `crates/wefti-cli/src/generated_cache_help.rs` contains the built-in help strings of cache entries from CMake 4.5.1. `tools/gen/gen_cache_help.py` generates it.
 - `crates/wefti-cpack/src/gen/apk.rs` and `crates/wefti-cpack/src/gen/apk/` reproduce diagnostic wording and module line references from CMake 4.5.1's `CPackAPK.cmake` and `CPackAPKMaven.cmake` for drop-in CLI parity.
 - **Full licence & contributors:**
   - `third_party/licences/CMake-BSD-3-Clause.txt`

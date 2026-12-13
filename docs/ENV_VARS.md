@@ -125,7 +125,7 @@ The `wefti` program never reads `WEFTI_ORACLE_CMAKE` and never runs upstream `cm
 
 | Variable | Effect |
 | --- | --- |
-| `WEFTI_ORACLE_CMAKE` | Companion-only default path to a reference CMake 4.5.1 executable read by `wefti-verify` when `--oracle` is omitted, and by `wefti-harness` and measurement scripts. |
+| `WEFTI_ORACLE_CMAKE` | Companion-only default path to a reference CMake 4.5.1 executable read by `wefti-verify` when `--oracle` is omitted, and by `wefti-harness`, measurement scripts, `tools/gen/gen_policies.py`, and `tools/gen/gen_cache_help.py`. |
 | `WEFTI_VERIFY_TIMEOUT` | Default overall wall-clock timeout in seconds for `wefti verify` (default 600, overridden by `--timeout`). |
 | `WEFTI_VERIFY_NINJA` | Absolute path to an independent trusted `ninja` executable outside the source and scratch trees for `wefti-verify` dry-run checks. |
 | `WEFTI_ROOT` | Repository root used by `wefti-harness` to locate test cases, baselines, and staged tools (default current directory). |

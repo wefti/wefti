@@ -22,6 +22,7 @@ The crate versions and licence expressions below come from the locked Cargo grap
 | Policy registry | CMake 4.5.1 | `BSD-3-Clause` | `crates/wefti-diag/src/generated_policies.rs` | Supply policy metadata and titles from CMake help output |
 | Language server catalog | CMake 4.5.1 | `BSD-3-Clause` | `crates/wefti-lsp/src/generated_catalog.rs` | Supply summaries and signatures from CMake help and module docs for editor queries |
 | Target property initializer table | CMake 4.5.1 | `BSD-3-Clause` | `crates/wefti-commands/src/targets/generated_init.rs` | Supply target property and initializer variable pairs from CMake help |
+| Cache entry help table | CMake 4.5.1 | `BSD-3-Clause` | `crates/wefti-cli/src/generated_cache_help.rs` | Supply the built-in help strings of `-D` and preset cache entries. `tools/gen/gen_cache_help.py` reads them from oracle configure runs |
 
 The [third-party notices](../THIRD_PARTY_NOTICES.md#1-cmake-451-modules-templates-help-and-derived-tables-bsd-3-clause) list the CMake licence and contributor files.
 
