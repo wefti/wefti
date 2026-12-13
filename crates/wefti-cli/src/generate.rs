@@ -213,7 +213,9 @@ fn read_generation_variables(
     let mut cx = interp.cx();
     cx.var(b"CMAKE_INSTALL_PREFIX");
     cx.var(b"CMAKE_STAGING_PREFIX");
-    let _ = cx.var_or_empty(b"CMAKE_BUILD_TYPE");
+    if !kind.multi_config() {
+        let _ = cx.var_or_empty(b"CMAKE_BUILD_TYPE");
+    }
     for name in [
         b"CMAKE_SKIP_INSTALL_RULES".as_slice(),
         b"CMAKE_INSTALL_SO_NO_EXE",
@@ -1070,14 +1072,9 @@ fn write_common(
         .map_or(b"/usr/local".as_slice(), |value| value.as_slice());
     let staging = interp.cx().var(b"CMAKE_STAGING_PREFIX");
     let install_prefix = staging.as_ref().map_or(prefix, |value| value.as_slice());
-    let configuration = interp.cx().var_or_empty(b"CMAKE_BUILD_TYPE");
-    let configuration = if configuration.is_empty()
-        && interp
-            .cx()
-            .project()
-            .generator
-            .is_some_and(|kind| kind.multi_config())
-    {
+    // A multi-config generator ignores `CMAKE_BUILD_TYPE`. The install script
+    // then uses the first of these configurations that the build has.
+    let configuration = if generator.multi_config() {
         [
             b"Release".as_slice(),
             b"MinSizeRel",
@@ -1087,10 +1084,11 @@ fn write_common(
         .iter()
         .find_map(|name| result.configs.iter().find(|config| config.matches(name)))
         .or_else(|| result.configs.first())
-        .map_or(configuration.as_slice(), |config| config.0.as_slice())
+        .map_or(BString::default(), |config| config.0.clone())
     } else {
-        configuration.as_slice()
+        interp.cx().var_or_empty(b"CMAKE_BUILD_TYPE")
     };
+    let configuration = configuration.as_slice();
     let supplementary =
         common::write_supplementary_outputs(interp.cx().project(), result, host, bin)?;
     let (mut manifest, export_files) = write_exports(result, bin, prefix, host)?;

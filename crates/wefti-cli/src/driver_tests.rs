@@ -307,6 +307,50 @@ file(GENERATE OUTPUT "config-$<CONFIG>.txt" CONTENT "$<TARGET_PROPERTY:TYPE>" TA
 }
 
 #[test]
+fn multi_config_generators_ignore_the_build_type() {
+    let host = project_host();
+    host.seed_file(
+        Path::new("/work/CMakeLists.txt"),
+        b"cmake_minimum_required(VERSION 3.10)\nproject(example NONE)\ninstall(FILES CMakeLists.txt DESTINATION share)\n",
+    )
+    .unwrap();
+    let args = [
+        "cmake",
+        "-S",
+        ".",
+        "-B",
+        "out",
+        "-G",
+        "Ninja Multi-Config",
+        "-DCMAKE_BUILD_TYPE=Debug",
+    ];
+    assert_eq!(
+        invoke(&host, &args),
+        0,
+        "{}",
+        host.stream_bytes(Stream::Stderr)
+    );
+    let script = host
+        .read(
+            Path::new("/work/out/cmake_install.cmake"),
+            ReadRange::All { limit: 16384 },
+        )
+        .unwrap();
+    let script = BString::from(script).to_string();
+    assert!(
+        script.contains("set(CMAKE_INSTALL_CONFIG_NAME \"Release\")"),
+        "{script}"
+    );
+    let stderr = host.stream_bytes(Stream::Stderr).to_string();
+    assert!(
+        stderr.contains(
+            "CMake Warning (unused-cli):\n  Manually-specified variables were not used by the project:\n\n    CMAKE_BUILD_TYPE\n"
+        ),
+        "{stderr}"
+    );
+}
+
+#[test]
 fn configure_enables_debug_trycompile_for_flag_and_preset() {
     for args in [
         vec![
