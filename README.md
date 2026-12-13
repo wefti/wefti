@@ -105,6 +105,8 @@ Wefti supports CMake Presets v13, the CMake File API, and projects that use `vcp
 - CTest skips tests with missing `REQUIRED_FILES` and reports the missing file. Parallel runs start the ready tests that fit within the job limit before they print results.
 - CPack resolves relative `include()` paths in install scripts from the CPack working directory. The macOS `DragNDrop`, `Bundle`, and `productbuild` generators group components into one package by default.
 - `wefti build` can build a target that shares its name with a regular subdirectory. `wefti test` reports an error if the selected directory has no `CTestTestfile.cmake`.
+- `wefti sbom` takes FetchContent sources from the download records in the build tree. `wefti audit` reports a `FetchContent_Declare` source that differs from `wefti.lock`.
+- `wefti lsp --stdio` starts the language server when the current directory has an `lsp/` subdirectory. The playground evaluates `file(GENERATE)` and shows the file and line of each error.
 
 See the [release notes](https://github.com/wefti/wefti/releases/tag/v0.4.1) for more changes.
 

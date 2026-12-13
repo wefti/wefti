@@ -13,13 +13,14 @@ The architecture guide explains the crates and how data moves between them. The 
 1. Use the Rust toolchain in `rust-toolchain.toml`, which is Rust 1.99.1 with `rustfmt` and `clippy`. `rustup` installs it when you first run a Cargo command in the repository.
 2. Install Python 3.12 or later for the scripts in `tools/`.
 3. Install Ninja to run the generator and corpus tests.
-4. Load the environment in each new shell.
+4. Install Node.js 22 or later for the website tests and the editor extensions.
+5. Load the environment in each new shell.
 
    ```sh
    source env/env.sh
    ```
 
-5. Download the CMake 4.5.1 oracle for the differential tests.
+6. Download the CMake 4.5.1 oracle for the differential tests.
 
    ```sh
    scripts/fetch-oracle.sh
@@ -163,10 +164,16 @@ If you touch `wefti-gen-xcode` or `wefti-gen-vs`, run Clippy with the cross-plat
 cargo clippy -p wefti-cli --features vs-cross,xcode-cross --all-targets -- -D warnings
 ```
 
-For a change to the website or its metrics, run the site checks. For a change to packaging, run the manifest checks.
+For a change to the website or its metrics, run the site checks.
 
 ```sh
 python3 -m unittest discover -s tools/measure -p 'test_site_seo.py'
+node --test tools/measure/site_*.test.mjs
+```
+
+For a change to packaging, run the manifest checks.
+
+```sh
 python3 -m unittest discover -s tools/measure -p 'test_generate_manifests.py'
 ```
 

@@ -27,7 +27,7 @@ If `AGENTS.local.md` exists in the repository root, read it before you start. It
 
 ## Set up
 
-Install the Rust toolchain, Python, and Ninja first. [`CONTRIBUTING.md`](CONTRIBUTING.md#set-up) gives the versions.
+Install the Rust toolchain, Python, Ninja, and Node.js first. [`CONTRIBUTING.md`](CONTRIBUTING.md#set-up) gives the versions.
 
 1. Load the environment in each new shell.
 
@@ -94,7 +94,7 @@ Some changes need one more check.
 | If you change | Also run |
 | --- | --- |
 | `wefti-gen-xcode` or `wefti-gen-vs` | `cargo clippy -p wefti-cli --features vs-cross,xcode-cross --all-targets -- -D warnings` |
-| A file in `site/`, or a number that the site shows | `python3 -m unittest discover -s tools/measure -p test_site_seo.py` |
+| A file in `site/`, or a number that the site shows | `python3 -m unittest discover -s tools/measure -p test_site_seo.py` and `node --test tools/measure/site_*.test.mjs` |
 | A file in `tools/` or `scripts/` | The Python tool tests in the table above |
 | A file in `packaging/` | `python3 -m unittest discover -s tools/measure -p test_generate_manifests.py` |
 | Upstream `Tests/RunCMake` behavior | `tools/measure/runcmake_eval.py` for the affected suites |
