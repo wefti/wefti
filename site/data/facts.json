@@ -451,14 +451,14 @@
       },
       {
         "channel": "PyPI engine",
-        "status": "pending",
-        "verificationUrl": "https://github.com/wefti/wefti/actions/runs/49226399618/job/151475793723",
+        "status": "public",
+        "verificationUrl": "https://pypi.org/project/wefti/0.4.3/",
         "checkedAt": "2026-12-14"
       },
       {
         "channel": "PyPI compatibility commands",
-        "status": "pending",
-        "verificationUrl": "https://github.com/wefti/wefti/actions/runs/49226399618/job/151475793723",
+        "status": "public",
+        "verificationUrl": "https://pypi.org/project/wefti-cmake/0.4.3/",
         "checkedAt": "2026-12-14"
       },
       {
