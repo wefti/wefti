@@ -69,11 +69,17 @@ pub fn write(
     if let Some(on_commit) = on_commit {
         on_commit(true);
     }
-    let committed = commit_generated_files(&evaluated.files, host);
+    let mut generated = Vec::with_capacity(evaluated.files.len());
+    let mut write_errors = Vec::new();
+    for file in &evaluated.files {
+        match commit_generated_files(std::slice::from_ref(file), host) {
+            Ok(paths) => generated.extend(paths),
+            Err(error) => write_errors.push(error),
+        }
+    }
     if let Some(on_commit) = on_commit {
         on_commit(false);
     }
-    let generated = committed?;
     for path in generated {
         let bpath = wefti_host::path::from_native(&path);
         let normalized = wefti_base::path_lex::Lexical::new(&bpath).normalize();
@@ -104,6 +110,11 @@ pub fn write(
             &format!(
                 "Evaluation output file\n  \"{path}\"\ndepends on the sources of a target it is used in.  This is a dependency loop and is not allowed."
             ),
+        ));
+    }
+    for error in write_errors {
+        errors.push(GenError::Invalid(
+            format!("\nCMake Error: {error}\n").into(),
         ));
     }
     if let Some(error) = combine_errors(errors) {

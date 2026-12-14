@@ -1036,3 +1036,74 @@ CMake Generate step failed.  Build files cannot be regenerated correctly.
         assert!(!exists(&host, &format!("/work/out/{name}")), "{name}");
     }
 }
+
+/// An unwritable `file(GENERATE)` output path (such as a parent path that is
+/// a regular file, or an invalid filename on Windows) must not discard earlier
+/// expression errors or stop subsequent valid outputs from being written.
+#[test]
+fn file_generate_write_error_preserves_expression_errors_and_other_outputs() {
+    let host = new_host();
+    seed(&host, "/work/out/blocked", "blocker\n");
+    seed(
+        &host,
+        "/work/CMakeLists.txt",
+        r#"cmake_minimum_required(VERSION 4.5)
+project(p NONE)
+add_library(foo INTERFACE)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/blocked/bad.cpp" CONTENT "$<TARGET_OBJECTS:foo>")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/good.txt" CONTENT "hello\n")
+"#,
+    );
+    let result = cmake(&host, &["-S", ".", "-B", "out", "-G", "Ninja"]);
+    assert_eq!(result.code, 1, "{}", result.stderr);
+    let expr_pos = result
+        .stderr
+        .find("Error evaluating generator expression:")
+        .expect(&result.stderr);
+    let write_pos = result
+        .stderr
+        .find("CMake Error: cannot write")
+        .expect(&result.stderr);
+    assert!(
+        expr_pos < write_pos,
+        "expression error must precede write error:\n{}",
+        result.stderr
+    );
+    assert!(
+        result.stderr.contains("$<TARGET_OBJECTS:foo>"),
+        "{}",
+        result.stderr
+    );
+    assert!(
+        result.stdout.contains("-- Generating done"),
+        "{}",
+        result.stdout
+    );
+    let nl = if cfg!(windows) { "\r\n" } else { "\n" };
+    assert_eq!(read(&host, "/work/out/good.txt"), format!("hello{nl}"));
+
+    let host2 = new_host();
+    seed(&host2, "/work/out/blocked", "blocker\n");
+    seed(
+        &host2,
+        "/work/CMakeLists.txt",
+        r#"cmake_minimum_required(VERSION 4.5)
+project(p NONE)
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/blocked/bad.cpp" CONTENT "x\n")
+file(GENERATE OUTPUT "${CMAKE_CURRENT_BINARY_DIR}/good.txt" CONTENT "hello\n")
+"#,
+    );
+    let result2 = cmake(&host2, &["-S", ".", "-B", "out", "-G", "Ninja"]);
+    assert_eq!(result2.code, 1, "{}", result2.stderr);
+    assert!(
+        result2.stderr.contains("CMake Error: cannot write"),
+        "{}",
+        result2.stderr
+    );
+    assert!(
+        result2.stdout.contains("-- Generating done"),
+        "{}",
+        result2.stdout
+    );
+    assert_eq!(read(&host2, "/work/out/good.txt"), format!("hello{nl}"));
+}
