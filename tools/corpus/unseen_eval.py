@@ -38,6 +38,7 @@ import re
 import shutil
 import sys
 import tempfile
+import time
 import tomllib
 import xml.etree.ElementTree as ET
 
@@ -987,6 +988,23 @@ def parse_args(argv=None):
     return parser, args
 
 
+CLEANUP_DELAYS = (0.2, 0.5, 1.0)
+
+
+def remove_scratch(work):
+    """Remove a scratch directory, retrying briefly if a late child write causes ENOTEMPTY."""
+    for delay in CLEANUP_DELAYS:
+        try:
+            shutil.rmtree(work)
+            return True
+        except FileNotFoundError:
+            return True
+        except OSError:
+            time.sleep(delay)
+    shutil.rmtree(work, ignore_errors=True)
+    return not os.path.lexists(work)
+
+
 def evaluate_manifest(args, manifest):
     """Evaluate the selected projects. Return the rows of each split, the tool environment, and the identity."""
     args.schema_version = manifest.schema_version
@@ -1000,7 +1018,8 @@ def evaluate_manifest(args, manifest):
     if not projects:
         raise ValueError("The selection contains no projects.")
     environment = None
-    with tempfile.TemporaryDirectory(prefix="wefti-unseen-tools-", dir=SCRATCH) as directory:
+    with tempfile.TemporaryDirectory(prefix="wefti-unseen-tools-", dir=SCRATCH,
+                                     ignore_cleanup_errors=True) as directory:
         envs, tool_paths = setup_paths(Path(directory).resolve(), args)
         identity = run_identity(tool_paths, args)
         if manifest.schema_version >= 2:
@@ -1011,12 +1030,15 @@ def evaluate_manifest(args, manifest):
             details = split == "dev" or args.show_holdout_details
             if details:
                 print(f'Evaluate {project["name"]}.', flush=True)
-            with tempfile.TemporaryDirectory(prefix="wefti-unseen-project-", dir=SCRATCH) as work:
+            work = tempfile.mkdtemp(prefix="wefti-unseen-project-", dir=SCRATCH)
+            try:
                 try:
                     result = evaluate(project, Path(work).resolve(), args, envs, tool_paths)
                 except (OSError, KeyError, TypeError, ValueError) as error:
                     result = {"name": project["name"], "levels": {},
                               "failure_category": "evaluation", "error": str(error)}
+            finally:
+                remove_scratch(work)
             rows[split].append(result if details else public_record(result, manifest.schema_version))
     return rows, environment, identity
 

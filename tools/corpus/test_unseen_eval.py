@@ -1131,5 +1131,27 @@ class L3GeneratorsWorkflowTest(unittest.TestCase):
                 self.assertEqual(args.arch, "x64" if generator.startswith("Visual Studio") else None)
 
 
+class RemoveScratchTests(unittest.TestCase):
+    def test_retries_and_survives_enotempty_without_aborting(self) -> None:
+        with tempfile.TemporaryDirectory() as tmp:
+            target = Path(tmp) / "project"
+            target.mkdir()
+            calls = 0
+            real_rmtree = unseen_eval.shutil.rmtree
+
+            def busy_then_ok(path, ignore_errors=False, **kwargs):
+                nonlocal calls
+                calls += 1
+                if calls == 1:
+                    raise OSError(66, "Directory not empty", str(path))
+                return real_rmtree(path, ignore_errors=ignore_errors, **kwargs)
+
+            with mock.patch.object(unseen_eval.shutil, "rmtree", busy_then_ok), \
+                    mock.patch.object(unseen_eval.time, "sleep"):
+                self.assertTrue(unseen_eval.remove_scratch(target))
+            self.assertEqual(calls, 2)
+            self.assertFalse(target.exists())
+
+
 if __name__ == "__main__":
     unittest.main()
