@@ -37,22 +37,22 @@ Turn off other CMake extensions and language servers in the same project, so tha
 
 ## VS Code
 
-The extension adds syntax highlighting, the language server, formatting, and configure debugging. It can find Wefti on `PATH`. Download `wefti-0.4.2.vsix` from GitHub Releases. [v0.4.2 VSIX](https://github.com/wefti/wefti/releases/download/v0.4.2/wefti-0.4.2.vsix)
+The extension adds syntax highlighting, the language server, formatting, and configure debugging. It can find Wefti on `PATH`. Download `wefti-0.4.3.vsix` from GitHub Releases. [v0.4.3 VSIX](https://github.com/wefti/wefti/releases/download/v0.4.3/wefti-0.4.3.vsix)
 
 ```sh
-code --install-extension wefti-0.4.2.vsix
+code --install-extension wefti-0.4.3.vsix
 ```
 
 The extension guide covers format on save, debugging, and how to build the VSIX from source. [VS Code extension](vscode/README.md)
 
 ## Cursor, VSCodium, and Windsurf
 
-These editors use the same VSIX. Install the v0.4.2 release package with the command of your editor. Publishing to the Visual Studio Marketplace and Open VSX is pending for v0.4.2.
+These editors use the same VSIX. Install the v0.4.3 release package with the command of your editor. Publishing to the Visual Studio Marketplace and Open VSX is pending for v0.4.3.
 
 ```sh
-cursor --install-extension wefti-0.4.2.vsix
-codium --install-extension wefti-0.4.2.vsix
-windsurf --install-extension wefti-0.4.2.vsix
+cursor --install-extension wefti-0.4.3.vsix
+codium --install-extension wefti-0.4.3.vsix
+windsurf --install-extension wefti-0.4.3.vsix
 ```
 
 ## Zed
@@ -134,7 +134,7 @@ Use `--no-motion` with `wefti test` for plain output in the editor terminal. See
 ```yaml
 repos:
   - repo: https://github.com/wefti/wefti
-    rev: v0.4.2
+    rev: v0.4.3
     hooks:
       - id: wefti-fmt
       - id: wefti-lint

@@ -33,9 +33,9 @@ On GitHub Actions, use the setup action to install Wefti and enable GitHub Actio
 
 ```yaml
 - id: wefti
-  uses: wefti/wefti/actions/setup-wefti@v0.4.2
+  uses: wefti/wefti/actions/setup-wefti@v0.4.3
   with:
-    version: v0.4.2
+    version: v0.4.3
 - run: wefti -S . -B build
   env:
     ACTIONS_RUNTIME_TOKEN: ${{ steps.wefti.outputs.cache-token }}
@@ -151,9 +151,9 @@ jobs:
       key: ${{ steps.key.outputs.key }}
     steps:
       - uses: actions/checkout@v4
-      - uses: wefti/wefti/actions/setup-wefti@v0.4.2
+      - uses: wefti/wefti/actions/setup-wefti@v0.4.3
         with:
-          version: v0.4.2
+          version: v0.4.3
           cache: 'false'
       - name: Cache key
         id: key
@@ -182,9 +182,9 @@ jobs:
         shard: [1, 2, 3]
     steps:
       - uses: actions/checkout@v4
-      - uses: wefti/wefti/actions/setup-wefti@v0.4.2
+      - uses: wefti/wefti/actions/setup-wefti@v0.4.3
         with:
-          version: v0.4.2
+          version: v0.4.3
           cache: 'false'
       - uses: actions/download-artifact@v4
         with:

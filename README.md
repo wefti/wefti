@@ -8,27 +8,27 @@
 
 # Wefti
 
-Wefti v0.4.2 is a Rust replacement for CMake 4.5.1. Configure, build, test, and package projects with your existing `CMakeLists.txt` and `CMakePresets.json`. Use `wefti` for the built-in Ninja executor, live test progress, and tools to inspect or edit CMake files. Use the `cmake`, `ctest`, `cpack`, and `ccmake` commands to run Wefti in CMake compatibility mode. [v0.4.2 release](https://github.com/wefti/wefti/releases/tag/v0.4.2)
+Wefti v0.4.3 is a Rust replacement for CMake 4.5.1. Configure, build, test, and package projects with your existing `CMakeLists.txt` and `CMakePresets.json`. Use `wefti` for the built-in Ninja executor, live test progress, and tools to inspect or edit CMake files. Use the `cmake`, `ctest`, `cpack`, and `ccmake` commands to run Wefti in CMake compatibility mode. [v0.4.3 release](https://github.com/wefti/wefti/releases/tag/v0.4.3)
 
 ## Install
 
 On macOS or Linux, use Bash, Python 3, and `curl`. The installer checks the archive's SHA-256 checksum. The last command adds Wefti to `PATH` for the current shell.
 
 ```sh
-curl -fsSLO https://raw.githubusercontent.com/wefti/wefti/v0.4.2/scripts/install.sh
-bash install.sh --version 0.4.2
+curl -fsSLO https://raw.githubusercontent.com/wefti/wefti/v0.4.3/scripts/install.sh
+bash install.sh --version 0.4.3
 export PATH="$HOME/.local/bin:$PATH"
 ```
 
 On Windows, use PowerShell 5.1 or later. The installer checks the archive's checksum and installs Wefti in `%LOCALAPPDATA%\wefti` by default.
 
 ```powershell
-Invoke-WebRequest https://raw.githubusercontent.com/wefti/wefti/v0.4.2/scripts/install.ps1 -UseBasicParsing -OutFile install.ps1
-.\install.ps1 -Version 0.4.2
+Invoke-WebRequest https://raw.githubusercontent.com/wefti/wefti/v0.4.3/scripts/install.ps1 -UseBasicParsing -OutFile install.ps1
+.\install.ps1 -Version 0.4.3
 $env:Path = "$env:LOCALAPPDATA\wefti\bin;$env:Path"
 ```
 
-Run `wefti --version` to check the install. The first line shows `cmake version 4.5.1`. The second line shows `wefti 0.4.2`.
+Run `wefti --version` to check the install. The first line shows `cmake version 4.5.1`. The second line shows `wefti 0.4.3`.
 
 The release has x64 and Arm64 archives for macOS, Linux, and Windows. For Homebrew, Scoop, PyPI, Nix, source builds, or instructions to verify an archive, see the [install guide](https://wefti.dev/install.html) and [packaging guide](packaging/README.md). Run `wefti self-update` to update an install from a script or archive.
 
@@ -68,7 +68,7 @@ Use `ascii` for ASCII art. Use `--no-motion` for one run or `WEFTI_PROGRESS=off`
 
 ### Use compatibility commands
 
-Run `wefti shim enable`. This creates launchers for `cmake`, `ctest`, `cpack`, and `ccmake`. Run the command it prints to put the shim directory first on `PATH`. Check that `cmake --version` shows `wefti 0.4.2` on its second line.
+Run `wefti shim enable`. This creates launchers for `cmake`, `ctest`, `cpack`, and `ccmake`. Run the command it prints to put the shim directory first on `PATH`. Check that `cmake --version` shows `wefti 0.4.3` on its second line.
 
 Run these commands from the same project directory. Use a separate build directory to keep the two configurations independent.
 
@@ -82,7 +82,7 @@ If your project enables CPack, run `cpack --config CPackConfig.cmake` from `buil
 
 ## Contents
 
-[Compatibility and native tools](#compatibility-and-native-tools) · [Fixes in v0.4.2](#fixes-in-v042) · [Modes and troubleshooting](#modes-and-troubleshooting) · [Limits](#intentional-differences-and-limits) · [Verification results](#status) · [Reproduce verification](#reproduce-verification-locally) · [Documentation and licence](#documentation-and-licence)
+[Compatibility and native tools](#compatibility-and-native-tools) · [Fixes in v0.4.3](#fixes-in-v043) · [Modes and troubleshooting](#modes-and-troubleshooting) · [Limits](#intentional-differences-and-limits) · [Verification results](#status) · [Reproduce verification](#reproduce-verification-locally) · [Documentation and licence](#documentation-and-licence)
 
 ## Compatibility and native tools
 
@@ -101,16 +101,11 @@ Wefti supports CMake Presets v13, the CMake File API, and projects that use `vcp
 | Record and check project dependencies | [`wefti sbom` and `wefti audit`](docs/TOOLING.md#dependency-inventory-and-audit) |
 | Inspect targets and packages in your editor | [`wefti-lsp`](docs/TOOLING.md#language-server) |
 
-## Fixes in v0.4.2
+## Fixes in v0.4.3
 
-- `wefti build` starts the ready edge on the longest dependency chain first, as Ninja 1.13.2 does. A failure prints the Ninja 1.13.2 `FAILED:` lines and the `ninja: build stopped:` reason.
-- Configure checks a preset generator as it checks `-G`. A `.m` file compiles as Objective-C when the project enables `OBJC` after `C`. `-D` and preset cache entries get the CMake 4.5.1 help strings.
-- File API reply names use SHA3-256, as CMake 4.5.1 does. Instrumentation JSON uses the CMake 4.5.1 layout. `cmake -E tar --mtime=` reads CMake free-form dates. An `install(EXPORT)` reinstall removes stale per-configuration export files.
-- The progress scenes of `wefti build` and `wefti test` advance with the count of finished jobs. For example, the `weaver` bird adds to its nest as each job finishes.
-- `--hermetic=strict` rejects a child configure, an unchecked child process, and an unchecked `cmake -E` tool. `file(DOWNLOAD)` and `file(UPLOAD)` accept only the `http`, `https`, `ftp`, `ftps`, and `file` schemes.
-- The `setup-wefti` action keeps the runner token out of `GITHUB_ENV`. Set the `cache-token` output as `ACTIONS_RUNTIME_TOKEN` in each step that runs Wefti. The playground limits request size, configure time, and output size.
+- `file(GENERATE)` reports generator-expression errors before output write errors, as CMake 4.5.1 does. When Wefti cannot write one output file, it still writes the other valid outputs.
 
-See the [release notes](https://github.com/wefti/wefti/releases/tag/v0.4.2) for more changes.
+See the [release notes](https://github.com/wefti/wefti/releases/tag/v0.4.3) for more changes.
 
 ## Modes and troubleshooting
 

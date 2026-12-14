@@ -4,9 +4,9 @@ This action installs Wefti on Linux, macOS, and Windows. It runs on Node.js 24 a
 
 ```yaml
 - id: wefti
-  uses: wefti/wefti/actions/setup-wefti@v0.4.2
+  uses: wefti/wefti/actions/setup-wefti@v0.4.3
   with:
-    version: v0.4.2
+    version: v0.4.3
 - run: wefti -S . -B build
   env:
     ACTIONS_RUNTIME_TOKEN: ${{ steps.wefti.outputs.cache-token }}
@@ -17,7 +17,7 @@ Set `version` to pin the installed release. The `uses` tag pins the action code.
 
 | Input | Default | Effect |
 | --- | --- | --- |
-| `version` | `latest` | Install the latest release or an exact version, such as `v0.4.2`. |
+| `version` | `latest` | Install the latest release or an exact version, such as `v0.4.3`. |
 | `sha256` | empty | Use this checksum for the runner's archive. If empty, use the published checksum. |
 | `cache` | `true` | Enable the local probe cache and GitHub Actions Cache v2. |
 | `cache-trust` | `scoped` | Use `scoped`, `pinned`, or `signed`. Signed mode uses `WEFTI_CACHE_REMOTE_KEY` from the configure step. |

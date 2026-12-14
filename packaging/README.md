@@ -20,19 +20,19 @@ irm https://wefti.dev/install.ps1 | iex
 
 The Pages workflow copies `scripts/install.sh` and `scripts/install.ps1` from the `main` branch to the site, so the short URLs serve the current scripts. The long `raw.githubusercontent.com` URLs of earlier releases still work.
 
-Use a release archive or a package manager to install v0.4.2.
+Use a release archive or a package manager to install v0.4.3.
 
 | Method | Command |
 | --- | --- |
-| GitHub | [Download a v0.4.2 archive](https://github.com/wefti/wefti/releases/tag/v0.4.2) |
+| GitHub | [Download a v0.4.3 archive](https://github.com/wefti/wefti/releases/tag/v0.4.3) |
 | Homebrew | `brew install wefti/tap/wefti`. [Tap formula](https://github.com/wefti/homebrew-tap/blob/main/Formula/wefti.rb) |
 | Scoop | `scoop bucket add wefti https://github.com/wefti/scoop-bucket`, then `scoop install wefti/wefti`. [Bucket manifest](https://github.com/wefti/scoop-bucket/blob/main/bucket/wefti.json) |
-| WinGet | Use the Windows installer or Scoop for v0.4.2. The [first WinGet submission](https://github.com/microsoft/winget-pkgs/pull/495618) is for v0.3.1. |
+| WinGet | Use the Windows installer or Scoop for v0.4.3. The [first WinGet submission](https://github.com/microsoft/winget-pkgs/pull/495618) is for v0.3.1. |
 | Nix | `nix profile install github:wefti/wefti` |
 | `cargo-binstall` | `cargo binstall --git https://github.com/wefti/wefti wefti-cli` |
-| PyPI | `pip install wefti==0.4.2`. Use `pip install wefti-cmake==0.4.2` where `cmake` must run Wefti. [wefti](https://pypi.org/project/wefti/0.4.2/), [wefti-cmake](https://pypi.org/project/wefti-cmake/0.4.2/) |
+| PyPI | `pip install wefti==0.4.3`. Use `pip install wefti-cmake==0.4.3` where `cmake` must run Wefti. [wefti](https://pypi.org/project/wefti/0.4.3/), [wefti-cmake](https://pypi.org/project/wefti-cmake/0.4.3/) |
 
-GitHub Releases also provides the v0.4.2 VSIX and its checksum. Marketplace publication and a new WinGet submission are pending for this release. GitHub Container Registry denies anonymous access to the image. See the [VS Code installation steps](../editors/vscode/README.md#install) and the [installation channel status](https://wefti.dev/install.html#availability).
+GitHub Releases also provides the v0.4.3 VSIX and its checksum. Marketplace publication and a new WinGet submission are pending for this release. GitHub Container Registry denies anonymous access to the image. See the [VS Code installation steps](../editors/vscode/README.md#install) and the [installation channel status](https://wefti.dev/install.html#availability).
 
 In GitHub Actions, use the `setup-wefti` action. For pre-commit, use the hooks in `.pre-commit-hooks.yaml`. [Setup Wefti](../actions/setup-wefti/README.md), [pre-commit hooks](../editors/README.md#pre-commit)
 
@@ -83,11 +83,11 @@ Install `wefti-cmake` only where `cmake` should run Wefti. A Python project that
 From version 0.3.1, the `publish-ghcr` job of the release workflow pushes a multi-platform image for `linux/amd64` and `linux/arm64`. The image can configure and build a C or C++ project with Ninja. To run these commands, sign in to `ghcr.io` with an account that has access to `wefti/wefti`.
 
 ```sh
-docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:0.4.2 -S /work -B /work/build -G Ninja
-docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:0.4.2 --build /work/build
+docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:0.4.3 -S /work -B /work/build -G Ninja
+docker run --rm -v "$PWD":/work ghcr.io/wefti/wefti:0.4.3 --build /work/build
 ```
 
-The image has the tags `latest` and the release version, for example `0.4.2`. It uses `debian:trixie-slim` as its base, because the release binaries need a newer C library than Debian 12 provides. It adds Ninja, GCC, G++, and CA certificates. Its entry point is `wefti`, its working directory is `/work`, and the CMake data lives in `/usr/local/share/cmake-4.5`. The `cmake`, `ctest`, `cpack`, and `ccmake` names are in `/usr/local/bin`, so call them with `--entrypoint`.
+The image has the tags `latest` and the release version, for example `0.4.3`. It uses `debian:trixie-slim` as its base, because the release binaries need a newer C library than Debian 12 provides. It adds Ninja, GCC, G++, and CA certificates. Its entry point is `wefti`, its working directory is `/work`, and the CMake data lives in `/usr/local/share/cmake-4.5`. The `cmake`, `ctest`, `cpack`, and `ccmake` names are in `/usr/local/bin`, so call them with `--entrypoint`.
 
 The container runs as root by default, so root owns the files that it writes in `/work`. On Linux, add `--user "$(id -u):$(id -g)"` after `--rm` to keep your own user as the owner.
 

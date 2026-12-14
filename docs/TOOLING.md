@@ -436,7 +436,7 @@ You get one `compile_commands_<Config>.json` for each configuration, plus a `com
 ```sh
 wefti self-update --check        # show the current and the latest version, change nothing
 wefti self-update                # install the newest release
-wefti self-update --version 0.4.2
+wefti self-update --version 0.4.3
 ```
 
 The command downloads `SHA256SUMS.txt` and the archive for your platform from [GitHub Releases](https://github.com/wefti/wefti/releases) with `curl`, and it checks the SHA-256 digest before it unpacks anything. It then runs the new binary, replaces `bin`, `share/cmake-4.5`, the man pages, and the completions, and runs the installed binary once more. If any step fails, the old files stay or return to their place, and the command exits with code 1. `--force` installs the same version again, installs an older latest release, or replaces `share/cmake-4.5` data that Wefti did not create. Run `gh attestation verify` on the archive for a provenance check.
@@ -517,7 +517,7 @@ The repository has two editor extensions. Both find `wefti-lsp` without any sett
 - **VS Code, Cursor, and Windsurf (`editors/vscode/`).** Syntax highlighting for `CMakeLists.txt`, `*.cmake`, and `*.cmake.in`, all `wefti-lsp` features, the default CMake formatter, and breakpoints for configure runs and `-P` scripts through the `wefti` debugger. Use `wefti.restartLsp` to restart the server, `wefti.selectPreset` to pick a configure preset, and `wefti.syncCompileCommands` to refresh `compile_commands.json`. Settings are `wefti.lspPath`, `wefti.executablePath`, `wefti.buildDirectory`, `wefti.configurePreset`, `wefti.dimInactiveBranches`, and `wefti.syncCompileCommandsOnSave`. Build the package with `npm install && npm run package` in `editors/vscode`. See [editors/vscode/README.md](../editors/vscode/README.md).
 - **Zed (`editors/zed/`).** Tree-sitter highlighting, bracket matching, indentation, outline, and `wefti-lsp`. To find the server, it tries `lsp.wefti-lsp.binary.path`, then `wefti-lsp` on `PATH`, then `wefti lsp --stdio`, and last it downloads the latest GitHub release. Install it with `zed: install dev extension` on the `editors/zed` directory. See [editors/zed/README.md](../editors/zed/README.md).
 
-Install `wefti-0.4.2.vsix` from GitHub Releases. See the [VS Code installation steps](../editors/vscode/README.md#install). Select the **Explain target** code lens or run **Wefti: Explain Target** (`wefti.explain`) at a target declaration. The extension calls `wefti/explainTarget` and opens a read-only Markdown tab with the saved configure data and available details from the current evaluation.
+Install `wefti-0.4.3.vsix` from GitHub Releases. See the [VS Code installation steps](../editors/vscode/README.md#install). Select the **Explain target** code lens or run **Wefti: Explain Target** (`wefti.explain`) at a target declaration. The extension calls `wefti/explainTarget` and opens a read-only Markdown tab with the saved configure data and available details from the current evaluation.
 
 Enable inlay hints in Zed to see the evaluated labels. Go to Definition can open the dependency files that the server finds.
 
@@ -533,7 +533,7 @@ The `actions/setup-wefti` GitHub Action runs on Node.js 24. It installs Wefti, a
 
 The `.pre-commit-hooks.yaml` file in the repository root supplies the `wefti-fmt`, `wefti-fmt-fix`, and `wefti-lint` hooks. See the [editor guide](../editors/README.md#pre-commit).
 
-For Python builds, install `wefti` or `wefti-cmake` from PyPI. GitHub Container Registry denies anonymous access to the v0.4.2 image. In other CI systems, set `WEFTI_PROBE_CACHE=on` and set `WEFTI_CACHE_DIR` to a saved directory to reuse compiler checks when a job calls `cmake`.
+For Python builds, install `wefti` or `wefti-cmake` from PyPI. GitHub Container Registry denies anonymous access to the v0.4.3 image. In other CI systems, set `WEFTI_PROBE_CACHE=on` and set `WEFTI_CACHE_DIR` to a saved directory to reuse compiler checks when a job calls `cmake`.
 
 ## Install channels and release targets
 
@@ -549,7 +549,7 @@ From version 0.3.0, each release has six archives (ADR-059). Releases up to 0.2.
 | Windows ARM64 | `aarch64-pc-windows-msvc` |
 
 - **Install scripts.** `scripts/install.sh` (Linux and macOS) and `scripts/install.ps1` (Windows) pick the archive for your computer and check its SHA-256 digest. `--wire-shell` and `-WireShell` also set up your shell. The short URLs `https://wefti.dev/install.sh` and `https://wefti.dev/install.ps1` serve the same scripts. `install.ps1` also installs `wefti-shim.exe`, which `wefti shim enable` needs on Windows. Update an install with [`wefti self-update`](#update-with-wefti-self-update).
-- **Homebrew and Scoop.** Run `brew install wefti/tap/wefti`. For Scoop, run `scoop bucket add wefti https://github.com/wefti/scoop-bucket`, then `scoop install wefti/wefti`. These packages put `wefti`, `wefti-lsp`, and `wefti-verify` on `PATH` and keep the CMake commands in a private directory. Use Scoop or the Windows installer for v0.4.2. The [first WinGet submission](https://github.com/microsoft/winget-pkgs/pull/495618) is for v0.3.1.
+- **Homebrew and Scoop.** Run `brew install wefti/tap/wefti`. For Scoop, run `scoop bucket add wefti https://github.com/wefti/scoop-bucket`, then `scoop install wefti/wefti`. These packages put `wefti`, `wefti-lsp`, and `wefti-verify` on `PATH` and keep the CMake commands in a private directory. Use Scoop or the Windows installer for v0.4.3. The [first WinGet submission](https://github.com/microsoft/winget-pkgs/pull/495618) is for v0.3.1.
 - **Nix.** The root `flake.nix` builds from source for `x86_64-linux`, `aarch64-linux`, `x86_64-darwin`, and `aarch64-darwin`. Run `nix profile install github:wefti/wefti` for the `wefti` commands, `nix profile install github:wefti/wefti#wefti-dropin` to also get `cmake`, `ctest`, `cpack`, and `ccmake`, or `nix develop github:wefti/wefti` for a development shell.
 - **`cargo-binstall`.** Run `cargo binstall --git https://github.com/wefti/wefti wefti-cli`. This installs only the `wefti` program. The release binary embeds the CMake data and can unpack it into the cache on first use (ADR-063).
 - **PyPI.** `pip install wefti` installs `wefti` and `wefti-lsp` with the CMake data, and `pip install wefti-cmake` adds `cmake`, `ctest`, `cpack`, and `ccmake` for builds with `scikit-build-core`.

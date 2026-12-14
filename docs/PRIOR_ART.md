@@ -1,6 +1,6 @@
 # Prior art and dependency licence log
 
-The crate versions and licence expressions below come from the locked Cargo graph for `wefti` 0.4.2.
+The crate versions and licence expressions below come from the locked Cargo graph for `wefti` 0.4.3.
 
 ## Contents
 
