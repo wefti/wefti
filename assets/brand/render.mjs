@@ -11,8 +11,10 @@ const parts = outline.match(/M[^M]+/g);
 if (parts.length !== 21) throw new Error("Check the paths for the bird and the leaves.");
 const shape = (...indices) => indices.map(i => parts[i]).join("");
 const graphite = "#1c1c1b";
+const background = "#151516";
 const paper = "#faf9f6";
 const orange = "#ff8246";
+const thread = "#ff601b";
 const copper = "#cf4d0c";
 const sans = "Helvetica Neue, Helvetica, Arial, sans-serif";
 const mono = "Menlo, Consolas, monospace";
@@ -57,36 +59,28 @@ exportPng("favicon-32x32", favicon, 32);
 
 const transparent = svg(128, 128, "Wefti", `  <path fill="${paper}" d="${parts[0]}"/>\n${mark(graphite, copper)}`);
 for (const size of [128, 256, 512]) exportPng("wefti-mark-" + size, transparent, size);
-const tile = svg(128, 128, "Wefti", `  <rect width="128" height="128" fill="#151516"/>
+const tile = svg(128, 128, "Wefti", `  <rect width="128" height="128" fill="${background}"/>
   <g transform="translate(12 12) scale(.8125)">\n${mark(paper, orange)}\n  </g>`);
 for (const [name, size] of [["apple-touch-icon", 180], ["icon-192", 192], ["icon-512", 512], ["wefti-avatar-512", 512]]) {
   exportPng(name, tile, size);
 }
 
 for (const [name, width, height] of [["og-card", 1200, 630], ["social-preview", 1280, 640]]) {
+  // Center the artwork at the card width. Extend the curves past both edges of the taller OG card.
+  const scale = width / 1280;
+  const top = (height - 640 * scale) / 2;
   const card = svg(width, height, "Wefti. A CMake replacement in Rust.",
-    `  <defs>
-    <pattern id="weave" width="24" height="24" patternUnits="userSpaceOnUse">
-      <path d="M0 12h24M12 0v24" stroke="${paper}" stroke-opacity=".045"/>
-    </pattern>
-    <linearGradient id="foil" x2="1" y2="1">
-      <stop stop-color="#ffba82"/><stop offset=".55" stop-color="${orange}"/><stop offset="1" stop-color="#ea5a18"/>
-    </linearGradient>
-  </defs>
-  <rect width="100%" height="100%" fill="#151516"/>
-  <rect width="100%" height="100%" fill="url(#weave)"/>
-  <g transform="translate(${(width - 1200) / 2} ${(height - 630) / 2})">
+    `  <rect width="100%" height="100%" fill="${background}"/>
+  <g transform="translate(0 ${top}) scale(${scale})">
+    <path d="M625 -51 C1136 213 496 415 914 692" fill="none" stroke="${thread}" stroke-width="44"/>
+    <path d="M902 -20 C530 214 1020 420 688 660 H1280 V-20Z" fill="${paper}"/>
     <g font-family="${sans}" fill="${paper}">
-      <text x="69" y="257" font-size="204" font-weight="700" letter-spacing="-10">wefti</text>
-      <text x="78" y="344" font-size="46" font-weight="500" letter-spacing="-1.7">A CMake replacement in Rust.</text>
+      <text x="94" y="292" font-size="248" font-weight="700" letter-spacing="-7.5">wefti</text>
+      <text x="96" y="390" font-size="45" font-weight="500" letter-spacing="-1.6">A CMake replacement in Rust.</text>
     </g>
-    <g font-family="${mono}" font-size="25">
-      <path d="M80 475H666" stroke="#faf9f6" stroke-opacity=".2"/>
-      <text x="80" y="417" fill="#d2d1cd">cmake<tspan fill="${orange}"> · </tspan>ctest<tspan fill="${orange}"> · </tspan>cpack<tspan fill="${orange}"> · </tspan>ccmake</text>
-      <text x="80" y="536" fill="${orange}">wefti.dev</text>
-    </g>
-    <g transform="translate(693 68) scale(3.83)">
-${mark("url(#foil)", paper)}
+    <text x="96" y="514" font-family="${mono}" font-size="36" fill="${orange}">wefti.dev</text>
+    <g transform="translate(780 80) scale(3.75)">
+${mark(background, thread)}
     </g>
   </g>`);
   writeFileSync(here(name + ".svg"), card);
