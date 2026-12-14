@@ -1,6 +1,6 @@
 # SPDX-License-Identifier: MIT OR Apache-2.0
 pkgname=wefti-bin
-pkgver=0.4.2
+pkgver=0.4.3
 pkgrel=1
 pkgdesc='Rust implementation of CMake 4.5.1 for existing CMake projects'
 arch=('x86_64' 'aarch64')
@@ -14,8 +14,8 @@ options=('!strip')
 _release="https://github.com/wefti/wefti/releases/download/v$pkgver"
 source_x86_64=("$_release/wefti-$pkgver-x86_64-unknown-linux-gnu.tar.gz")
 source_aarch64=("$_release/wefti-$pkgver-aarch64-unknown-linux-gnu.tar.gz")
-sha256sums_x86_64=('7810c21a04f73126becef3a31177ee368facadcd108f6c947d7bd0e67b97a1b7')
-sha256sums_aarch64=('74b5dbef4e5cea7ce08e36c9046b6ff09929f36f6f582ed70ad0e3d34b524635')
+sha256sums_x86_64=('0197f556df83a93529cbb00864e36495bc0dbf08fbb3eb6ce7bff7bc8bd5b251')
+sha256sums_aarch64=('ba92c41f7695a3b609b318a8aeaf225d6a1f8654061797587d588d661d1c20a4')
 
 package() {
   cd "$srcdir/wefti-$pkgver-$CARCH-unknown-linux-gnu"
