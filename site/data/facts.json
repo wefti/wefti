@@ -31,8 +31,8 @@
     "architectureDecisionRecords": 71
   },
   "currentRelease": {
-    "version": "0.4.2",
-    "releaseUrl": "https://github.com/wefti/wefti/releases/tag/v0.4.2",
+    "version": "0.4.3",
+    "releaseUrl": "https://github.com/wefti/wefti/releases/tag/v0.4.3",
     "note": "Install commands use this release. The project, parity, and benchmark facts are the v0.4.0 receipts."
   },
   "playground": {
@@ -60,10 +60,10 @@
     "scoopBucketRepo": "https://github.com/wefti/scoop-bucket",
     "pypi": "pip install wefti",
     "pypiCmake": "pip install wefti-cmake",
-    "githubAction": "wefti/wefti/actions/setup-wefti@v0.4.2",
+    "githubAction": "wefti/wefti/actions/setup-wefti@v0.4.3",
     "preCommit": ".pre-commit-hooks.yaml",
-    "container": "docker run --rm -v \"$PWD\":/work ghcr.io/wefti/wefti:0.4.2 -S . -B build",
-    "vsix": "https://github.com/wefti/wefti/releases/download/v0.4.2/wefti-0.4.2.vsix"
+    "container": "docker run --rm -v \"$PWD\":/work ghcr.io/wefti/wefti:0.4.3 -S . -B build",
+    "vsix": "https://github.com/wefti/wefti/releases/download/v0.4.3/wefti-0.4.3.vsix"
   },
   "modes": {
     "compatibility": "Selected via argv[0] (cmake, ccmake, ctest, cpack) or WEFTI_ORACLE_MODE=1. Matches CMake 4.5.1 flags, output, diagnostics, and exit codes. WEFTI_PROBE_CACHE=on turns on the shared probe cache alone, except under WEFTI_ORACLE_MODE=1 (ADR-067).",
@@ -446,56 +446,56 @@
       {
         "channel": "GitHub releases",
         "status": "public",
-        "verificationUrl": "https://github.com/wefti/wefti/releases/tag/v0.4.2",
-        "checkedAt": "2026-12-13"
+        "verificationUrl": "https://github.com/wefti/wefti/releases/tag/v0.4.3",
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "PyPI engine",
-        "status": "public",
-        "verificationUrl": "https://pypi.org/project/wefti/0.4.2/",
-        "checkedAt": "2026-12-13"
+        "status": "pending",
+        "verificationUrl": "https://github.com/wefti/wefti/actions/runs/49226399618/job/151475793723",
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "PyPI compatibility commands",
-        "status": "public",
-        "verificationUrl": "https://pypi.org/project/wefti-cmake/0.4.2/",
-        "checkedAt": "2026-12-13"
+        "status": "pending",
+        "verificationUrl": "https://github.com/wefti/wefti/actions/runs/49226399618/job/151475793723",
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "Homebrew tap",
         "status": "public",
         "verificationUrl": "https://github.com/wefti/homebrew-tap/blob/main/Formula/wefti.rb",
-        "checkedAt": "2026-12-13"
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "Scoop bucket",
         "status": "public",
         "verificationUrl": "https://github.com/wefti/scoop-bucket/blob/main/bucket/wefti.json",
-        "checkedAt": "2026-12-13"
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "WinGet",
         "status": "pending",
-        "verificationUrl": "https://github.com/wefti/wefti/actions/runs/49147117084/job/151211739143",
-        "checkedAt": "2026-12-13"
+        "verificationUrl": "https://github.com/wefti/wefti/actions/runs/49226399618/job/151475793754",
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "VS Code extension package",
         "status": "downloadable artifact",
-        "verificationUrl": "https://github.com/wefti/wefti/releases/download/v0.4.2/wefti-0.4.2.vsix",
-        "checkedAt": "2026-12-13"
+        "verificationUrl": "https://github.com/wefti/wefti/releases/download/v0.4.3/wefti-0.4.3.vsix",
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "VS Code Marketplace",
         "status": "planned",
         "verificationUrl": "https://marketplace.visualstudio.com/items?itemName=wefti.wefti",
-        "checkedAt": "2026-12-13"
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "Open VSX",
         "status": "planned",
         "verificationUrl": "https://open-vsx.org/extension/wefti/wefti",
-        "checkedAt": "2026-12-13"
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "Zed extension directory",
@@ -506,32 +506,32 @@
       {
         "channel": "Zed development extension",
         "status": "public",
-        "verificationUrl": "https://github.com/wefti/wefti/tree/v0.4.2/editors/zed",
-        "checkedAt": "2026-12-13"
+        "verificationUrl": "https://github.com/wefti/wefti/tree/v0.4.3/editors/zed",
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "GitHub Actions",
         "status": "public",
-        "verificationUrl": "https://github.com/wefti/wefti/tree/v0.4.2/actions/setup-wefti",
-        "checkedAt": "2026-12-13"
+        "verificationUrl": "https://github.com/wefti/wefti/tree/v0.4.3/actions/setup-wefti",
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "pre-commit hooks",
         "status": "public",
-        "verificationUrl": "https://github.com/wefti/wefti/blob/v0.4.2/.pre-commit-hooks.yaml",
-        "checkedAt": "2026-12-13"
+        "verificationUrl": "https://github.com/wefti/wefti/blob/v0.4.3/.pre-commit-hooks.yaml",
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "GitHub Container Registry",
         "status": "pending",
-        "verificationUrl": "https://github.com/wefti/wefti/actions/runs/49147117084/job/151211739156",
-        "checkedAt": "2026-12-13"
+        "verificationUrl": "https://github.com/wefti/wefti/actions/runs/49226399618/job/151475793736",
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "Nix flake",
         "status": "public",
-        "verificationUrl": "https://github.com/wefti/wefti/blob/v0.4.2/flake.nix",
-        "checkedAt": "2026-12-13"
+        "verificationUrl": "https://github.com/wefti/wefti/blob/v0.4.3/flake.nix",
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "crates.io",
@@ -555,25 +555,25 @@
         "channel": "macOS and Linux installer",
         "status": "public",
         "verificationUrl": "https://wefti.dev/install.sh",
-        "checkedAt": "2026-12-13"
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "Windows installer",
         "status": "public",
         "verificationUrl": "https://wefti.dev/install.ps1",
-        "checkedAt": "2026-12-13"
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "cargo-binstall release metadata",
         "status": "public",
-        "verificationUrl": "https://github.com/wefti/wefti/blob/v0.4.2/crates/wefti-cli/Cargo.toml",
-        "checkedAt": "2026-12-13"
+        "verificationUrl": "https://github.com/wefti/wefti/blob/v0.4.3/crates/wefti-cli/Cargo.toml",
+        "checkedAt": "2026-12-14"
       },
       {
         "channel": "Source archive",
         "status": "public",
-        "verificationUrl": "https://github.com/wefti/wefti/archive/refs/tags/v0.4.2.tar.gz",
-        "checkedAt": "2026-12-13"
+        "verificationUrl": "https://github.com/wefti/wefti/archive/refs/tags/v0.4.3.tar.gz",
+        "checkedAt": "2026-12-14"
       }
     ]
   },
@@ -678,7 +678,7 @@
         "cmake pre-commit hook",
         "format CMakeLists.txt"
       ],
-      "answer": "wefti fmt formats CMake files losslessly and wefti lint --fix applies fixes for 12 rules, with no Python. Settings live in .wefti.toml. Use rev v0.4.2 for the pre-commit hooks.",
+      "answer": "wefti fmt formats CMake files losslessly and wefti lint --fix applies fixes for 12 rules, with no Python. Settings live in .wefti.toml. Use rev v0.4.3 for the pre-commit hooks.",
       "commands": [
         "wefti fmt --check",
         "wefti lint --fix",
@@ -716,7 +716,7 @@
         "cache try_compile ci",
         "vcpkg conan github actions cmake"
       ],
-      "answer": "Use wefti/wefti/actions/setup-wefti@v0.4.2. Pass its cache-token output to the configure step as ACTIONS_RUNTIME_TOKEN to use GitHub Actions Cache v2.",
+      "answer": "Use wefti/wefti/actions/setup-wefti@v0.4.3. Pass its cache-token output to the configure step as ACTIONS_RUNTIME_TOKEN to use GitHub Actions Cache v2.",
       "commands": [
         "wefti -S . -B build",
         "wefti cache export probes.tar.gz",
@@ -960,7 +960,7 @@
   "integrations": [
     {
       "name": "pre-commit",
-      "detail": "Use rev v0.4.2 for the wefti-fmt, wefti-fmt-fix, and wefti-lint hooks.",
+      "detail": "Use rev v0.4.3 for the wefti-fmt, wefti-fmt-fix, and wefti-lint hooks.",
       "page": "https://wefti.dev/cmake-format-alternative.html"
     },
     {
@@ -1000,7 +1000,7 @@
     },
     {
       "name": "WinGet",
-      "detail": "The first catalog submission is for v0.3.1. Use the Windows installer for v0.4.2.",
+      "detail": "The first catalog submission is for v0.3.1. Use the Windows installer for v0.4.3.",
       "page": "https://wefti.dev/install.html"
     },
     {
@@ -1010,7 +1010,7 @@
     },
     {
       "name": "Docker and GHCR",
-      "detail": "The v0.4.2 image supports Linux on AMD64 and ARM64. Anonymous users cannot download the image.",
+      "detail": "The v0.4.3 image supports Linux on AMD64 and ARM64. Anonymous users cannot download the image.",
       "page": "https://wefti.dev/install.html"
     }
   ],

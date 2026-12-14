@@ -43,7 +43,7 @@
           "headline": "Cache CMake Configure in CI: Portable Probe Cache, FetchContent Lockfiles, and Hermetic Audits",
           "description": "Cache CMake configure in CI with Wefti: SHA-256 verified probe archives, an optional HTTPS remote cache, FetchContent lockfiles, and hermetic audits.",
           "datePublished": "2026-12-01",
-          "dateModified": "2026-12-13",
+          "dateModified": "2026-12-14",
           "inLanguage": "en",
           "mainEntityOfPage": {
             "@type": "WebPage",
@@ -302,9 +302,9 @@ wefti -S . -B build -G Ninja</code></pre>
 <pre class="guide-code"><code>steps:
   - uses: actions/checkout@v6
   - id: wefti
-    uses: wefti/wefti/actions/setup-wefti@v0.4.2
+    uses: wefti/wefti/actions/setup-wefti@v0.4.3
     with:
-      version: v0.4.2
+      version: v0.4.3
   - run: wefti -S . -B build
     env:
       ACTIONS_RUNTIME_TOKEN: ${{ steps.wefti.outputs.cache-token }}
@@ -333,8 +333,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build
-          curl -fsSLO https://raw.githubusercontent.com/wefti/wefti/v0.4.2/scripts/install.sh
-          bash install.sh --version 0.4.2 --alias-cmake
+          curl -fsSLO https://raw.githubusercontent.com/wefti/wefti/v0.4.3/scripts/install.sh
+          bash install.sh --version 0.4.3 --alias-cmake
           echo &quot;$HOME/.local/bin&quot; &gt;&gt; &quot;$GITHUB_PATH&quot;
       - name: Configure and export verified probes
         run: |
@@ -358,8 +358,8 @@ jobs:
         run: |
           sudo apt-get update
           sudo apt-get install -y ninja-build
-          curl -fsSLO https://raw.githubusercontent.com/wefti/wefti/v0.4.2/scripts/install.sh
-          bash install.sh --version 0.4.2 --alias-cmake
+          curl -fsSLO https://raw.githubusercontent.com/wefti/wefti/v0.4.3/scripts/install.sh
+          bash install.sh --version 0.4.3 --alias-cmake
           echo &quot;$HOME/.local/bin&quot; &gt;&gt; &quot;$GITHUB_PATH&quot;
       - uses: actions/download-artifact@v4
         with:
@@ -396,7 +396,7 @@ jobs:
         </tbody>
       </table>
     </div>
-      <p>For backend settings and trust policies, see the <a href="https://github.com/wefti/wefti/blob/v0.4.2/docs/CACHING.md#cache-between-ci-jobs">caching reference</a>.</p>
+      <p>For backend settings and trust policies, see the <a href="https://github.com/wefti/wefti/blob/v0.4.3/docs/CACHING.md#cache-between-ci-jobs">caching reference</a>.</p>
     </section>
 
     <section class="guide-section" id="fetch-lock">

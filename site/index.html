@@ -68,9 +68,9 @@
           "image": ["https://wefti.dev/assets/og-card.png", "https://wefti.dev/assets/social-preview.png", "https://wefti.dev/assets/wefti-mark-512.png"],
           "applicationCategory": "DeveloperApplication",
           "operatingSystem": "macOS, Linux, Windows",
-          "softwareVersion": "0.4.2",
+          "softwareVersion": "0.4.3",
           "license": ["https://spdx.org/licenses/MIT.html", "https://spdx.org/licenses/Apache-2.0.html"],
-          "downloadUrl": "https://github.com/wefti/wefti/releases/tag/v0.4.2",
+          "downloadUrl": "https://github.com/wefti/wefti/releases/tag/v0.4.3",
           "isAccessibleForFree": true,
           "offers": {
             "@type": "Offer",
@@ -97,9 +97,9 @@
             "Profiles configures with --profile, audits inputs with --hermetic, and pins dependencies with --fetch-lock",
             "Provides an in-process Rust API in wefti-api and compiles to wasm32-unknown-unknown and wasm32-wasip1"
           ],
-          "releaseNotes": "https://github.com/wefti/wefti/releases/tag/v0.4.2",
+          "releaseNotes": "https://github.com/wefti/wefti/releases/tag/v0.4.3",
           "sameAs": ["https://github.com/wefti/wefti"],
-          "dateModified": "2026-12-13",
+          "dateModified": "2026-12-14",
           "publisher": {
             "@id": "https://wefti.dev/#organization"
           }
@@ -282,7 +282,7 @@
       <div class="intro-copy">
         <div class="intro-name">
           <h1 id="wordmark">wefti</h1>
-          <a class="tag-link" href="https://github.com/wefti/wefti/releases/tag/v0.4.2" aria-label="Wefti v0.4.2 release notes">v0.4.2</a>
+          <a class="tag-link" href="https://github.com/wefti/wefti/releases/tag/v0.4.3" aria-label="Wefti v0.4.3 release notes">v0.4.3</a>
         </div>
         <p class="intro-sub">CMake 4.5.1 <span>in Rust.</span></p>
         <p class="intro-description">Build your project with one binary. Keep your CMakeLists.txt files and presets.</p>
@@ -414,8 +414,8 @@
     <section class="band" id="release" aria-labelledby="release-title">
       <div class="container release-line" data-reveal>
         <div>
-          <h2 id="release-title">v0.4.2</h2>
-          <a class="docs-link" href="https://github.com/wefti/wefti/releases/tag/v0.4.2">Release notes <span aria-hidden="true">↗</span></a>
+          <h2 id="release-title">v0.4.3</h2>
+          <a class="docs-link" href="https://github.com/wefti/wefti/releases/tag/v0.4.3">Release notes <span aria-hidden="true">↗</span></a>
         </div>
         <div><strong><span>4</span> tools</strong><span>cmake, ctest, cpack, ccmake</span></div>
         <div><strong><span>7</span> generators</strong><span>Ninja, Makefiles, Xcode, Visual Studio</span></div>
@@ -438,7 +438,7 @@
               <p class="scene-description">Choose a terminal scene to see how the picture changes as each build step finishes.</p>
               <p class="scene-fallback">Run <code>WEFTI_PROGRESS=weaver wefti build</code> to watch a weaver bird build its nest in your terminal.</p>
               <div class="dial" id="scene-dial" role="group" aria-label="Terminal scene"></div>
-              <a class="docs-link" href="https://github.com/wefti/wefti/blob/v0.4.2/docs/TOOLING.md">CLI guide <span aria-hidden="true">↗</span></a>
+              <a class="docs-link" href="https://github.com/wefti/wefti/blob/v0.4.3/docs/TOOLING.md">CLI guide <span aria-hidden="true">↗</span></a>
             </div>
             <div class="scene-player">
               <div class="scene-head">
@@ -578,17 +578,17 @@
       <div class="container">
         <div class="band-head-row" data-reveal>
           <h2 class="band-title" id="features-title">Project tools</h2>
-          <a class="docs-link" href="https://github.com/wefti/wefti/blob/v0.4.2/docs/TOOLING.md">CLI guide <span aria-hidden="true">↗</span></a>
+          <a class="docs-link" href="https://github.com/wefti/wefti/blob/v0.4.3/docs/TOOLING.md">CLI guide <span aria-hidden="true">↗</span></a>
         </div>
         <div id="feature-map" data-reveal>
           <div class="feature-graph" aria-hidden="true"></div>
           <div class="feature-list">
             <a id="feature-cache" href="./cmake-ci-cache.html"><strong>Build cache</strong> <code>wefti cache status</code></a>
-            <a id="feature-test" href="https://github.com/wefti/wefti/blob/v0.4.2/docs/TOOLING.md#run-tests-with-wefti-test"><strong>Test runner</strong> <code>wefti test</code></a>
-            <a id="feature-cpack" href="https://github.com/wefti/wefti/blob/v0.4.2/docs/FAQ.md#which-generators-languages-and-cmake-451-interfaces-are-supported"><strong>Packages</strong> <code>wefti cpack</code></a>
+            <a id="feature-test" href="https://github.com/wefti/wefti/blob/v0.4.3/docs/TOOLING.md#run-tests-with-wefti-test"><strong>Test runner</strong> <code>wefti test</code></a>
+            <a id="feature-cpack" href="https://github.com/wefti/wefti/blob/v0.4.3/docs/FAQ.md#which-generators-languages-and-cmake-451-interfaces-are-supported"><strong>Packages</strong> <code>wefti cpack</code></a>
             <a id="feature-lsp" href="./cmake-lsp.html"><strong>Language server</strong> <code>wefti lsp</code></a>
-            <a id="feature-audit" href="https://github.com/wefti/wefti/blob/v0.4.2/docs/TOOLING.md#dependency-inventory-and-audit"><strong>Dependency audit</strong> <code>wefti audit</code></a>
-            <a id="feature-verify" href="https://github.com/wefti/wefti/blob/v0.4.2/docs/TOOLING.md#side-by-side-parity-checks-with-wefti-verify"><strong>Project checks</strong> <code>wefti verify --help</code></a>
+            <a id="feature-audit" href="https://github.com/wefti/wefti/blob/v0.4.3/docs/TOOLING.md#dependency-inventory-and-audit"><strong>Dependency audit</strong> <code>wefti audit</code></a>
+            <a id="feature-verify" href="https://github.com/wefti/wefti/blob/v0.4.3/docs/TOOLING.md#side-by-side-parity-checks-with-wefti-verify"><strong>Project checks</strong> <code>wefti verify --help</code></a>
           </div>
         </div>
       </div>

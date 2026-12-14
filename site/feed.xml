@@ -2,12 +2,19 @@
 <feed xmlns="http://www.w3.org/2005/Atom">
   <id>https://wefti.github.io/wefti/feed.xml</id>
   <title>wefti releases</title>
-  <updated>2026-12-13T19:47:00Z</updated>
+  <updated>2026-12-14T07:42:24Z</updated>
   <link rel="self" href="https://wefti.dev/feed.xml" type="application/atom+xml" />
   <link rel="alternate" href="https://wefti.dev/dashboard.html" type="text/html" />
   <author>
     <name>wefti</name>
   </author>
+  <entry>
+    <id>https://github.com/wefti/wefti/releases/tag/v0.4.3</id>
+    <title>wefti v0.4.3</title>
+    <updated>2026-12-14T07:42:24Z</updated>
+    <link rel="alternate" href="https://github.com/wefti/wefti/releases/tag/v0.4.3" type="text/html" />
+    <summary>Corrects a file(GENERATE) regression from v0.4.2. When an output file cannot be written, Wefti reports generator expression errors before output write errors and still writes the other outputs, as CMake 4.5.1 does. The browser playground runs the v0.4.3 WebAssembly module.</summary>
+  </entry>
   <entry>
     <id>https://github.com/wefti/wefti/releases/tag/v0.4.2</id>
     <title>wefti v0.4.2</title>
