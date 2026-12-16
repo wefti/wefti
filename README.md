@@ -1,3 +1,7 @@
+> **Archived at final release v0.4.3.**
+> I have stopped maintaining Wefti to focus full-time on [Weavon](https://github.com/weavon/weavon).
+> The source and releases remain available for reference. There will be no further updates or security fixes.
+
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="assets/brand/wefti-wordmark-dark.svg">

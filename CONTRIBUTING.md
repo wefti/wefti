@@ -1,6 +1,7 @@
 # Contributing to Wefti
 
-Thank you for helping. Bug reports, tests, docs, and code are all welcome.
+> **Archived at final release v0.4.3.**
+> This repository is archived and no longer accepting issues or pull requests. The guide below remains for reference.
 
 ## Goal of the project
 

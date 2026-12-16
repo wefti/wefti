@@ -1,18 +1,9 @@
 # Security policy
 
-Wefti reads files that you may not trust. These include `CMakeLists.txt` scripts, cache files, presets, CPS and SBOM documents, binary headers, and compressed archives (`tar`, `gzip`, `bzip2`, `xz`, `zstd`, `zip`, `7z`). Security reports are welcome.
+> **Archived at final release v0.4.3.**
+> Wefti is archived and no longer actively maintained. There will be no further updates, patches, or security fixes, and security reports are no longer monitored.
 
-## Report a vulnerability
-
-Please do not open a public issue. Send the report through [GitHub private vulnerability reporting](https://github.com/wefti/wefti/security/advisories/new).
-
-Examples of a vulnerability are path traversal while extracting an archive, unbounded resource use, command injection, and a way around the `--hermetic` checks.
-
-Include these details.
-
-- A small reproducer, such as a `CMakeLists.txt` file, an archive, or a command line.
-- The output of `wefti --version` or the commit SHA, and your operating system and CPU.
-- What happened and what you expected.
+The sections below document the historical design and protections of `v0.4.3` for reference.
 
 ## Protections
 

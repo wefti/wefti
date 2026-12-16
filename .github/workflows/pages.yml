@@ -11,8 +11,6 @@ name: Deploy GitHub Pages
       - 'tools/measure/test_site_seo.py'
       - 'tools/measure/site_*.test.mjs'
       - '.github/workflows/pages.yml'
-  schedule:
-    - cron: '30 6 * * *'
   workflow_dispatch:
 
 permissions:

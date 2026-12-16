@@ -1,6 +1,6 @@
 # Wefti
 
-> Wefti is an independent Rust implementation of CMake 4.5.1. It reads existing CMakeLists.txt files and presets. It includes cmake, ctest, cpack, and ccmake commands.
+> Archived at final release v0.4.3. Wefti is an independent Rust implementation of CMake 4.5.1. Maintenance has stopped while the author focuses full-time on Weavon. Source code and v0.4.3 releases remain available for reference with no further updates or security fixes.
 
 [Wefti v0.4.3](https://github.com/wefti/wefti/releases/tag/v0.4.3) corrects a `file(GENERATE)` regression from v0.4.2. Expression errors now come before output write errors, and Wefti still writes the other outputs, as CMake 4.5.1 does.
 
